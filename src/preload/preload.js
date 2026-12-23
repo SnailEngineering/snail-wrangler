@@ -43,6 +43,9 @@ contextBridge.exposeInMainWorld('electron', {
   // Forgets the library. Never touches a file on disk.
   removeLibrary: libraryId => invoke('libraries:remove', libraryId),
   updateLibrary: (libraryId, patch) => invoke('libraries:update', libraryId, patch),
+  // Keys more than one library uses: [{ id, set, usedBy }]. Never the key itself.
+  getSharedCredentials: () => invoke('credentials:shared'),
+  forgetSharedCredential: id => invoke('credentials:forget-shared', id),
   previewLayout: (libraryId, layout) => invoke('layout:preview', libraryId, layout),
 
   openFolderDialog: () => invoke('dialog:open-folder'),

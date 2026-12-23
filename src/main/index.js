@@ -8,7 +8,7 @@ const { contentSecurityPolicy, DEV_ORIGIN } = require('../shared/csp.mjs')
 const { migrateLegacyUserData } = require('./user-data-migration')
 const { open } = require('./db')
 const secrets = require('./secrets')
-const { sealStoredCredentials } = require('./session')
+const { sealStoredCredentials, adoptSharedCredentials } = require('./session')
 const { importLegacyJson } = require('./db/import-json')
 const { allowedNavigation } = require('./navigation')
 const { menuTemplate } = require('./menu')
@@ -170,6 +170,7 @@ async function start() {
   secrets.useBackend(safeStorage)
   try {
     const sealed = sealStoredCredentials(db)
+    adoptSharedCredentials(db)
     if (sealed) console.log(`[startup] sealed the credentials of ${sealed} librar${sealed === 1 ? 'y' : 'ies'}`)
   } catch (err) {
     console.warn('[startup] could not seal stored credentials:', err.message)

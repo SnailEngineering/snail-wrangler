@@ -52,6 +52,92 @@ function saveGlobalSettings(db, patch = {}) {
 
 // --- libraries -----------------------------------------------------------
 
+// A credential a type marks `shared: '<name>'` can be held once for the app, under
+// that name, and used by every library whose type declares the same one. A
+// library's own key, where it has one, comes first.
+const SHARED_CREDENTIALS = 'shared_credentials'
+// Set once the keys saved before there was sharing have been looked at.
+const SHARED_DECIDED = 'shared_credentials_decided'
+
+const sharedFields = mediaType =>
+  (mediaTypes.get(mediaType)?.settings ?? []).filter(f => f.credential && f.shared)
+
+const trimmed = value => String(value ?? '').trim()
+
+const storedShared = db => settingsRepo.get(db, SHARED_CREDENTIALS, null) ?? {}
+const sharedCredential = (db, name) => trimmed(secrets.unseal(storedShared(db)[name] ?? ''))
+// Whether there is one at all, openable today or not. Nothing may write over it
+// merely because the keychain would not open it.
+const hasShared = (db, name) => !!storedShared(db)[name]
+
+function saveShared(db, name, value) {
+  const { [name]: _, ...rest } = storedShared(db)
+  settingsRepo.set(db, SHARED_CREDENTIALS, value ? { ...rest, [name]: secrets.seal(value) } : rest)
+}
+
+// Whose key each of a library's shareable credentials is: its 'own', the
+// 'shared' one, or null for neither.
+function credentialSources(db, row) {
+  return Object.fromEntries(sharedFields(row.mediaType).map(f => {
+    if (trimmed(secrets.unseal(row.options?.[f.id]))) return [f.id, 'own']
+    return [f.id, sharedCredential(db, f.shared) ? 'shared' : null]
+  }))
+}
+
+// Every shared credential a type declares, as the settings screens need it:
+// whether there is one, and which libraries depend on it. Never the key.
+function sharedCredentials(db) {
+  const names = [...new Set(mediaTypes.list().flatMap(t => sharedFields(t.id).map(f => f.shared)))]
+  const rows = librariesRepo.list(db)
+  return names.map(id => ({
+    id,
+    set: !!sharedCredential(db, id),
+    usedBy: rows
+      .filter(row => sharedFields(row.mediaType).some(f => f.shared === id && credentialSources(db, row)[f.id] === 'shared'))
+      .map(row => row.name),
+  }))
+}
+
+// Libraries with a key of their own keep it. The rest have none from now on.
+function forgetSharedCredential(db, name) {
+  saveShared(db, name, null)
+  return sharedCredentials(db)
+}
+
+// Once: keys saved before they could be shared. Where every one saved under a
+// name is the same, that is the shared one from now on. Where they differ nobody
+// has said which should be, and each library keeps its own. A key the keychain
+// will not open now may open later, so then nothing is decided yet.
+function adoptSharedCredentials(db) {
+  if (settingsRepo.has(db, SHARED_DECIDED)) return 0
+  const held = librariesRepo.list(db, { includeArchived: true }).flatMap(row => sharedFields(row.mediaType)
+    .filter(f => trimmed(row.options?.[f.id]))
+    .map(f => ({ row, field: f, value: trimmed(secrets.unseal(row.options[f.id])) })))
+  // One typed as shared while an earlier launch could not decide counts too.
+  const typed = Object.keys(storedShared(db)).map(name => ({ name, value: sharedCredential(db, name) }))
+  if ([...held, ...typed].some(k => !k.value)) return 0
+  let adopted = 0
+  // The shared copy is written and the libraries' copies dropped together, or
+  // neither is.
+  transaction(db, () => {
+    settingsRepo.set(db, SHARED_DECIDED, true)
+    for (const name of new Set(held.map(h => h.field.shared))) {
+      const those = held.filter(h => h.field.shared === name)
+      const values = new Set([...those, ...typed.filter(t => t.name === name)].map(k => k.value))
+      if (values.size > 1) continue
+      saveShared(db, name, those[0].value)
+      for (const { row, field } of those) dropOwn(db, row.id, field.id)
+      adopted += those.length
+    }
+  })
+  return adopted
+}
+
+function dropOwn(db, libraryId, fieldId) {
+  const { [fieldId]: _, ...options } = librariesRepo.get(db, libraryId).options ?? {}
+  librariesRepo.update(db, libraryId, { options })
+}
+
 // The fields a type marks `credential`. These are sealed on the way into the
 // database, opened on the way out, and never handed to the renderer.
 const credentialIds = mediaType =>
@@ -67,8 +153,11 @@ function withCredentials(mediaType, options, transform) {
 
 const sealOptions = (mediaType, options) => withCredentials(mediaType, options, secrets.seal)
 
-function describeLibrary(library) {
+function describeLibrary(db, library) {
   if (!library) return null
+  const credentialSource = credentialSources(db, library)
+  const shared = Object.fromEntries(sharedFields(library.mediaType)
+    .filter(f => credentialSource[f.id] === 'shared').map(f => [f.id, sharedCredential(db, f.shared)]))
   return {
     id: library.id,
     mediaType: library.mediaType,
@@ -77,10 +166,14 @@ function describeLibrary(library) {
     layout: library.layout,
     // The type's declared defaults underneath whatever this library was given,
     // so a setting added to a type later reaches libraries created before it.
-    options: withCredentials(library.mediaType, {
-      ...mediaTypes.defaultOptions(mediaTypes.get(library.mediaType)),
-      ...library.options,
-    }, secrets.unseal),
+    options: {
+      ...withCredentials(library.mediaType, {
+        ...mediaTypes.defaultOptions(mediaTypes.get(library.mediaType)),
+        ...library.options,
+      }, secrets.unseal),
+      ...shared,
+    },
+    credentialSource,
   }
 }
 
@@ -105,6 +198,9 @@ function forRenderer(library) {
 // startup, after the backend is set.
 function sealStoredCredentials(db) {
   let sealed = 0
+  for (const [name, value] of Object.entries(storedShared(db))) {
+    if (secrets.seal(value) !== value) saveShared(db, name, value)
+  }
   for (const row of librariesRepo.list(db)) {
     const next = sealOptions(row.mediaType, row.options ?? {})
     if (JSON.stringify(next) !== JSON.stringify(row.options ?? {})) {
@@ -119,9 +215,9 @@ function activeLibrary(db) {
   const id = settingsRepo.get(db, ACTIVE_LIBRARY)
   if (id != null) {
     const library = librariesRepo.get(db, id)
-    if (library) return describeLibrary(library)
+    if (library) return describeLibrary(db, library)
   }
-  return describeLibrary(librariesRepo.list(db)[0] ?? null)
+  return describeLibrary(db, librariesRepo.list(db)[0] ?? null)
 }
 
 function setActive(db, libraryId) {
@@ -143,13 +239,40 @@ function ensureLibrary(db, rootPath, { mediaType = MEDIA_TYPE, name, options } =
     librariesRepo.update(db, library.id, { options: { ...library.options, ...sealOptions(mediaType, options) } })
   }
   setActive(db, library.id)
-  return describeLibrary(librariesRepo.get(db, library.id))
+  return describeLibrary(db, librariesRepo.get(db, library.id))
+}
+
+// Who a typed key is for. `shared` saves it for every library that has none of
+// its own, this one included; with nothing typed, the library goes over to the
+// shared key, or its own becomes that key when there is none. `own` keeps it to
+// this library. Answers the options left to save on the library itself.
+function applyScope(db, library, given, scope) {
+  const options = { ...given }
+  for (const f of sharedFields(library.mediaType)) {
+    const typed = trimmed(options[f.id])
+    const own = trimmed(secrets.unseal(library.options?.[f.id]))
+    if (scope[f.id] === 'own' && !typed && !own) throw new Error(`Type the ${f.label} this library should use.`)
+    if (scope[f.id] !== 'shared') continue
+    delete options[f.id]
+    const next = typed || (hasShared(db, f.shared) ? null : own)
+    if (next) saveShared(db, f.shared, next)
+    // The library's copy goes only once another is there to be used. One the
+    // keychain will not open today is left where it is.
+    if (next || (own && sharedCredential(db, f.shared))) dropOwn(db, library.id, f.id)
+  }
+  return options
 }
 
 function updateLibrary(db, libraryId, patch = {}) {
   const library = librariesRepo.get(db, libraryId)
   if (!library) return null
-  const next = { ...patch }
+  const { credentialScope, ...next } = patch
+  if (credentialScope) {
+    return transaction(db, () => {
+      const options = applyScope(db, library, patch.options ?? {}, credentialScope)
+      return updateLibrary(db, libraryId, { ...next, options })
+    })
+  }
   if (patch.options) {
     // A blank credential means "leave it as it is": the renderer is never sent
     // the key, so a settings form saved without retyping it sends nothing.
@@ -157,18 +280,18 @@ function updateLibrary(db, libraryId, patch = {}) {
     for (const id of credentialIds(library.mediaType)) {
       if (!String(given[id] ?? '').trim()) delete given[id]
     }
-    next.options = { ...library.options, ...sealOptions(library.mediaType, given) }
+    next.options = { ...librariesRepo.get(db, libraryId).options, ...sealOptions(library.mediaType, given) }
   }
-  return describeLibrary(librariesRepo.update(db, libraryId, next))
+  return describeLibrary(db, librariesRepo.update(db, libraryId, next))
 }
 
 function listLibraries(db) {
-  return librariesRepo.list(db).map(describeLibrary)
+  return librariesRepo.list(db).map(library => describeLibrary(db, library))
 }
 
 function libraryOr(db, libraryId) {
   if (libraryId == null) return activeLibrary(db)
-  return describeLibrary(librariesRepo.get(db, libraryId))
+  return describeLibrary(db, librariesRepo.get(db, libraryId))
 }
 
 // --- the home screen -----------------------------------------------------
@@ -233,7 +356,7 @@ function extraMetric(db, type) {
 // before there is anything to review.
 function libraryCards(db, { isScanning = () => false, isWalking = () => false } = {}) {
   return librariesRepo.list(db).map(row => {
-    const library = describeLibrary(row)
+    const library = describeLibrary(db, row)
     const type = mediaTypes.get(library.mediaType)
     const { scan, items, issues, unidentified, pending } = librariesRepo.overview(db, library.id)
     return {
@@ -260,25 +383,34 @@ function libraryCards(db, { isScanning = () => false, isWalking = () => false } 
 // re-scanning a known root does not fork a second library out of it. Pointing
 // the flow at a root that already has a library of that type opens it instead
 // of creating a duplicate — the caller is told which happened so it can say so.
-function addLibrary(db, { mediaType, rootPath, name, options = {} } = {}) {
+function addLibrary(db, { mediaType, rootPath, name, options = {}, credentialScope = {} } = {}) {
   const type = mediaTypes.get(mediaType)
   if (!type) throw new Error(`unknown media type: ${mediaType}`)
 
   const existing = librariesRepo.byRoot(db, rootPath, mediaType)
   if (existing) {
     setActive(db, existing.id)
-    return { library: describeLibrary(existing), created: false }
+    return { library: describeLibrary(db, existing), created: false }
   }
 
-  const id = librariesRepo.create(db, {
-    mediaType,
-    rootPath,
-    name: String(name ?? '').trim() || type.label,
-    // Whatever the flow was told, on top of the type's own declared defaults.
-    options: sealOptions(mediaType, { ...mediaTypes.defaultOptions(type), ...options }),
+  const id = transaction(db, () => {
+    const given = { ...options }
+    for (const f of sharedFields(mediaType)) {
+      // Adding a library never replaces a key other libraries are using.
+      if (credentialScope[f.id] !== 'shared' || !trimmed(given[f.id]) || hasShared(db, f.shared)) continue
+      saveShared(db, f.shared, trimmed(given[f.id]))
+      delete given[f.id]
+    }
+    return librariesRepo.create(db, {
+      mediaType,
+      rootPath,
+      name: String(name ?? '').trim() || type.label,
+      // Whatever the flow was told, on top of the type's own declared defaults.
+      options: sealOptions(mediaType, { ...mediaTypes.defaultOptions(type), ...given }),
+    })
   })
   setActive(db, id)
-  return { library: describeLibrary(librariesRepo.get(db, id)), created: true }
+  return { library: describeLibrary(db, librariesRepo.get(db, id)), created: true }
 }
 
 // Removing a library takes its scans, items and issues with it — the foreign
@@ -292,6 +424,12 @@ function removeLibrary(db, libraryId) {
   librariesRepo.remove(db, libraryId)
   // SQLite gives a removed library's id to the next one.
   dropParkedIgnored(db, libraryId)
+  // A key goes with the last library that could use it, as it always has.
+  const left = new Set(librariesRepo.list(db, { includeArchived: true })
+    .flatMap(l => sharedFields(l.mediaType).map(f => f.shared)))
+  for (const f of sharedFields(library.mediaType)) {
+    if (!left.has(f.shared) && hasShared(db, f.shared)) saveShared(db, f.shared, null)
+  }
   if (settingsRepo.get(db, ACTIVE_LIBRARY) === libraryId) {
     const next = librariesRepo.list(db)[0]
     if (next) setActive(db, next.id)
@@ -466,7 +604,7 @@ function toRecord(item, { matchScore = 0, type = null } = {}) {
 module.exports = {
   globalSettings, saveGlobalSettings,
   activeLibrary, setActive, ensureLibrary, updateLibrary, listLibraries, libraryOr,
-  forRenderer, sealStoredCredentials,
+  forRenderer, sealStoredCredentials, sharedCredentials, forgetSharedCredential, adoptSharedCredentials,
   mediaTypeList, describeTypeFor, libraryCards, addLibrary, removeLibrary,
   currentScan, describeScan, clearScans, scanSummary,
   parkedIgnored, dropParkedIgnored, moveParkedIgnored,

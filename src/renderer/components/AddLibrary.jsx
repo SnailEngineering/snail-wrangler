@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
 import MediaIcon from './MediaIcon'
 import SettingsFields from './SettingsFields'
+import { credentialView, initialScope } from '../../shared/credentials.mjs'
 
 // Pick a media type, pick its root folder, name it, fill in whatever the type
 // says it needs. Three steps rather than one form because the second and third
@@ -16,6 +17,8 @@ export default function AddLibrary({ types, onCancel, onAdded }) {
   const [check, setCheck] = useState(null)
   const [name, setName] = useState('')
   const [options, setOptions] = useState({})
+  const [scope, setScope] = useState({})
+  const [shared, setShared] = useState([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
   const dialogRef = useRef(null)
@@ -45,6 +48,8 @@ export default function AddLibrary({ types, onCancel, onAdded }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [close])
 
+  useEffect(() => { window.electron.getSharedCredentials().then(setShared) }, [])
+
   // Focus moves into the dialog on open and back to where it was on close.
   useEffect(() => {
     const before = document.activeElement
@@ -58,6 +63,7 @@ export default function AddLibrary({ types, onCancel, onAdded }) {
     setOptions(Object.fromEntries(
       (next.settings ?? []).filter(f => f.default !== undefined).map(f => [f.id, f.default])
     ))
+    setScope({})
     setCheck(null)
     setStep('folder')
   }
@@ -84,7 +90,10 @@ export default function AddLibrary({ types, onCancel, onAdded }) {
         mediaType: type.id,
         rootPath: rootPath.trim(),
         name,
-        options,
+        // What is in a box no longer shown was not meant.
+        options: Object.fromEntries(Object.entries(options)
+          .filter(([id]) => views.every(v => v.field.id !== id || v.input))),
+        credentialScope: Object.fromEntries(keyFields.filter(f => f.shared).map(f => [f.id, credentials[f.id].scope])),
       })
       onAdded(result)
     } catch (err) {
@@ -93,7 +102,12 @@ export default function AddLibrary({ types, onCancel, onAdded }) {
     }
   }
 
-  const missing = (type?.settings ?? []).filter(f => f.credential && !String(options[f.id] ?? '').trim())
+  const keyFields = (type?.settings ?? []).filter(f => f.credential)
+  const credentials = Object.fromEntries(keyFields.map(f => [f.id, {
+    source: null, scope: scope[f.id] ?? initialScope(null), shared: shared.find(s => s.id === f.shared) ?? null, adding: true,
+  }]))
+  const views = keyFields.map(f => ({ field: f, ...credentialView({ ...credentials[f.id], field: f, typed: options[f.id] }) }))
+  const missing = views.filter(v => v.missing).map(v => v.field)
 
   return (
     <div className="drawer-backdrop" onClick={dirty ? undefined : close}>
@@ -203,6 +217,8 @@ export default function AddLibrary({ types, onCancel, onAdded }) {
             <SettingsFields
               type={type}
               options={options}
+              credentials={credentials}
+              onScope={(id, value) => setScope(prev => ({ ...prev, [id]: value }))}
               onChange={(id, value) => setOptions(prev => ({ ...prev, [id]: value }))}
             />
 
@@ -216,7 +232,7 @@ export default function AddLibrary({ types, onCancel, onAdded }) {
 
             <div className="drawer-actions">
               <button onClick={() => setStep('folder')}>Back</button>
-              <button className="primary" onClick={create} disabled={busy}>
+              <button className="primary" onClick={create} disabled={busy || views.some(v => v.blocked)}>
                 {busy ? 'Adding…' : 'Add library'}
               </button>
             </div>

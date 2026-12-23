@@ -182,6 +182,11 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
         Object.entries(patch.options ?? {}).filter(([key]) => declared.has(key))
       )
     }
+    if (patch?.credentialScope) {
+      out.credentialScope = Object.fromEntries(
+        Object.entries(patch.credentialScope).filter(([, scope]) => scope === 'own' || scope === 'shared')
+      )
+    }
     return out
   }
 
@@ -288,12 +293,16 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
 
   ipcMain.handle('libraries:inspect-root', (_, rootPath, mediaType) => inspectRoot(rootPath, mediaType))
 
-  ipcMain.handle('libraries:add', (_, { mediaType, rootPath, name, options } = {}) => {
+  ipcMain.handle('libraries:add', (_, { mediaType, rootPath, name, options, credentialScope } = {}) => {
     const check = inspectRoot(rootPath, mediaType)
     if (!check.ok) throw new Error(check.reason)
-    const added = session.addLibrary(db, { mediaType, rootPath: String(rootPath).trim(), name, options })
+    const added = session.addLibrary(db, { mediaType, rootPath: String(rootPath).trim(), name, options, credentialScope })
     return { ...added, library: toRenderer(added.library) }
   })
+
+  // The keys libraries share: whether each is set, and who uses it. Never the key.
+  ipcMain.handle('credentials:shared', () => session.sharedCredentials(db))
+  ipcMain.handle('credentials:forget-shared', (_, id) => session.forgetSharedCredential(db, id))
 
   // Never touches a file on disk. The confirmation in the UI says so, and this
   // is where that promise has to hold.

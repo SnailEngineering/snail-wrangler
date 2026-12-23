@@ -3,6 +3,7 @@ import ConfirmButton from './ConfirmButton'
 import SettingsFields from './SettingsFields'
 import LayoutPicker from './LayoutPicker'
 import MediaIcon from './MediaIcon'
+import { credentialView, forgetHint, initialScope } from '../../shared/credentials.mjs'
 import { scanTime, count } from '../format'
 
 // Everything about one library that isn't its contents. This is where the old
@@ -13,6 +14,10 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
   const [name, setName] = useState(card.name)
   const [rootPath, setRootPath] = useState(card.rootPath)
   const [options, setOptions] = useState(card.options ?? {})
+  // Whose each key is to be, by field, where that was changed; and the keys
+  // libraries share, which are never more than whether there is one.
+  const [scope, setScope] = useState({})
+  const [shared, setShared] = useState([])
   const [layout, setLayout] = useState(card.layout ?? null)
   const [rootCheck, setRootCheck] = useState(null)
   const [cacheStats, setCacheStats] = useState(null)
@@ -21,7 +26,19 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
   const [error, setError] = useState(null)
   const [refused, setRefused] = useState(null)
 
-  useEffect(() => { loadCacheStats() }, [card.id])
+  useEffect(() => { loadCacheStats(); loadShared() }, [card.id])
+
+  async function loadShared() {
+    setShared(await window.electron.getSharedCredentials())
+  }
+
+  const keyFields = (card.type?.settings ?? []).filter(f => f.credential)
+  const credentials = Object.fromEntries(keyFields.map(f => {
+    const source = f.shared ? (card.credentialSource?.[f.id] ?? null) : (card.credentialsSet?.includes(f.id) ? 'own' : null)
+    return [f.id, { source, scope: scope[f.id] ?? initialScope(source), shared: shared.find(s => s.id === f.shared) ?? null }]
+  }))
+  const blocked = keyFields.some(f => credentialView({ ...credentials[f.id], field: f, typed: options[f.id] }).blocked)
+  const removable = keyFields.map(f => credentials[f.id]).find(c => c.shared?.set && c.source === 'shared' && c.scope === 'shared')?.shared
 
   async function loadCacheStats() {
     setCacheStats(await window.electron.getCacheStats(card.id))
@@ -44,8 +61,13 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
         setRootCheck(check)
         if (!check.ok) throw new Error(check.reason)
       }
-      await window.electron.updateLibrary(card.id, { name: name.trim() || card.name, rootPath: rootPath.trim(), options, layout })
-      await onSaved()
+      await window.electron.updateLibrary(card.id, { name: name.trim() || card.name, rootPath: rootPath.trim(), options, layout,
+        credentialScope: Object.fromEntries(keyFields.filter(f => f.shared).map(f => [f.id, credentials[f.id].scope])),
+      })
+      // Saved, and not kept here any longer than that.
+      setOptions(prev => Object.fromEntries(Object.entries(prev).filter(([id]) => !keyFields.some(f => f.id === id))))
+      setScope({})
+      await Promise.all([onSaved(), loadShared()])
     } catch (err) {
       setError(err.message)
     } finally {
@@ -70,7 +92,13 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
     }
   }
 
+  const forgetShared = attempt(async () => {
+    setShared(await window.electron.forgetSharedCredential(removable.id))
+    await onSaved()
+  })
+
   const dirty =
+    keyFields.some(f => f.shared && credentials[f.id].scope !== initialScope(credentials[f.id].source)) ||
     name !== card.name ||
     rootPath !== card.rootPath ||
     layout !== (card.layout ?? null) ||
@@ -137,9 +165,18 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
           <SettingsFields
             type={card.type}
             options={options}
-            saved={card.credentialsSet ?? []}
+            credentials={credentials}
+            onScope={(id, value) => setScope(prev => ({ ...prev, [id]: value }))}
             onChange={(id, value) => setOptions(prev => ({ ...prev, [id]: value }))}
           />
+          {removable && (
+            <>
+              <div className="settings-actions left">
+                <ConfirmButton onConfirm={forgetShared} confirmLabel="Confirm remove">Remove shared key</ConfirmButton>
+              </div>
+              <p className="config-hint">{forgetHint(removable)}</p>
+            </>
+          )}
         </section>
       )}
 
@@ -155,7 +192,7 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
       {error && <p className="error-msg">{error}</p>}
 
       <div className="settings-actions">
-        <button className="primary" onClick={save} disabled={!dirty || saving}>
+        <button className="primary" onClick={save} disabled={!dirty || saving || blocked}>
           {saving ? 'Saving…' : 'Save changes'}
         </button>
       </div>

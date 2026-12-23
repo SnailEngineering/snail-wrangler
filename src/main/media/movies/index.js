@@ -33,6 +33,8 @@ const movies = {
       label: 'TMDB API key',
       type: 'password',
       credential: true,
+      // One TMDB account answers for films and television alike.
+      shared: 'tmdb',
       help: 'TMDB answers nothing without one. A key is free from themoviedb.org.',
       link: { href: 'https://www.themoviedb.org/settings/api', label: 'Get a TMDB API key' },
     },
