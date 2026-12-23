@@ -166,6 +166,9 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       *Verified:* `Heat (1995)/heat.mkv` beside `Heat (1995)/@eaDir/heat.mkv/` gives no item, with
       the film reported as loose. Inside one disc folder it is worse: with `CD1/@eaDir/heat.avi/`,
       `CD2` alone is offered as a film and can be moved away from `CD1`.
+- [ ] **A track whose name starts with dots is never scanned** (`src/main/media/music/detect.js`,
+      `audioFiles`). Every dot-leading file is skipped as hidden, so `...And Justice for All.flac`
+      is neither listed nor reported. *From reading the code.* Skip `._` files and real dot-files only.
 
 ### UX
 
