@@ -58,6 +58,24 @@ function registerHandlers(windowFor, db) {
   // Scans are per library and run independently: starting or cancelling one
   // must not touch another library's. Keyed by library id.
   const enrichments = new Map()
+  // Every run whose lookups have not finished, including one a rescan has taken
+  // out of the map above while its last lookup is still on the way.
+  const unfinished = new Set()
+
+  // For when the rows a library's runs are writing are about to go. They must
+  // not write or report again: SQLite hands a deleted scan's id to the next
+  // scan, so a late lookup would land in that one and mark it stopped.
+  function discardRuns(libraryId) {
+    for (const run of unfinished) {
+      if (run.libraryId !== libraryId) continue
+      run.cancelled = true
+      run.discarded = true
+      run.pending = []
+      unfinished.delete(run)
+    }
+    // A walk under way is only in the map, and reads its absence as cancelled.
+    enrichments.delete(libraryId)
+  }
 
   // Everything below reaches a media type through these two, never past them.
   // `ready` refuses a type whose phase has not landed, in one message.
@@ -238,8 +256,7 @@ function registerHandlers(windowFor, db) {
   // Never touches a file on disk. The confirmation in the UI says so, and this
   // is where that promise has to hold.
   ipcMain.handle('libraries:remove', (_, libraryId) => {
-    const run = enrichments.get(libraryId)
-    if (run) run.cancelled = true
+    discardRuns(libraryId)
     return session.removeLibrary(db, libraryId)
   })
 
@@ -445,6 +462,7 @@ function registerHandlers(windowFor, db) {
 
       const { item: enriched, usedApi, lookupError, stale, refresh, matchScore } =
         await enrichItem(item, run, carriedOver)
+      if (run.discarded) return
       done++
       if (usedApi) apiCalls++
       if (lookupError) apiErrors++
@@ -469,10 +487,12 @@ function registerHandlers(windowFor, db) {
       send('metadata:item', { libraryId, scanId, item: enriched, done, total: items.length })
     }
 
+    if (run.discarded) return
     flush(run)
     scansRepo.update(db, scanId, { ...run.stats(), finishedAt: new Date().toISOString() })
     scansRepo.prune(db, libraryId, KEEP_SCANS)
     if (enrichments.get(libraryId) === run) enrichments.delete(libraryId)
+    unfinished.delete(run)
 
     send('metadata:done', { libraryId, scanId, ...progress() })
 
@@ -749,6 +769,7 @@ function registerHandlers(windowFor, db) {
       cancelled: false, pending: [], stats: () => ({}),
     }
     enrichments.set(library.id, run)
+    unfinished.add(run)
 
     // Deliberately not awaited: the renderer gets the library now and the
     // lookups arrive behind it.
@@ -801,7 +822,11 @@ function registerHandlers(windowFor, db) {
   // --- reading the current scan -------------------------------------------
 
   ipcMain.handle('scan:current', (_, libraryId) => session.describeScan(db, libraryId))
-  ipcMain.handle('scan:clear', (_, libraryId) => session.clearScans(db, libraryId))
+  ipcMain.handle('scan:clear', (_, libraryId) => {
+    const library = session.libraryOr(db, libraryId)
+    if (library) discardRuns(library.id)
+    return session.clearScans(db, libraryId)
+  })
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.

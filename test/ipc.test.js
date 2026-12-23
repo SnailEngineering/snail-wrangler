@@ -2034,3 +2034,103 @@ test('ipc: a refused scan leaves another scan\'s placeholder alone', async () =>
   }
   db.close()
 })
+
+// --- lookups for a scan that has been thrown away ------------------------------
+
+async function threeBooks(invoke, db) {
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'audnexus')
+  const root = tempDir('lookups')
+  for (const [asin, title] of [['B000000001', 'One'], ['B000000002', 'Two'], ['B000000003', 'Three']]) {
+    const dir = path.join(root, 'Some Author', `${title} [${asin}]`)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, '01.m4b'), '')
+    cache.setById(asin, { metadata: book(asin, title, 'Some Author') })
+  }
+  return (await invoke('libraries:add', { mediaType: 'audiobooks', rootPath: root, name: 'Books' })).library
+}
+
+// The first lookup waits to be released, and then answers with something no
+// scan but its own should ever hold. Later ones answer as usual.
+function heldFirstLookup(t) {
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const identify = audiobooks.identify
+  let open
+  const gate = new Promise(resolve => { open = resolve })
+  let calls = 0
+  let finished = false
+  t.mock.method(audiobooks, 'identify', async (...args) => {
+    if (++calls > 1) return identify(...args)
+    await gate
+    finished = true
+    return { metadata: book('B0000000XX', 'From The Discarded Run', 'Nobody'), error: null, matchScore: 1 }
+  })
+  return async () => {
+    open()
+    await until(() => finished)
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
+async function assertUntouched(invoke, libraryId, scanId) {
+  const titles = (await invoke('items:page', scanId, { filter: 'all' })).items.map(i => i.metadata?.title).sort()
+  assert.deepEqual(titles, ['One', 'Three', 'Two'])
+  assert.equal((await invoke('scan:current', libraryId)).scan.cancelled, false)
+}
+
+test('ipc: a scan discarded while it looks things up leaves the next one alone', async t => {
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const release = heldFirstLookup(t)
+
+  const first = await invoke('library:scan', library.id)
+  await invoke('scan:clear', library.id)
+  const card = (await invoke('libraries:cards')).find(c => c.id === library.id)
+  assert.equal(card.state.id, 'never_scanned')
+
+  const second = await invoke('library:scan', library.id)
+  assert.equal(second.scanId, first.scanId, 'the case this is about: the id is used again')
+  await settled(invoke, second.scanId)
+  await release()
+
+  await assertUntouched(invoke, library.id, second.scanId)
+  assert.equal(win.sent.filter(([channel]) => channel === 'metadata:done').length, 1)
+  db.close()
+})
+
+test('ipc: a run a rescan replaced is discarded with the rest', async t => {
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const release = heldFirstLookup(t)
+
+  const first = await invoke('library:scan', library.id)
+  const rescan = await invoke('library:scan', library.id)
+  await settled(invoke, rescan.scanId)
+  await invoke('scan:clear', library.id)
+  const next = await invoke('library:scan', library.id)
+  assert.equal(next.scanId, first.scanId)
+  await settled(invoke, next.scanId)
+  await release()
+
+  await assertUntouched(invoke, library.id, next.scanId)
+  assert.equal(win.sent.filter(([channel]) => channel === 'metadata:done').length, 2,
+    'from the rescan and the scan after the clear, and nothing from the first')
+  db.close()
+})
+
+test('ipc: removing a library discards its lookups, whose ids the next one gets', async t => {
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const release = heldFirstLookup(t)
+
+  const first = await invoke('library:scan', library.id)
+  await invoke('libraries:remove', library.id)
+  const other = await threeBooks(invoke, db)
+  const second = await invoke('library:scan', other.id)
+  assert.equal(second.scanId, first.scanId)
+  await settled(invoke, second.scanId)
+  await release()
+
+  await assertUntouched(invoke, other.id, second.scanId)
+  assert.equal(win.sent.filter(([channel]) => channel === 'metadata:done').length, 1)
+  db.close()
+})
