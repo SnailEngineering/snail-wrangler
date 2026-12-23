@@ -18,13 +18,17 @@ const OLD_FETCH = '2026-01-02T03:04:05.000Z'
 // Recent enough that the ninety-day staleness rule still serves it back.
 const RECENT_FETCH = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString()
 
-function book(relativePath, extra = {}) {
+// The files hold paths as the platform they were written on spells them.
+const native = p => p.split('/').join(path.sep)
+
+function book(name, extra = {}) {
+  const relativePath = native(name)
   return {
-    path: `${ROOT}/${relativePath}`,
+    path: path.join(ROOT, relativePath),
     relativePath,
-    depth: relativePath.split('/').length - 1,
-    segments: relativePath.split('/'),
-    folderName: relativePath.split('/').pop(),
+    depth: relativePath.split(path.sep).length - 1,
+    segments: relativePath.split(path.sep),
+    folderName: path.basename(relativePath),
     asin: null,
     classification: 'clean',
     notInAuthorFolder: false,
@@ -54,8 +58,8 @@ const SESSION = {
       classification: 'flat_books',
       notInAuthorFolder: true,
       metadata: { asin: 'B003EZYDBO', title: 'Warbreaker', authors: ['Brandon Sanderson'] },
-      proposedPath: `${ROOT}/Brandon Sanderson/Warbreaker [B003EZYDBO]`,
-      proposedRelativePath: 'Brandon Sanderson/Warbreaker [B003EZYDBO]',
+      proposedPath: path.join(ROOT, 'Brandon Sanderson', 'Warbreaker [B003EZYDBO]'),
+      proposedRelativePath: native('Brandon Sanderson/Warbreaker [B003EZYDBO]'),
       confidence: 1,
       changed: true,
       structural: true,
@@ -82,7 +86,7 @@ const SESSION = {
     { path: `${ROOT}/Daniel H. Wilson/Amped`, relativePath: 'Daniel H. Wilson/Amped', reason: 'no audio files' },
   ],
   scan: { cancelled: false, enriching: false, analysed: 3, discovered: 3, apiCalls: 7, apiErrors: 1, completedAt: SCANNED_AT },
-  approvedPaths: [`${ROOT}/Books/Warbreaker [B003EZYDBO]`],
+  approvedPaths: [path.join(ROOT, 'Books', 'Warbreaker [B003EZYDBO]')],
 }
 
 const CACHE = {
@@ -145,9 +149,9 @@ test('import: paths are stored relative to the library root', async () => {
 
   const rels = itemsRepo.listForScan(db, scan.id).map(i => i.relPath)
   assert.deepEqual(rels, [
-    'Books/Warbreaker [B003EZYDBO]',
-    'Brandon Sanderson/Reckoners/04 - Lux [B0979GG9T2]',
-    'Will Wight/Cradle/Bloodline',
+    native('Books/Warbreaker [B003EZYDBO]'),
+    native('Brandon Sanderson/Reckoners/04 - Lux [B0979GG9T2]'),
+    native('Will Wight/Cradle/Bloodline'),
   ])
   assert.ok(!rels.some(r => r.startsWith('/')), 'nothing absolute survives the import')
   db.close()
@@ -159,14 +163,14 @@ test('import: an item keeps its proposal, issues, approval and scan facts', asyn
   const [library] = librariesRepo.list(db)
   const scan = scansRepo.latest(db, library.id)
 
-  const flat = itemsRepo.getByRelPath(db, scan.id, 'Books/Warbreaker [B003EZYDBO]')
-  assert.equal(flat.proposedRelPath, 'Brandon Sanderson/Warbreaker [B003EZYDBO]')
+  const flat = itemsRepo.getByRelPath(db, scan.id, native('Books/Warbreaker [B003EZYDBO]'))
+  assert.equal(flat.proposedRelPath, native('Brandon Sanderson/Warbreaker [B003EZYDBO]'))
   assert.equal(flat.structural, true)
   assert.equal(flat.approved, true, 'approvedPaths become item.approved')
   assert.deepEqual(flat.issues, [{ code: 'flat_books', label: 'No author folder', severity: 'error' }])
   assert.equal(flat.extra.notInAuthorFolder, true)
 
-  const disc = itemsRepo.getByRelPath(db, scan.id, 'Will Wight/Cradle/Bloodline')
+  const disc = itemsRepo.getByRelPath(db, scan.id, native('Will Wight/Cradle/Bloodline'))
   assert.deepEqual(disc.extra, { multiDisc: true, discCount: 3 })
   assert.equal(disc.approved, false)
   db.close()
@@ -178,7 +182,7 @@ test('import: a hand edit lands on the item and never in the shared cache', asyn
   const [library] = librariesRepo.list(db)
   const scan = scansRepo.latest(db, library.id)
 
-  const edited = itemsRepo.getByRelPath(db, scan.id, 'Brandon Sanderson/Reckoners/04 - Lux [B0979GG9T2]')
+  const edited = itemsRepo.getByRelPath(db, scan.id, native('Brandon Sanderson/Reckoners/04 - Lux [B0979GG9T2]'))
   assert.equal(edited.edited, true)
   assert.equal(edited.metadata.seriesName, 'Reckoners')
   assert.equal(edited.metadata.seriesPosition, '4')

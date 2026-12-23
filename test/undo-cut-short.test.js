@@ -24,8 +24,10 @@ const put = (root, files) => {
 }
 const folder = (root, from, to) => ({ kind: 'folder', path: path.join(root, from), proposedPath: path.join(root, to) })
 const film = (root, name, to, sidecar) => ({ kind: 'file', path: path.join(root, name), proposedPath: path.join(root, to), sidecars: [sidecar] })
+// Told with `/` whatever the platform, so the expectations read the same everywhere.
+const slashed = p => p.split(path.sep).join('/')
 const statuses = root => Object.fromEntries(executor.readLog(root).filter(e => !e.batchId.startsWith('undo-'))
-  .map(e => [path.relative(root, e.from), e.status]))
+  .map(e => [slashed(path.relative(root, e.from)), e.status]))
 const events = root => fs.readFileSync(executor.moveLogPath(root), 'utf8').trim().split('\n').map(l => JSON.parse(l))
 const ours = { unfinished: () => true }
 

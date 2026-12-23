@@ -16,7 +16,9 @@ function fixture(files) {
 const put = (root, files) => { for (const f of files) { fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true }); fs.writeFileSync(path.join(root, f), f) } }
 const folder = (root, from, to) => ({ kind: 'folder', path: path.join(root, from), proposedPath: path.join(root, to) })
 const rename = (root, from, to) => { fs.mkdirSync(path.dirname(path.join(root, to)), { recursive: true }); fs.renameSync(path.join(root, from), path.join(root, to)) }
-const statuses = root => Object.fromEntries(executor.readLog(root).map(e => [path.relative(root, e.from), e.status]))
+// Told with `/` whatever the platform, so the expectations read the same everywhere.
+const slashed = p => p.split(path.sep).join('/')
+const statuses = root => Object.fromEntries(executor.readLog(root).map(e => [slashed(path.relative(root, e.from)), e.status]))
 
 test('reconcile: the disk says which moves of a cut-short batch landed', async () => {
   const root = fixture(['In/A/a', 'In/B/a', 'In/C/a', 'In/D/a'])

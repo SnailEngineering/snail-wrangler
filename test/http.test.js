@@ -18,9 +18,13 @@ test('rate limiter: callers arriving together are spaced out, one interval apart
 })
 
 test('rate limiter: the first call is not made to wait', async () => {
-  const start = Date.now()
-  await rateLimiter(1000)()
-  assert.ok(Date.now() - start < 50)
+  const waits = []
+  const sleep = async ms => { waits.push(ms) }
+  const throttle = rateLimiter(1000, { now: () => 5000, sleep })
+  await throttle()
+  assert.deepEqual(waits, [])
+  await throttle()
+  assert.deepEqual(waits, [1000], 'and the next one is')
 })
 
 test('retry-after: seconds, a date, or a short default', () => {

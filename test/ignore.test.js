@@ -140,7 +140,11 @@ test('ignore: a lookup arriving late says nothing about approval or being ignore
   fs.writeFileSync(path.join(copy, 'a.m4b'), 'x')
   h.sent.length = 0
   await h.invoke('library:scan-folder', h.library.id, path.join(h.root, 'Books'))
-  await new Promise(r => setTimeout(r, 50))
+  const giveUp = Date.now() + 10000
+  while ((await h.invoke('scan:current', h.library.id)).scan.enriching) {
+    assert.ok(Date.now() < giveUp, 'the lookups never finished')
+    await new Promise(r => setTimeout(r, 5))
+  }
   const items = h.sent.filter(([c]) => c === 'metadata:item').map(([, d]) => d.item)
   assert.equal(items.length, 2)
   for (const item of items) assert.ok(!('approved' in item) && !('ignored' in item))
