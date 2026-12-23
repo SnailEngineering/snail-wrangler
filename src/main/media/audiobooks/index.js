@@ -175,7 +175,7 @@ const audiobooks = {
     // so it is not written as a permanent negative. A network error leaves the
     // stale entry in place to be retried later.
     if (res.notFound && res.reason !== 'region_unavailable') {
-      cache.setById(id, { metadata: null, notFound: true, reason: res.reason })
+      audnexus.rememberMiss(cache, id, region, res.reason)
     }
     return false
   },

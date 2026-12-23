@@ -179,3 +179,16 @@ test('cache: a region miss carries its reason so it can be told from a real one'
   assert.equal(cache.getById('B00000016').reason, 'book_not_found')
   db.close()
 })
+
+test('cache: a scoped entry is its own, and no scope is the key it always was', () => {
+  const { db, cache } = fresh()
+  cache.setBySearch('Warbreaker', null, { metadata: null, notFound: true })
+  cache.setById('B1', { metadata: null, notFound: true })
+  assert.equal(cache.getBySearch('Warbreaker', null, 'uk'), null)
+  assert.equal(cache.getById('B1', 'uk'), null)
+  cache.setBySearch('Warbreaker', null, { metadata: meta('B2') }, 'uk')
+  assert.equal(cache.getBySearch('warbreaker', null, 'uk').metadata.asin, 'B2')
+  assert.equal(cache.getBySearch('Warbreaker', null).notFound, true)
+  assert.equal(cacheRepo.get(db, 'audnexus', 'search', 'warbreaker|').notFound, true, 'as written before scopes')
+  db.close()
+})

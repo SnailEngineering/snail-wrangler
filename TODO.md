@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 707 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 711 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -147,7 +147,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       (`src/main/media/movies/detect.js`, `filesIn`). *Verified:* `Heat (1995) cd1.avi` and
       `Heat (1995) cd2.avi` both propose `Heat (1995)/Heat (1995).avi`. Preflight refuses the pair,
       but approving one alone files it without the other.
-- [ ] **Cached Audible searches and misses ignore the region.** *Verified:* a US miss answered a UK
+- [x] **Cached Audible searches and misses ignore the region.** *Verified:* a US miss answered a UK
       library.
 - [x] **A discarded scan's lookups write into the next one.** `scan.id` has no `AUTOINCREMENT`, so
       a deleted scan's id is handed out again, and a run left alive after "Discard current scan" or
