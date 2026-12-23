@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { standing, openingFilter, bulkButtons } = require('../src/shared/review.mjs')
+const { standing, openingFilter, bulkButtons, movesPage } = require('../src/shared/review.mjs')
 
 const item = (over = {}) => ({ pending: false, metadata: { title: 'Heat' }, issues: [], lookupError: null, ...over })
 const issue = { code: 'shelved', severity: 'info', label: 'On a shelf' }
@@ -44,4 +44,31 @@ test('review: a bulk button with nothing to do, or no count yet, cannot be press
     assert.deepEqual([approve.label, approve.disabled], ['Approve all matching', true])
     assert.equal(unapprove.disabled, true)
   }
+})
+
+test('review: every move of a large batch can be reached, a page at a time', () => {
+  const moves = Array.from({ length: 3214 }, (_, i) => ({ relativePath: `Old/${i}`, proposedRelativePath: `New/${i}` }))
+  const seen = []
+  const { pages } = movesPage(moves)
+  for (let page = 0; page < pages; page++) seen.push(...movesPage(moves, { page }).rows)
+  assert.deepEqual(seen, moves)
+  const last = movesPage(moves, { page: 999 })
+  assert.deepEqual([last.page, last.from, last.to, last.total], [32, 3201, 3214, 3214])
+})
+
+test('review: moves are found by where they are or where they go', () => {
+  const moves = [
+    { relativePath: 'heat', proposedRelativePath: 'Heat (1995)' },
+    { relativePath: 'Ame\u0301lie', proposedRelativePath: 'Am\u00e9lie (2001)' },
+  ]
+  assert.deepEqual(movesPage(moves, { query: ' 1995 ' }).rows, [moves[0]])
+  assert.deepEqual(movesPage(moves, { query: 'am\u00e9lie' }).rows, [moves[1]])
+  const none = movesPage(moves, { query: 'zzz', page: 4 })
+  assert.deepEqual([none.rows, none.from, none.to, none.total, none.pages], [[], 0, 0, 0, 1])
+})
+
+test('review: a Windows path is found with either slash', () => {
+  const moves = [{ relativePath: 'Old\\heat', proposedRelativePath: 'Heat (1995)' }]
+  assert.equal(movesPage(moves, { query: 'old/heat' }).total, 1)
+  assert.equal(movesPage(moves, { query: 'old\\heat' }).total, 1)
 })

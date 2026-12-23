@@ -515,7 +515,9 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .confirm-row { border-bottom: 1px solid var(--surface-2); padding-bottom: 0.5rem; }
 .confirm-row:last-of-type { border-bottom: none; padding-bottom: 0; }
-.confirm-more { font-size: 0.78rem; color: var(--text-muted); padding-top: 0.25rem; }
+.confirm-more { font-size: 0.78rem; color: var(--text-muted); }
+.confirm-nav { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.confirm-nav input { flex: 1; }
 
 /* --- Inline notices --- */
 .notice {

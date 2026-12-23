@@ -44,3 +44,21 @@ export function bulkButtons(actions, { filterLabel = 'All', search = '' } = {}) 
     unapprove: button('Unapprove', 'Unapproves', actions?.selected ?? 0),
   }
 }
+
+export const MOVES_PER_PAGE = 100
+
+// Windows paths are found by typing either slash.
+const fold = s => String(s ?? '').normalize('NFC').replace(/\\/g, '/').toLowerCase()
+
+// One page of the moves about to be made, out of those whose current or new
+// path contains `query`. `page` counts from 0 and is held inside what there is.
+export function movesPage(moves, { query = '', page = 0, size = MOVES_PER_PAGE } = {}) {
+  const q = fold(query).trim()
+  const found = q
+    ? moves.filter(m => fold(m.relativePath).includes(q) || fold(m.proposedRelativePath).includes(q))
+    : moves
+  const pages = Math.max(1, Math.ceil(found.length / size))
+  const at = Math.min(Math.max(0, page), pages - 1)
+  const rows = found.slice(at * size, (at + 1) * size)
+  return { rows, total: found.length, page: at, pages, from: rows.length ? at * size + 1 : 0, to: at * size + rows.length }
+}

@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 761 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 764 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -171,7 +171,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 
 - [x] "Approve all visible" / "Clear visible" act on the whole filter, not what is loaded. Say so,
       with the count
-- [ ] The confirm dialog lists only the first 40 moves; make all of them reviewable
+- [x] The confirm dialog lists only the first 40 moves; make all of them reviewable
 - [ ] Undo, drawer search and apply do not catch errors and can stay busy for good
 - [ ] Show the library's name on the review screen; move Export and Clear out of the crowded header
 - [ ] An approved card's button says "Skip" in red; show it as approved, with a way to undo that
