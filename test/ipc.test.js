@@ -1723,3 +1723,56 @@ test('ipc: a scan stored with another item as a companion is refused, not acted 
   assert.ok(fs.existsSync(path.join(root, 'Inception.2010.mkv')))
   db.close()
 })
+
+test('ipc: a rescan leaves a match exactly as uncertain as it was', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  cache.setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', imdbId: null, title: 'Heat', originalTitle: 'Heat', year: '1995', directors: [], coverUrl: null, source: 'tmdb' },
+    matchScore: 0.55,
+  })
+  const { library, scanId, items } = await movieLibrary(invoke, db, { tree: [path.join('Action', 'Heat (1995)', 'heat.mkv')] })
+  assert.equal(items[0].confidence, 0.55)
+  assert.equal((await invoke('items:action-counts', scanId, { filter: 'all' })).safe, 0)
+  for (const n of [1, 2]) {
+    const { scanId: next } = await invoke('library:scan', library.id)
+    const [again] = await settled(invoke, next)
+    assert.equal(again.confidence, 0.55, `rescan ${n}`)
+    assert.equal((await invoke('items:action-counts', next, { filter: 'all' })).safe, 0)
+  }
+  db.close()
+})
+
+test('ipc: a hand edit does not inherit the score of the match it replaced', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await movieLibrary(invoke, db, { tree: [path.join('Action', 'The Matrix (1999)', 'matrix.mkv')] })
+  assert.equal(items[0].confidence, 0.95)
+  const edited = await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Something Else', tmdbId: '1' } })
+  for (const n of [1, 2]) {
+    const { scanId: next } = await invoke('library:scan', library.id)
+    const [again] = await settled(invoke, next)
+    assert.equal(again.metadata.title, 'Something Else')
+    assert.equal(again.confidence, edited.confidence, `rescan ${n}`)
+  }
+  db.close()
+})
+
+test('ipc: a score survives a rescan under a layout the item cannot fill', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  cache.setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', imdbId: null, title: 'Heat', originalTitle: 'Heat', year: '1995', directors: [], coverUrl: null, source: 'tmdb' },
+    matchScore: 0.55,
+  })
+  const { library } = await movieLibrary(invoke, db, { tree: [path.join('Action', 'Heat (1995)', 'heat.mkv')] })
+
+  // This film has no IMDb id, so there is nothing to name its folder with.
+  const rescanWith = async layout => {
+    await invoke('libraries:update', library.id, { layout })
+    const { scanId } = await invoke('library:scan', library.id)
+    return (await settled(invoke, scanId))[0]
+  }
+  assert.ok((await rescanWith('{imdbId}')).issues.some(i => i.code === 'layout_unfillable'))
+  assert.equal((await rescanWith('plex')).confidence, 0.55)
+  db.close()
+})

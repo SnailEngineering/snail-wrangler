@@ -262,11 +262,13 @@ function registerHandlers(windowFor, db) {
     // that disagrees with whatever the last scan matched it to by path. That
     // is exactly the shape of a bad title-search match calcifying across
     // every rescan forever — the fix has to re-identify, not carry it over.
-    const cached = (identity && carriedOver.get(identity)) || (identity == null && carriedOver.get(item.relativePath)) || null
+    const carried = (identity && carriedOver.get(identity)) || (identity == null && carriedOver.get(item.relativePath)) || null
 
-    let metadata = cached
+    let metadata = carried?.metadata ?? null
     let lookupError = null
-    let matchScore = cached ? 1 : 0
+    // As sure as the match was when it was made, and no surer for having been
+    // carried: a flat 1 here put a weak match among the safe fixes.
+    let matchScore = carried?.matchScore ?? null
     let usedApi = false
 
     let stale = false
@@ -331,7 +333,8 @@ function registerHandlers(windowFor, db) {
     }
     return {
       stale: false,
-      matchScore: 0,
+      // Kept with the metadata it describes, for the next scan to carry.
+      matchScore: layoutError ? matchScore : 0,
       item: {
         ...item,
         metadata: layoutError ? metadata : null,
@@ -455,9 +458,15 @@ function registerHandlers(windowFor, db) {
     if (!previous) return carried
     for (const item of itemsRepo.listForScan(db, previous.id)) {
       if (!item.metadata) continue
-      if (item.metadata.asin) carried.set(item.metadata.asin, item.metadata)
-      if (item.externalId) carried.set(item.externalId, item.metadata)
-      carried.set(item.relPath, item.metadata)
+      const known = {
+        metadata: item.metadata,
+        // A hand edit replaced the match, so the old score is not about it.
+        // Null rather than 0: "unscored" is what lets a type judge for itself.
+        matchScore: !item.edited && item.matchScore > 0 ? item.matchScore : null,
+      }
+      if (item.metadata.asin) carried.set(item.metadata.asin, known)
+      if (item.externalId) carried.set(item.externalId, known)
+      carried.set(item.relPath, known)
     }
     return carried
   }

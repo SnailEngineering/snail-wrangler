@@ -116,7 +116,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       `startsWith` in `fileMoves`). *Verified:* filing `Alien.mkv` also moved `Aliens.mkv`, as
       `Alien (1979)s.mkv`. Same for `S01E1`/`S01E10` and `Track 1`/`Track 10`. A companion must
       never be another primary media file, nor belong to a longer-named one beside it.
-- [ ] **A rescan inflates confidence** (`src/main/ipc.js`, `matchScore = cached ? 1 : 0`).
+- [x] **A rescan inflates confidence** (`src/main/ipc.js`, `matchScore = cached ? 1 : 0`).
       *Verified:* a 0.55 match came back as 0.95 and was counted by "Select safe fixes". Carry the
       original score with the carried metadata.
 - [ ] **Scanning an unmounted or unreadable root stores an empty scan.** *Verified:* the library
