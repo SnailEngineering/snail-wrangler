@@ -4,9 +4,9 @@ import React, { useState, useEffect, useRef } from 'react'
 // behind it. Most of the time the point is to pick up new items without
 // re-paying for the ones already resolved — but sometimes the library's own
 // answers are what's wrong: a bad match that carried forward across every
-// rescan since (see ipc.js's carryOverFrom), a stale provider cache, or just
-// wanting a clean-slate check after fixing something by hand. One button
-// cannot mean both, so Re-scan asks first rather than guessing which.
+// rescan since (see carryOverFrom in ipc/enrichment.js), a stale provider
+// cache, or just wanting a clean-slate check after fixing something by hand.
+// One button cannot mean both, so Re-scan asks first rather than guessing.
 
 export default function RescanDialog({ libraryId, type, onCancel, onConfirm }) {
   const [mode, setMode] = useState('soft')

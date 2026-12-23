@@ -251,7 +251,8 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 - [x] "Ignore this item", remembered across scans. *Done:* the mark is on the row, by path, follows
       moves, undo and re-casing, and waits out a discarded scan. An ignored item cannot be approved
       or moved, and only the All and Ignored tabs list it
-- [ ] Split `src/main/ipc.js` by concern, with no behaviour change
+- [x] Split `src/main/ipc.js` by concern, with no behaviour change. *Done:* the handlers are in
+      `src/main/ipc/`, moved as they were; `ipc.js` builds what they share and hands it to each
 - [x] One TMDB key shared by movie and TV libraries. *Done:* sealed once for the app and never sent
       to the renderer; a library's own key still comes first. Keys saved before are shared at startup
       only where they all agree
