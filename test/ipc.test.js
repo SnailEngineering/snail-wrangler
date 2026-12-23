@@ -29,6 +29,7 @@ Module._load = function (request, ...rest) {
 }
 const { registerHandlers } = require('../src/main/ipc')
 const { open } = require('../src/main/db')
+const { createDiskWork } = require('../src/main/disk-work')
 const session = require('../src/main/session')
 Module._load = realLoad
 
@@ -48,12 +49,13 @@ function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-ipc-'))
   const db = open(path.join(dir, 'snail-wrangler.db'))
   const win = fakeWindow()
+  const work = createDiskWork()
   handlers.clear()
-  registerHandlers(win, db)
+  registerHandlers(win, db, { work })
   // Async on purpose: ipcMain turns a handler's synchronous throw into a
   // rejected invoke, and the renderer only ever sees the promise.
   const invoke = async (channel, ...args) => handlers.get(channel)({}, ...args)
-  return { db, dir, win, invoke }
+  return { db, dir, win, invoke, work }
 }
 
 const tempDir = name => fs.mkdtempSync(path.join(os.tmpdir(), `sw-${name}-`))
@@ -2385,4 +2387,87 @@ test('ipc: a film on a shelf of folders called CD1 can still be moved', async ()
   assert.equal((await moveOne(invoke, scanId, itemPath)).results[0].status, 'moved')
   assert.deepEqual(fs.readdirSync(path.join(root, 'Heat (1995)')), ['Heat.avi'])
   db.close()
+})
+
+// --- stopping part-way, to quit ---------------------------------------------------
+
+async function threeFilms(h) {
+  const cache = require('../src/main/db/repo/cache').forProvider(h.db, 'tmdb')
+  const years = { Alien: '1979', Heat: '1995', Ronin: '1998' }
+  for (const [title, year] of Object.entries(years)) {
+    cache.setBySearch(title, year, { metadata: { tmdbId: year, title, year, directors: [], source: 'tmdb' }, matchScore: 1 })
+  }
+  const made = await movieLibrary(h.invoke, h.db, {
+    tree: Object.entries(years).map(([title, year]) => `Shelf/${title} (${year})/a.mkv`),
+  })
+  await h.invoke('items:approve-matching', made.scanId, { filter: 'all' })
+  const send = h.win.webContents.send
+  return {
+    ...made,
+    approved: await h.invoke('items:approved', made.scanId),
+    // Quitting is asked for while the first item is in hand.
+    stopDuring: channel => {
+      h.win.webContents.send = (name, data) => {
+        if (name === channel && data.current === 1) h.work.stop()
+        send(name, data)
+      }
+    },
+  }
+}
+
+test('ipc: a batch stopped part-way finishes the item in hand and keeps the rest approved', async () => {
+  const h = harness()
+  const { library, scanId, root, approved, stopDuring } = await threeFilms(h)
+  stopDuring('execute:progress')
+  const { results, batchId } = await h.invoke('proposals:execute', { scanId, approved })
+  assert.deepEqual(results.map(r => r.status), ['moved', 'skipped', 'skipped'])
+  assert.match(results[1].reason, /stopped before/)
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Shelf')), ['Heat (1995)', 'Ronin (1998)'])
+
+  const left = await h.invoke('items:approved', scanId)
+  assert.deepEqual(left.map(i => i.folderName), ['Heat (1995)', 'Ronin (1998)'])
+  const [batch] = await h.invoke('history:list', library.id)
+  assert.deepEqual([batch.batchId, batch.counts.moved, batch.counts.skipped, batch.counts.planned], [batchId, 1, 2, 0])
+  assert.equal(h.work.busy(), false)
+  h.win.webContents.send = () => {}
+  const rest = await h.invoke('proposals:execute', { scanId, approved: left })
+  assert.deepEqual(rest.results.map(r => r.status), ['moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: an undo stopped part-way can be finished later', async () => {
+  const h = harness()
+  const { library, scanId, root, approved, stopDuring } = await threeFilms(h)
+  const { batchId } = await h.invoke('proposals:execute', { scanId, approved })
+  stopDuring('undo:progress')
+  const first = await h.invoke('history:undo', library.id, batchId)
+  assert.deepEqual(first.map(r => r.status), ['undone', undefined, undefined])
+  assert.match(first[1].reason, /stopped before/)
+  assert.ok(first[1].relFrom)
+  h.win.webContents.send = () => {}
+  assert.deepEqual((await h.invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone', 'undone'])
+  assert.equal(fs.readdirSync(path.join(root, 'Shelf')).length, 3)
+  h.db.close()
+})
+
+test('ipc: a library being changed refuses a second move or undo until it is done', async () => {
+  const h = harness()
+  const { library, scanId, approved } = await threeFilms(h)
+  const first = h.invoke('proposals:execute', { scanId, approved })
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /still being changed/)
+  await assert.rejects(h.invoke('history:undo', library.id, 'any'), /still being changed/)
+  assert.deepEqual((await first).results.map(r => r.status), ['moved', 'moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: a stopped batch still reports a move preflight refused as refused', async () => {
+  const h = harness()
+  const { scanId, root, approved, stopDuring } = await threeFilms(h)
+  fs.mkdirSync(path.join(root, 'Ronin (1998)'))
+  stopDuring('execute:progress')
+  const { results } = await h.invoke('proposals:execute', { scanId, approved })
+  assert.deepEqual(results.map(r => r.status), ['moved', 'skipped', 'error'])
+  assert.match(results[2].reason, /destination already exists/)
+  assert.deepEqual((await h.invoke('items:approved', scanId)).map(i => i.folderName), ['Heat (1995)'])
+  h.db.close()
 })

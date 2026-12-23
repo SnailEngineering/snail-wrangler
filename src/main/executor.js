@@ -183,8 +183,8 @@ function newBatchId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-function planBatch(libraryPath, proposals) {
-  const batchId = newBatchId()
+// One event per rename the proposals imply.
+function eventsFor(proposals, fields) {
   const timestamp = new Date().toISOString()
   const events = []
   for (const p of proposals) {
@@ -196,8 +196,7 @@ function planBatch(libraryPath, proposals) {
       : [{ from: p.path, to: p.proposedPath ?? null }]
     for (const m of moves) {
       events.push({
-        event: 'planned',
-        batchId,
+        ...fields,
         from: m.from,
         to: m.to,
         kind: p.kind === 'file' ? 'file' : 'folder',
@@ -206,8 +205,21 @@ function planBatch(libraryPath, proposals) {
       })
     }
   }
-  appendEvents(libraryPath, events)
+  return events
+}
+
+function planBatch(libraryPath, proposals) {
+  const batchId = newBatchId()
+  appendEvents(libraryPath, eventsFor(proposals, { event: 'planned', batchId }))
   return batchId
+}
+
+// Planned, and then not reached because the user stopped the batch. Said in
+// the log, so it does not read as a batch a crash cut short.
+const STOPPED = 'stopped before this one was reached'
+
+function skipRest(libraryPath, batchId, proposals) {
+  return tryAppend(libraryPath, eventsFor(proposals, { event: 'skipped', batchId, reason: STOPPED }))
 }
 
 // Appending to moves.log can fail — the NAS dropped, the disk filled — and
@@ -414,6 +426,6 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 }
 
 module.exports = {
-  move, moveFolder, moveFile, planBatch, readLog, readRaw, appendEvents, moveLogPath,
+  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, appendEvents, moveLogPath,
   pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED,
 }

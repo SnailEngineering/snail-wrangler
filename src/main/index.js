@@ -12,10 +12,30 @@ const { sealStoredCredentials } = require('./session')
 const { importLegacyJson } = require('./db/import-json')
 const { allowedNavigation } = require('./navigation')
 const { menuTemplate } = require('./menu')
+const { createDiskWork } = require('./disk-work')
+const { createQuitGuard } = require('./quit-guard')
 
 const isDev = !app.isPackaged
 const INDEX_PATH = path.join(__dirname, '../../dist/index.html')
 const mayNavigate = allowedNavigation({ isDev, devOrigin: DEV_ORIGIN, indexPath: INDEX_PATH })
+
+// Moves and undos under way, and what stands between them and a quit.
+const work = createDiskWork()
+const guard = createQuitGuard({
+  work,
+  ask: async options => {
+    const target = win && !win.isDestroyed() ? win : null
+    if (target) {
+      // A question attached to a window nobody can see is never answered.
+      if (target.isMinimized()) target.restore()
+      target.show()
+    }
+    const { response } = await (target ? dialog.showMessageBox(target, options) : dialog.showMessageBox(options))
+    return response
+  },
+  // After the reply to whoever asked for the work has gone out.
+  quit: () => setImmediate(() => app.quit()),
+})
 
 function applySecurityPolicy() {
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
@@ -63,6 +83,16 @@ function createWindow(background) {
   win.webContents.on('will-navigate', (event, url) => {
     if (!mayNavigate(url)) event.preventDefault()
   })
+
+  // Closing the last window quits everywhere but macOS, where the app and the
+  // work go on without one. Held here, before the window is gone.
+  win.on('close', event => {
+    if (process.platform !== 'darwin' && guard.holds()) event.preventDefault()
+  })
+  // Windows, logging off or shutting down, which `before-quit` never hears of.
+  // The first can be held back; by the second there is only time to stop.
+  win.on('query-session-end', event => { if (guard.holds()) event.preventDefault() })
+  win.on('session-end', () => work.stop())
 
   if (isDev) {
     win.loadURL(DEV_ORIGIN)
@@ -157,7 +187,7 @@ async function start() {
   // window asks for the current one rather than keeping the first.
   win = createWindow(background())
   const currentWindow = () => (win && !win.isDestroyed() ? win : null)
-  registerHandlers(currentWindow, db)
+  registerHandlers(currentWindow, db, { work })
 
   // On `system`, the OS switching theme under a running app has to move the
   // window's background with it — the renderer follows via matchMedia.
@@ -172,10 +202,15 @@ async function start() {
 
 // Writes are committed as they happen, so there is nothing to flush on the way
 // out — just checkpoint the write-ahead log and let go of the file.
-app.on('before-quit', () => {
+//
+// Not in `before-quit`: that one can be refused, and the work it was refused
+// for still has the database to write to.
+app.on('will-quit', () => {
   try { db?.close() } catch { /* nothing more we can do while exiting */ }
   db = null
 })
+
+app.on('before-quit', event => { if (guard.holds()) event.preventDefault() })
 
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()

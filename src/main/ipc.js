@@ -13,6 +13,7 @@ const { valueAt } = require('../shared/fields.mjs')
 const mediaTypes = require('./media')
 const templates = require('./templates')
 const { csvTable } = require('./csv')
+const { createDiskWork } = require('./disk-work')
 const cacheRepo = require('./db/repo/cache')
 const scansRepo = require('./db/repo/scans')
 const itemsRepo = require('./db/repo/items')
@@ -41,7 +42,7 @@ const PREVIEW_SAMPLES = 4
 // one. Anything that closed over the first window would be talking to a
 // destroyed object from then on — an execute would have written its plan to
 // moves.log and then thrown on its first progress update.
-function registerHandlers(windowFor, db) {
+function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   const currentWindow = () => {
     const win = typeof windowFor === 'function' ? windowFor() : windowFor
     return win && !win.isDestroyed() ? win : null
@@ -1075,8 +1076,17 @@ function registerHandlers(windowFor, db) {
     }) ?? relPath
   }
 
+  // Registered for as long as it runs, the bookkeeping after the last move
+  // included: quitting waits for the whole of it.
+  const whileChanging = (library, kind, run) =>
+    work.run({ libraryId: library.id, libraryName: library.name, kind }, run)
+
   ipcMain.handle('proposals:execute', async (_, { scanId, approved }) => {
     const library = scanLibrary(scanId)
+    return whileChanging(library, 'move', job => execute(library, scanId, approved, job))
+  })
+
+  async function execute(library, scanId, approved, job) {
     const type = typeFor(library)
     const libraryPath = library.rootPath
 
@@ -1123,8 +1133,11 @@ function registerHandlers(windowFor, db) {
     }
 
     const results = []
+    job.total = approved.length
     for (let i = 0; i < approved.length; i++) {
       const proposal = approved[i]
+      if (job.stopping) break
+      job.current = i + 1
       send('execute:progress', {
         current: i + 1,
         total: approved.length,
@@ -1147,9 +1160,27 @@ function registerHandlers(windowFor, db) {
       await new Promise(resolve => setImmediate(resolve))
     }
 
+    // Stopped by quitting. What was not reached is untouched: the moves that
+    // would have run are logged as skipped and stay approved, and one that
+    // preflight had already refused is still reported as refused.
+    const reached = results.length
+    const unmoved = approved.slice(reached).filter((_, i) => checks[reached + i].ok).map(asRecorded)
+    if (unmoved.length > 0) executor.skipRest(libraryPath, batchId, unmoved)
+    results.push(...approved.slice(reached).map((p, i) => {
+      const check = checks[reached + i]
+      return {
+        from: p.path,
+        to: p.proposedPath ?? null,
+        status: check.ok ? 'skipped' : 'error',
+        reason: check.ok ? executor.STOPPED : check.reason,
+      }
+    }))
+
     // Walk the scan forward to match the disk: a moved book gets its new path
     // and loses the problems that were about where it used to be.
     transaction(db, () => {
+      // First, while every row still has the path it was approved under.
+      itemsRepo.setApproved(db, scanId, toRelative(libraryPath, unmoved.map(p => p.path)))
       for (const result of results) {
         if (result.status !== 'moved') continue
         itemsRepo.relocate(
@@ -1164,7 +1195,6 @@ function registerHandlers(windowFor, db) {
         )
       }
       recaseSiblings(scanId, libraryPath, results.filter(r => r.status === 'moved'))
-      itemsRepo.setApproved(db, scanId, [])
     })
 
     if (batchId) {
@@ -1177,7 +1207,7 @@ function registerHandlers(windowFor, db) {
     }
 
     return { results, batchId }
-  })
+  }
 
   // --- plan export ---------------------------------------------------------
 
@@ -1283,10 +1313,17 @@ function registerHandlers(windowFor, db) {
   ipcMain.handle('history:undo', async (_, libraryId, batchId) => {
     const library = session.libraryOr(db, libraryId)
     if (!library) return []
+    return whileChanging(library, 'undo', job => undo(library, batchId, job))
+  })
+
+  async function undo(library, batchId, job) {
     const libraryPath = library.rootPath
     const results = await history.executeUndo(libraryPath, batchId, {
-      onProgress: ({ current, total, entry }) =>
-        send('undo:progress', { libraryId: library.id, batchId, current, total, from: entry.to, to: entry.from }),
+      onProgress: ({ current, total, entry }) => {
+        Object.assign(job, { current, total })
+        send('undo:progress', { libraryId: library.id, batchId, current, total, from: entry.to, to: entry.from })
+      },
+      isStopping: () => job.stopping,
     })
 
     // Walk the scan back to match the disk rather than discarding it. A rescan
@@ -1335,7 +1372,7 @@ function registerHandlers(windowFor, db) {
     // undo can say which moves stayed put and why.
     const rel = relativeTo(libraryPath)
     return results.map(r => ({ ...r, relFrom: rel(r.entry?.to), relTo: rel(r.entry?.from) }))
-  })
+  }
 }
 
 module.exports = { registerHandlers }

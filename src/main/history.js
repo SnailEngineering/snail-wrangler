@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { readLog, appendEvents, pruneEmptyAncestors, matchCase, restoreCase } = require('./executor')
+const { readLog, appendEvents, pruneEmptyAncestors, matchCase, restoreCase, STOPPED } = require('./executor')
 const { isInsideRoot } = require('./paths')
 const { sameEntry } = require('./preflight')
 
@@ -142,10 +142,17 @@ function journal(libraryPath, result) {
 // and the window with it — for their whole length.
 const yieldToEventLoop = () => new Promise(resolve => setImmediate(resolve))
 
-async function executeUndo(libraryPath, batchId, { onProgress } = {}) {
+//
+// `isStopping` ends it between operations. What was not reached is still
+// `moved` in the log, so it can be undone later.
+async function executeUndo(libraryPath, batchId, { onProgress, isStopping } = {}) {
   const plan = planUndo(libraryPath, batchId)
   const results = []
   for (let i = 0; i < plan.length; i++) {
+    if (isStopping?.()) {
+      results.push(...plan.slice(i).map(item => ({ ...item, ok: false, reason: STOPPED })))
+      break
+    }
     onProgress?.({ current: i + 1, total: plan.length, entry: plan[i].entry })
     results.push(journal(libraryPath, undoOne(plan[i], libraryPath)))
     await yieldToEventLoop()
