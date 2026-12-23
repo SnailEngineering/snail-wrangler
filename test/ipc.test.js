@@ -1669,6 +1669,26 @@ test('ipc: history says what moved where, in the library\'s own terms', async ()
   db.close()
 })
 
+test('ipc: pointing a library at its new mount keeps moves logged with absolute paths undoable', async () => {
+  const { db, invoke } = harness()
+  const root = tempDir('oldmount')
+  const to = path.join(root, 'Brandon Sanderson', 'Warbreaker')
+  fs.mkdirSync(to, { recursive: true })
+  fs.writeFileSync(path.join(root, 'moves.log'), JSON.stringify({
+    event: 'moved', batchId: 'old', from: path.join(root, 'Books', 'Warbreaker'), to, timestamp: '2026-01-01T00:00:00.000Z',
+  }) + '\n')
+  const { library } = await invoke('libraries:add', { mediaType: 'audiobooks', rootPath: root })
+
+  const next = path.join(tempDir('newmount'), 'Audiobooks')
+  fs.renameSync(root, next)
+  await invoke('libraries:update', library.id, { rootPath: next })
+
+  const [result] = await invoke('history:undo', library.id, 'old')
+  assert.equal(result.status, 'undone', result.reason)
+  assert.ok(fs.existsSync(path.join(next, 'Books', 'Warbreaker')))
+  db.close()
+})
+
 // --- the plan export ------------------------------------------------------------
 
 test('ipc: a plan export has the type\'s own columns, not an audiobook\'s', async () => {

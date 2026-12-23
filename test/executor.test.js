@@ -4,7 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
-const { moveFolder, planBatch, readLog, readRaw, moveLogPath } = require('../src/main/executor')
+const { moveFolder, planBatch, readLog, readRaw, moveLogPath, appendEvents, noteFormerRoot } = require('../src/main/executor')
 const { listBatches, planUndo, executeUndo } = require('../src/main/history')
 
 function tmpLib() {
@@ -322,4 +322,109 @@ test('undo: each operation is journalled as it lands, and a journal failure is r
   assert.equal(results[0].journalError, undefined)
   assert.match(results[1].journalError, /moves\.log could not be written/)
   assert.ok(fs.existsSync(path.join(b, 'a.m4b')), 'the second folder was still put back')
+})
+
+// --- a library that is mounted somewhere else ------------------------------
+
+// The same library under a new path, as a remounted share is.
+function remount(root) {
+  const next = path.join(tmpLib(), 'remounted')
+  fs.renameSync(root, next)
+  return next
+}
+
+const line = e => JSON.stringify({ timestamp: '2026-01-01T00:00:00.000Z', ...e }) + '\n'
+
+test('moves.log: paths are stored relative to the library, separated by /', async () => {
+  const root = tmpLib()
+  const from = mkBook(root, path.join('Books', 'Wanderer'))
+  const to = path.join(root, 'An Author', 'Wanderer')
+  await moveFolder({ path: from, proposedPath: to }, root, planBatch(root, [{ path: from, proposedPath: to }]))
+
+  assert.deepEqual(readRaw(root).map(e => [e.event, e.from, e.to]), [
+    ['planned', 'Books/Wanderer', 'An Author/Wanderer'],
+    ['moved', 'Books/Wanderer', 'An Author/Wanderer'],
+  ])
+  assert.deepEqual(readLog(root).map(e => [e.from, e.to]), [[from, to]], 'and read back absolute')
+})
+
+test('moves.log: a backslash in a POSIX file name is part of the name', { skip: path.sep !== '/' }, () => {
+  const root = tmpLib()
+  const paths = [path.join(root, 'AC\\DC', 'Track'), path.join(root, '\\\\Odd', 'C:', 'x')]
+  appendEvents(root, paths.map(from => ({ event: 'moved', batchId: 'b', from, to: `${from} 2` })))
+  assert.deepEqual(readLog(root).map(e => [e.from, e.to]), paths.map(p => [p, `${p} 2`]))
+})
+
+test('undo: works after the library is mounted at another path', async () => {
+  const root = tmpLib()
+  const from = mkBook(root, path.join('Books', 'Wanderer'))
+  const to = path.join(root, 'An Author', 'Wanderer')
+  const batchId = planBatch(root, [{ path: from, proposedPath: to }])
+  await moveFolder({ path: from, proposedPath: to }, root, batchId)
+
+  const next = remount(root)
+  const [result] = await executeUndo(next, batchId)
+  assert.equal(result.status, 'undone', result.reason)
+  assert.ok(fs.existsSync(path.join(next, 'Books', 'Wanderer', 'a.m4b')))
+})
+
+test('undo: a batch logged with absolute paths is settled by a relative undo', async () => {
+  const root = tmpLib()
+  const to = mkBook(root, path.join('An Author', 'Wanderer'))
+  const from = path.join(root, 'Books', 'Wanderer')
+  fs.writeFileSync(moveLogPath(root), line({ event: 'moved', batchId: 'old', from, to }))
+
+  const [result] = await executeUndo(root, 'old')
+  assert.equal(result.status, 'undone', result.reason)
+  assert.equal(listBatches(root).find(b => b.batchId === 'old').undoable, false, 'the old entry must stop offering undo')
+})
+
+test('undo: absolute paths from a former root are found once that root is noted', async () => {
+  const root = tmpLib()
+  const to = mkBook(root, path.join('An Author', 'Wanderer'))
+  fs.writeFileSync(moveLogPath(root),
+    line({ event: 'moved', batchId: 'old', from: path.join(root, 'Books', 'Wanderer'), to }))
+  const next = remount(root)
+
+  assert.equal(planUndo(next, 'old')[0].ok, false, 'nothing says where the old paths were')
+  noteFormerRoot(next, root)
+  const [result] = await executeUndo(next, 'old')
+  assert.equal(result.status, 'undone', result.reason)
+  assert.ok(fs.existsSync(path.join(next, 'Books', 'Wanderer', 'a.m4b')))
+})
+
+test('moves.log: a former root is noted only where absolute paths need it', async () => {
+  const root = tmpLib()
+  noteFormerRoot(root, '/somewhere/else')
+  assert.ok(!fs.existsSync(moveLogPath(root)), 'no log is created to hold it')
+
+  const from = mkBook(root, 'Book')
+  planBatch(root, [{ path: from, proposedPath: path.join(root, 'Author', 'Book') }])
+  noteFormerRoot(root, '/somewhere/else')
+  assert.ok(readRaw(root).every(e => e.event !== 'root'))
+})
+
+test('undo: a logged path that climbs out of the library is refused', () => {
+  const root = tmpLib()
+  fs.writeFileSync(moveLogPath(root), line({ event: 'moved', batchId: 'x', from: '../outside', to: 'Book' }))
+  const [plan] = planUndo(root, 'x')
+  assert.equal(plan.ok, false)
+  assert.match(plan.reason, /outside library root/)
+})
+
+for (const [name, gap] of [['with', '\n'], ['without', '']]) {
+  test(`moves.log: lines appended after a legacy array are read, ${name} a line break between`, () => {
+    const root = tmpLib()
+    const legacy = [{ batchId: 'old', from: '/lib/A [B00XXXXXXX]', to: '/lib/B', status: 'moved', timestamp: '2026-01-01T00:00:00.000Z' }]
+    fs.writeFileSync(moveLogPath(root),
+      JSON.stringify(legacy, null, 2) + gap + line({ event: 'moved', batchId: 'new', from: 'C [x]', to: 'D' }))
+    assert.deepEqual(readLog(root).map(e => e.batchId), ['old', 'new'])
+  })
+}
+
+test('moves.log: appending after a torn line loses only the torn line', () => {
+  const root = tmpLib()
+  fs.writeFileSync(moveLogPath(root), '{"event":"mov')
+  appendEvents(root, [{ event: 'moved', batchId: 'b', from: path.join(root, 'A'), to: path.join(root, 'B') }])
+  assert.deepEqual(readLog(root).map(e => e.batchId), ['b'])
 })

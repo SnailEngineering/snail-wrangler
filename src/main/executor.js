@@ -8,6 +8,16 @@ const { sameEntry } = require('./preflight')
 //   { event: 'planned'|'moved'|'failed'|'skipped'|'undone',
 //     batchId, from, to, timestamp, kind?, group?, reason?, reverses? }
 //
+// `from`, `to` and `group` are stored relative to the library, separated by
+// `/`, so the log still means the same thing once the library is mounted
+// somewhere else. Entries written before that hold absolute paths, and both
+// kinds can sit in one log, or in one batch. `readLog` resolves either against
+// the library as it is now; nothing outside this file sees a stored path.
+//
+// { event: 'root', root, timestamp } names a folder this library used to be
+// at. It is written when the library is pointed at a new root, and is what
+// lets the absolute entries of an older log be found again.
+//
 // `kind` is 'folder' or 'file'. Entries written before file moves existed have
 // none and read as 'folder', which is what they all were.
 //
@@ -45,25 +55,51 @@ function readRaw(libraryPath) {
   if (!trimmed) return []
 
   // Logs written before the switch to line-delimited events are a single
-  // JSON array. Read them so history and undo keep working across the change.
+  // JSON array. Read them so history and undo keep working across the change —
+  // including the lines appended after the array since, with or without a line
+  // break between the two. `]` then `{"` cannot occur inside the array: within
+  // a string the quote would be escaped.
   if (trimmed.startsWith('[')) {
-    try {
-      const legacy = JSON.parse(trimmed)
-      return Array.isArray(legacy)
-        ? legacy.map(e => ({ ...e, event: e.event ?? e.status ?? 'planned' }))
-        : []
-    } catch {
-      return []
-    }
+    const end = trimmed.search(/\]\s*(?:\{"|$)/) + 1
+    let legacy = []
+    try { legacy = JSON.parse(trimmed.slice(0, end)) } catch { /* the lines after it still count */ }
+    return [
+      ...legacy.map(e => ({ ...e, event: e?.event ?? e?.status ?? 'planned' })),
+      ...parseLines(trimmed.slice(end)),
+    ]
   }
 
+  return parseLines(trimmed)
+}
+
+function parseLines(text) {
   const events = []
-  for (const line of trimmed.split('\n')) {
+  for (const line of text.split('\n')) {
     const s = line.trim()
     if (!s) continue
-    try { events.push(JSON.parse(s)) } catch { /* skip a torn trailing line */ }
+    try { events.push(JSON.parse(s)) } catch { /* skip a torn line */ }
   }
   return events
+}
+
+// Absolute on the machine that wrote it, which need not be this one.
+const looksAbsolute = p => /^(?:\/|\\\\|[A-Za-z]:[\\/])/.test(p)
+
+// A path as the log stores it. One that is not inside the library, or whose
+// relative form would read back as absolute, is stored as it is.
+function toLogged(p, libraryPath) {
+  if (!p || !path.isAbsolute(p) || !isInsideRoot(p, libraryPath)) return p
+  const rel = path.relative(libraryPath, p).split(path.sep).join('/')
+  return rel && !looksAbsolute(rel) ? rel : p
+}
+
+// And back again, against the library as it is now.
+function fromLogged(p, libraryPath, formerRoots) {
+  if (!p || typeof p !== 'string') return p
+  if (!looksAbsolute(p)) return path.join(libraryPath, ...p.split('/'))
+  if (isInsideRoot(p, libraryPath)) return p
+  const former = formerRoots.find(root => isInsideRoot(p, root))
+  return former ? path.join(libraryPath, path.relative(former, p)) : p
 }
 
 // Fold the event stream into one entry per (batch, source), latest state
@@ -71,8 +107,16 @@ function readRaw(libraryPath) {
 // which is exactly how an interrupted batch should read.
 function readLog(libraryPath) {
   const byKey = new Map()
-  for (const e of readRaw(libraryPath)) {
-    if (!e || !e.from) continue
+  const raw = readRaw(libraryPath)
+  // Longest first, so a root inside another one is matched as itself.
+  const formerRoots = raw.filter(e => e?.event === 'root' && typeof e.root === 'string').map(e => e.root)
+    .sort((a, b) => b.length - a.length)
+  const resolve = p => fromLogged(p, libraryPath, formerRoots)
+  for (const stored of raw) {
+    if (!stored || !stored.from) continue
+    // Resolved before folding: undoing an older batch settles an absolute
+    // `moved` with a relative `undone`, and the two have to meet.
+    const e = { ...stored, from: resolve(stored.from), to: resolve(stored.to), group: resolve(stored.group) }
     const key = `${e.batchId ?? ''} ${e.from}`
     const prev = byKey.get(key)
     const status = e.event ?? e.status ?? 'planned'
@@ -97,10 +141,42 @@ function readLog(libraryPath) {
 
 function appendEvents(libraryPath, events) {
   if (!libraryPath || events.length === 0) return
-  const payload = events.map(e => JSON.stringify(e)).join('\n') + '\n'
+  const stored = p => toLogged(p, libraryPath)
+  const lines = events.map(e => JSON.stringify({ ...e, from: stored(e.from), to: stored(e.to), group: stored(e.group) }))
+  const payload = (endsMidLine(libraryPath) ? '\n' : '') + lines.join('\n') + '\n'
   // One append of one complete buffer: the kernel will not interleave it with
   // another writer, and a failure leaves prior lines untouched.
   fs.appendFileSync(moveLogPath(libraryPath), payload)
+}
+
+// Whether the log stops partway through a line: a write a crash cut short, or
+// the older array format, which ended without a line break. Appending straight
+// after either would lose the first new event along with it.
+function endsMidLine(libraryPath) {
+  let fd
+  try {
+    fd = fs.openSync(moveLogPath(libraryPath), 'r')
+    const { size } = fs.fstatSync(fd)
+    if (size === 0) return false
+    const last = Buffer.alloc(1)
+    fs.readSync(fd, last, 0, 1, size - 1)
+    return last[0] !== 0x0a
+  } catch {
+    return false // no log yet, or one the append itself will report on
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+}
+
+// The library has been pointed at a new root. If its log holds absolute paths
+// from the old one, say where they were, so its past moves can still be
+// undone. Best effort: a log that cannot be written must not stop somebody
+// changing a setting.
+function noteFormerRoot(libraryPath, formerRoot) {
+  const stranded = readRaw(libraryPath).some(e =>
+    typeof e?.from === 'string' && looksAbsolute(e.from) &&
+    !isInsideRoot(e.from, libraryPath) && isInsideRoot(e.from, formerRoot))
+  if (stranded) tryAppend(libraryPath, [{ event: 'root', root: formerRoot, timestamp: new Date().toISOString() }])
 }
 
 function newBatchId() {
@@ -286,5 +362,5 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 
 module.exports = {
   move, moveFolder, moveFile, planBatch, readLog, readRaw, appendEvents, moveLogPath,
-  pruneEmptyAncestors, REFUSED,
+  pruneEmptyAncestors, noteFormerRoot, REFUSED,
 }

@@ -134,7 +134,7 @@ test('move file: every rename is journalled, under one group', async () => {
   const moved = events(root).filter(e => e.event === 'moved')
   assert.equal(moved.length, 2, 'the subtitle is recorded too, not just the film')
   assert.ok(moved.every(e => e.kind === 'file'))
-  assert.ok(moved.every(e => e.group === from), 'the set is one operation')
+  assert.ok(moved.every(e => e.group === 'Inception.2010.mkv'), 'the set is one operation')
 })
 
 test('move file: a proposal that changes nothing is skipped, not moved', async () => {
@@ -365,4 +365,16 @@ test('sidecars: a decomposed accent is part of the word before it', () => {
 
 test('sidecars: fileMoves refuses a longer name a stored scan still lists', () => {
   assert.equal(fileMoves({ from: '/l/Alien.mkv', to: '/l/Alien (1979).mkv', sidecars: ['Aliens.mkv'] }).length, 1)
+})
+
+test('undo: a film and its companions stay one operation once the library is mounted elsewhere', async () => {
+  const root = filmFixture()
+  const { batchId } = await movedFilm(root)
+  const next = path.join(fixture([]), 'remounted')
+  fs.renameSync(root, next)
+
+  const results = await history.executeUndo(next, batchId)
+  assert.deepEqual(results.map(r => r.status), ['undone'])
+  assert.equal(path.basename(results[0].entry.from), 'Inception.2010.mkv')
+  assert.ok(fs.existsSync(here(next, 'Inception.2010.srt')))
 })

@@ -156,7 +156,9 @@ function registerHandlers(windowFor, db) {
       const check = templates.validate(mediaTypes.patternFor(type, patch.layout), type?.tokens ?? [])
       if (!check.ok) throw new Error(check.error)
     }
-    return toRenderer(session.updateLibrary(db, current.id, patch))
+    const updated = session.updateLibrary(db, current.id, patch)
+    if (updated.rootPath !== current.rootPath) executor.noteFormerRoot(updated.rootPath, current.rootPath)
+    return toRenderer(updated)
   })
 
   // What a layout would do to this library, against real items from its newest
