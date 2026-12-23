@@ -536,6 +536,8 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 .confirm-nav input { flex: 1; }
 
 /* --- Inline notices --- */
+/* A flex row, so a sentence with anything inline in it needs an element of its
+   own: loose, each run of text is an item, with the gap around every one. */
 .notice {
   display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap;
   padding: 0.55rem 1.25rem; font-size: 0.8rem;

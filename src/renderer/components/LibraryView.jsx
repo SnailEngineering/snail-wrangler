@@ -406,9 +406,11 @@ export default function LibraryView({
             className="notice-bar"
             style={{ '--pct': `${Math.round(((enrichProgress?.done ?? 0) / Math.max(enrichProgress?.total ?? scanInfo?.discovered ?? 1, 1)) * 100)}%` }}
           />
-          Looking up metadata — <strong>{enrichProgress?.done ?? 0}</strong> of{' '}
-          <strong>{enrichProgress?.total ?? scanInfo?.discovered ?? 0}</strong>. You can review
-          and fix what has already resolved while this finishes.
+          <span>
+            Looking up metadata — <strong>{enrichProgress?.done ?? 0}</strong> of{' '}
+            <strong>{enrichProgress?.total ?? scanInfo?.discovered ?? 0}</strong>. You can review
+            and fix what has already resolved while this finishes.
+          </span>
           <button className="link-btn" onClick={onStopEnriching}>Stop looking up</button>
         </div>
       )}
@@ -434,20 +436,24 @@ export default function LibraryView({
 
       {!enrichProgress && !scanInfo?.enriching && scanInfo?.cancelled && (
         <div className="notice notice-warning">
-          {scanInfo.error
-            ? <>Metadata lookup stopped because something went wrong ({scanInfo.error})</>
-            : 'Metadata lookup stopped early'}{' '}
-          — <strong>{scanInfo.analysed}</strong> of{' '}
-          <strong>{scanInfo.discovered}</strong> {(type?.unit ?? 'items').toLowerCase()} were looked up. The rest have not been
-          checked yet.
+          <span>
+            {scanInfo.error
+              ? <>Metadata lookup stopped because something went wrong ({scanInfo.error})</>
+              : 'Metadata lookup stopped early'}{' '}
+            — <strong>{scanInfo.analysed}</strong> of{' '}
+            <strong>{scanInfo.discovered}</strong> {(type?.unit ?? 'items').toLowerCase()} were looked up. The rest have not been
+            checked yet.
+          </span>
           <button className="link-btn" onClick={() => onRescan('soft')} disabled={scanning}>Finish the lookups</button>
         </div>
       )}
 
       {partial && (
         <div className="notice notice-info">
-          Scanned <strong>{partial.folder}</strong> — {partial.found.toLocaleString()} {partial.found === 1 ? one : unit}
-          {partial.added > 0 ? <>, <strong>{partial.added}</strong> new</> : ', nothing new'}.
+          <span>
+            Scanned <strong>{partial.folder}</strong> — {partial.found.toLocaleString()} {partial.found === 1 ? one : unit}
+            {partial.added > 0 ? <>, <strong>{partial.added}</strong> new</> : ', nothing new'}.
+          </span>
           <button className="link-btn" onClick={onDismiss}>Dismiss</button>
         </div>
       )}
@@ -461,7 +467,9 @@ export default function LibraryView({
 
       {justIgnored && (
         <div className="notice notice-info">
-          Ignoring <strong>{justIgnored.folderName}</strong>. It stays where it is, and the Ignored tab lists it.
+          <span>
+            Ignoring <strong>{justIgnored.folderName}</strong>. It stays where it is, and the Ignored tab lists it.
+          </span>
           <button className="link-btn" onClick={() => ignore(justIgnored, false)}>Undo</button>
           <button className="link-btn" onClick={() => setJustIgnored(null)}>Dismiss</button>
         </div>

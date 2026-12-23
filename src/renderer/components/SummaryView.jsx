@@ -70,9 +70,11 @@ export default function SummaryView({ results, batchId, libraryId, remainingIssu
 
       {unjournalled.length > 0 && (
         <div className="notice notice-warning">
-          <strong>{unjournalled.length}</strong> {unjournalled.length === 1 ? 'move was' : 'moves were'} made
-          but could not be written to moves.log, so undo cannot reverse {unjournalled.length === 1 ? 'it' : 'them'}.
-          Note where {unjournalled.length === 1 ? 'it' : 'they'} went before leaving this screen.
+          <span>
+            <strong>{unjournalled.length}</strong> {unjournalled.length === 1 ? 'move was' : 'moves were'} made
+            but could not be written to moves.log, so undo cannot reverse {unjournalled.length === 1 ? 'it' : 'them'}.
+            Note where {unjournalled.length === 1 ? 'it' : 'they'} went before leaving this screen.
+          </span>
           {unjournalled.map((r, i) => (
             <div key={i} className="failure-row">
               <code>{r.from}</code> → <code>{r.to}</code>
