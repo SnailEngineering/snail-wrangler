@@ -115,6 +115,7 @@ the app's data folder and in `moves.log` beside each library, so they carry acro
 
 ```
 npm test        # node --test
+npm run e2e     # builds the window, then drives the real app on temp folders
 npm run dist    # packaged app for macOS / Windows / Linux
 ```
 

@@ -216,7 +216,11 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 ### Engineering and longer term
 
 - [ ] CI: tests and a renderer build on macOS, Windows and Linux
-- [ ] Renderer/end-to-end coverage: scan, approve, move, undo, on temp fixtures
+- [x] Renderer/end-to-end coverage: scan, approve, move, undo, on temp fixtures. *Done:*
+      `npm run e2e` drives the real app through its window (`e2e/`): four tests covering adding a
+      library, scanning, approving, moving, undoing, and quitting during a move. Not part of
+      `npm test`, so the count above does not include them. Run on macOS only; never on real
+      Windows or Linux
 - [x] Reconcile moves left `planned` by a crash. *Done:* `src/main/reconcile.js` asks the disk and
       appends what it says to `moves.log`; nothing is renamed or rewritten. What the disk cannot
       settle is recorded as not known. Checked at startup, before a scan or a move, and when Move
