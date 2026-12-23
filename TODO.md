@@ -215,7 +215,10 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 
 ### Engineering and longer term
 
-- [ ] CI: tests and a renderer build on macOS, Windows and Linux
+- [x] CI: tests and a renderer build on macOS, Windows and Linux. *Done:*
+      `.github/workflows/ci.yml` runs `npm test`, the build and `npm run e2e` on all three, with a
+      read-only token and SHA-pinned actions. **The workflow has not been run on GitHub**, and
+      nothing here has been run on real Windows, so expect the first run to find things
 - [x] Renderer/end-to-end coverage: scan, approve, move, undo, on temp fixtures. *Done:*
       `npm run e2e` drives the real app through its window (`e2e/`): four tests covering adding a
       library, scanning, approving, moving, undoing, and quitting during a move. Not part of
