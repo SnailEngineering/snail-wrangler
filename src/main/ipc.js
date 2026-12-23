@@ -1100,12 +1100,14 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       metadata: item.metadata,
       diff: item.diff,
       pending: item.pending,
+      proposedRelativePath: item.proposedRelPath,
       keptFor: item.keptFor,
     }))
     return [...findDuplicates(candidates, type).values()].map(group => ({
       key: group.key,
       suggested: group.suggested,
       chosen: group.chosen,
+      occupied: group.occupied,
       items: group.items.map(b => ({ path: b.path, relativePath: b.relativePath })),
     }))
   }

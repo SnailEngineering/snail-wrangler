@@ -5,15 +5,17 @@
 //
 //   pending       its lookup has not run
 //   duplicate     another copy is the one being kept
+//   blocked       the kept copy, with another already where it would go
 //   fixable       there is a move to approve
 //   unidentified  looked up, and nothing was found, so nothing is known about
 //                 whether it is filed correctly
 //   unfixable     something is wrong and no move is offered, a failed lookup
 //                 included
 //   correct       identified, and already where it belongs
-export function standing(item, { canFix = false, standDown = false } = {}) {
+export function standing(item, { canFix = false, standDown = false, blocked = false } = {}) {
   if (item.pending) return 'pending'
   if (standDown) return 'duplicate'
+  if (blocked) return 'unfixable'
   if (canFix) return 'fixable'
   if (!item.metadata && !item.lookupError) return 'unidentified'
   if (item.lookupError || item.issues?.length > 0) return 'unfixable'

@@ -3,6 +3,7 @@ import PathDiff from './PathDiff'
 import { valueAt } from '../../shared/fields.mjs'
 import { fileMoves } from '../../shared/sidecars.mjs'
 import { standing } from '../../shared/review.mjs'
+import { duplicateLead } from '../../shared/duplicates.mjs'
 
 const SEVERITY_CLASS = { error: 'sev-error', warning: 'sev-warning', info: 'sev-info' }
 
@@ -46,7 +47,10 @@ export default function ItemCard({
   const hasIssues = issues?.length > 0
   const canFix = fixable ?? (item.changed && !!item.proposedPath)
   const standDown = !!duplicate && !duplicate.isKeeper
-  const state = standing(item, { canFix, standDown })
+  // Kept, and waiting for the copy in its way: not correctly filed, whatever
+  // else is or is not wrong with it.
+  const blocked = !!duplicate?.occupied && duplicate.isKeeper && item.changed
+  const state = standing(item, { canFix, standDown, blocked })
 
   let cardClass = 'item-card'
   if (focused) cardClass += ' focused'
@@ -123,10 +127,7 @@ export default function ItemCard({
         {duplicate && (
           <div className="dup-panel">
             <div className="dup-lead">
-              {duplicate.count} copies of this item.{' '}
-              {duplicate.isKeeper
-                ? 'This is the copy that will be fixed.'
-                : 'Another copy is the one that will be fixed.'}
+              {duplicateLead(duplicate)}
             </div>
             {duplicate.others.map(other => (
               <div key={other.path} className="dup-other">

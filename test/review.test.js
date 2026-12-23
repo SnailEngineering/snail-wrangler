@@ -98,3 +98,7 @@ test('review: a move with no outcome is unfinished until it has been checked', (
   assert.equal(moveStatus({ status: 'planned', reason: 'not known: …' }), 'not known')
   assert.equal(moveStatus({ status: 'moved', reason: 'x' }), 'moved')
 })
+
+test('review: a kept copy with another in its way is never called correctly filed', () => {
+  assert.equal(standing({ metadata: {}, issues: [] }, { blocked: true }), 'unfixable')
+})

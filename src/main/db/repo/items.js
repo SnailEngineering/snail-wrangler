@@ -418,7 +418,8 @@ function listApprovedItems(db, scanId) {
 // the handful of columns the grouping needs, and only in the main process.
 function listForGrouping(db, scanId) {
   return db.prepare(`
-    SELECT rel_path, name, external_id, metadata, diff, pending, json_extract(extra, '$.keptFor') AS kept_for
+    SELECT rel_path, name, external_id, metadata, diff, proposed_rel_path, pending,
+           json_extract(extra, '$.keptFor') AS kept_for
     FROM item WHERE scan_id = ? AND pending = 0 ORDER BY rel_path
   `).all(scanId).map(r => ({
     relPath: r.rel_path,
@@ -427,6 +428,7 @@ function listForGrouping(db, scanId) {
     metadata: parseJson(r.metadata),
     diff: parseJson(r.diff),
     pending: !!r.pending,
+    proposedRelPath: r.proposed_rel_path,
     keptFor: r.kept_for,
   }))
 }

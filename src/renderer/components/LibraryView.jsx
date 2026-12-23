@@ -4,7 +4,7 @@ import EditDrawer from './EditDrawer'
 import RescanDialog from './RescanDialog'
 import useListNavigation from './useListNavigation'
 import FilterBar from './FilterBar'
-import { duplicateInfoFor, keptPath } from '../../shared/duplicates.mjs'
+import { duplicateInfoFor, stoodDown } from '../../shared/duplicates.mjs'
 import { openingFilter, bulkButtons, fixButton, interruptedNotice } from '../../shared/review.mjs'
 
 // The review list.
@@ -59,16 +59,7 @@ export default function LibraryView({
   const windowRef = useRef(window_)
   useEffect(() => { windowRef.current = window_ }, [window_])
 
-  // Only the copy the user is keeping may be acted on; the rest would race it
-  // to the same destination.
-  const suppressed = useMemo(() => {
-    const out = new Set()
-    for (const group of groups.values()) {
-      const keep = keptPath(group)
-      for (const b of group.items) if (b.path !== keep) out.add(b.path)
-    }
-    return out
-  }, [groups])
+  const suppressed = useMemo(() => stoodDown(groups.values()), [groups])
 
   const excluded = useMemo(() => [...suppressed], [suppressed])
   view.current = { scanId, filter: activeFilter, query: search, exclude: excluded }

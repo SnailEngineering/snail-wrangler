@@ -38,11 +38,25 @@ export function duplicateKey(item, type = null) {
 // The diff's own summary flags, as opposed to the components a type names.
 const SUMMARY = new Set(['structural', 'cosmetic', 'changed', 'current', 'proposed'])
 
+// Two spellings of one place. NFC and case folded, because on the volumes this
+// app is mostly used on they are one folder; where they are not, the cost is
+// only that nothing is offered until the other copy has gone.
+const place = p => String(p ?? '').normalize('NFC').toLowerCase()
+
+const occupies = (other, item) =>
+  other !== item && !!item.proposedRelativePath && place(other.relativePath) === place(item.proposedRelativePath)
+
+// Whether this copy is already where the group's item belongs. A copy just moved
+// there has no diff and no proposal left, so what says it is the place another
+// copy would be sent to.
+const inPlace = (item, group) => group.some(other => occupies(item, other))
+
 // How many components a copy would have to change to be correct. The copy
 // already closest to where it belongs is the sensible one to keep. Counted
 // over whatever components the diff carries, so a type's own vocabulary needs
 // no listing here.
-function distanceFromCorrect(item) {
+function distanceFromCorrect(item, group) {
+  if (inPlace(item, group)) return -1
   if (!item.diff) return 99
   if (!item.diff.changed) return 0
   return Object.entries(item.diff).filter(([k, v]) => v === true && !SUMMARY.has(k)).length
@@ -51,9 +65,9 @@ function distanceFromCorrect(item) {
 // Deterministic ordering so the same library always suggests the same copy:
 // closest to correct first, then the deeper path (more organised), then
 // alphabetical.
-function rank(a, b) {
-  const da = distanceFromCorrect(a)
-  const db = distanceFromCorrect(b)
+const rankIn = group => (a, b) => {
+  const da = distanceFromCorrect(a, group)
+  const db = distanceFromCorrect(b, group)
   if (da !== db) return da - db
   const sa = a.relativePath.split(/[\\/]/).length
   const sb = b.relativePath.split(/[\\/]/).length
@@ -64,8 +78,21 @@ function rank(a, b) {
 // The copy that is kept: the one the user chose, or failing that the suggestion.
 export const keptPath = group => group.chosen ?? group.suggested
 
-// Returns a Map of key -> { key, items, suggested, chosen } for keys held more
-// than once. `chosen` is the copy marked as kept for this very group, or null. Books still being looked up are excluded: a pending record has no
+// The copies nothing may act on: every one but the kept one, which would race it
+// to the same destination, and the kept one too while another copy is sitting
+// where it would go.
+export function stoodDown(groups) {
+  const out = new Set()
+  for (const group of groups) {
+    const keep = keptPath(group)
+    for (const item of group.items) if (item.path !== keep || group.occupied) out.add(item.path)
+  }
+  return out
+}
+
+// Returns a Map of key -> { key, items, suggested, chosen, occupied } for keys
+// held more than once. `chosen` is the copy marked as kept for this very group,
+// or null; `occupied` says another copy is already where the kept one would go. Books still being looked up are excluded: a pending record has no
 // metadata yet and would group everything unresolved together.
 export function findDuplicates(items, type = null) {
   const byKey = new Map()
@@ -81,11 +108,23 @@ export function findDuplicates(items, type = null) {
   const groups = new Map()
   for (const [key, list] of byKey) {
     if (list.length < 2) continue
-    const sorted = [...list].sort(rank)
-    const kept = sorted.filter(item => item.keptFor === key)
-    groups.set(key, { key, items: sorted, suggested: sorted[0].path, chosen: kept.length === 1 ? kept[0].path : null })
+    const sorted = [...list].sort(rankIn(list))
+    const chosen = sorted.filter(item => item.keptFor === key)
+    const kept = chosen.length === 1 ? chosen[0] : sorted[0]
+    groups.set(key, {
+      key, items: sorted, suggested: sorted[0].path, chosen: chosen.length === 1 ? kept.path : null,
+      occupied: sorted.some(item => occupies(item, kept)),
+    })
   }
   return groups
+}
+
+// What a card says about its place in a group.
+export function duplicateLead({ count, isKeeper, occupied }) {
+  const copies = `${count} copies of this item.`
+  if (!isKeeper) return `${copies} Another copy is the one being kept.`
+  if (occupied) return `${copies} This is the one being kept, but another copy is already where it would go. Remove that copy, then re-scan.`
+  return `${copies} This is the one being kept.`
 }
 
 // Per-item view of the grouping, for rendering.
@@ -99,6 +138,7 @@ export function duplicateInfoFor(item, groups, type = null) {
     key,
     count: group.items.length,
     isKeeper: item.path === keepPath,
+    occupied: !!group.occupied,
     keepPath,
     others: group.items.filter(b => b.path !== item.path),
   }

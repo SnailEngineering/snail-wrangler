@@ -148,3 +148,22 @@ test('findDuplicates: two different films are not a group', () => {
   ], MOVIES)
   assert.equal(groups.size, 0)
 })
+
+test('stoodDown: nothing in a group is offered while another copy is where the kept one would go', async () => {
+  const { stoodDown } = await import('../src/shared/duplicates.mjs')
+  const m = meta('B001', 'One', 'A')
+  const tidy = book({ relativePath: 'A/One [B001]', metadata: m, diff: null })
+  const messy = book({ relativePath: 'Books/One [B001]', metadata: m, diff: diff({ author: true }), proposedRelativePath: 'A/One [B001]' })
+  const by = items => findDuplicates(items).get('asin:B001')
+  assert.deepEqual([by([tidy, messy]).suggested, by([tidy, messy]).occupied], [tidy.path, false])
+  const chosen = by([tidy, { ...messy, keptFor: 'asin:B001' }])
+  assert.deepEqual([chosen.chosen, chosen.occupied], [messy.path, true])
+  assert.deepEqual([...stoodDown([chosen])].sort(), [tidy.path, messy.path].sort())
+})
+
+test('findDuplicates: the copy in the way is the one in place however it is capitalised', () => {
+  const m = meta('B001', 'One', 'A')
+  const tidy = book({ relativePath: 'a/one [B001]', metadata: m, diff: null })
+  const messy = book({ relativePath: 'Books/One [B001]', metadata: m, diff: diff({ author: true }), proposedRelativePath: 'A/One [B001]' })
+  assert.equal(findDuplicates([messy, tidy]).get('asin:B001').suggested, tidy.path)
+})
