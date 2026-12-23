@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 834 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 835 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -198,6 +198,9 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       had been moved, the grouping suggested the other, and offered to move it onto the first. A copy
       sitting where another would go is the one kept, and while the kept copy's place is taken the
       group offers nothing.
+- [x] **Undoing a batch made on another computer fails after putting the files back.** *Verified:*
+      with a scan open, `history:undo` rejects with `FOREIGN KEY constraint failed`, because the
+      batch is not in `move_batch`.
 
 ### UX
 

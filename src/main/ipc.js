@@ -1524,7 +1524,8 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       // The log settles the original move as `undone` so it stops counting as
       // reversible, then records the reversal under its own batch. The mirror
       // follows both halves.
-      movesRepo.settle(db, batchId, undone.map(r => ({
+      // A batch made on another computer is in the log and not in here.
+      if (movesRepo.batchExists(db, batchId)) movesRepo.settle(db, batchId, undone.map(r => ({
         fromRel: path.relative(libraryPath, r.entry.from),
         toRel: path.relative(libraryPath, r.entry.to),
         status: 'undone',
