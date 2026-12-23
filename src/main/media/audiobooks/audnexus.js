@@ -82,13 +82,36 @@ async function searchBestMatch(title, author, region) {
   return { match: metadata, score: matchScore, error: null }
 }
 
+// What the cache knows about an ASIN, and what it learns.
+//
+// A search answers for one Audible store, and so does "no such book": the US
+// store having nothing says nothing about the UK one. A book that was found is
+// the same book wherever it was found, so hits by ASIN are shared.
+//
+// The US store has no scope of its own. It is the default, and it is what the
+// entries written before any of this are read as.
+const scopeOf = region => (region && region !== 'us' ? region : null)
+
+function cachedByAsin(cache, asin, region) {
+  const shared = cache?.getById(asin)
+  if (shared?.metadata && !shared.stale) return shared
+  const scope = scopeOf(region)
+  const own = scope ? cache?.getById(asin, scope) : shared
+  if (own?.notFound) return own
+  return shared?.metadata ? shared : null
+}
+
+function rememberMiss(cache, asin, region, reason) {
+  cache?.setById(asin, { metadata: null, notFound: true, reason }, scopeOf(region))
+}
+
 // Returns { metadata, error, fromCache, matchScore, notFoundReason }.
 // metadata is null when nothing matched; error is set only on network/HTTP
 // failure. `cache` is optional; when provided it both reads (skipping network
 // calls) and writes (storing hits and confirmed-not-found results).
 async function fetchMetadata(folder, cache = null, { region = 'us' } = {}) {
   if (folder.asin) {
-    const cached = cache?.getById(folder.asin)
+    const cached = cachedByAsin(cache, folder.asin, region)
     if (cached?.metadata) {
       // A stale hit is served straight away; the caller refreshes it behind
       // the scenes so the next scan is current.
@@ -105,7 +128,7 @@ async function fetchMetadata(folder, cache = null, { region = 'us' } = {}) {
         // A region miss is a property of the configured region, not of the
         // book, so it is not cached as a permanent negative.
         if (res.reason !== 'region_unavailable') {
-          cache?.setById(folder.asin, { metadata: null, notFound: true, reason: res.reason })
+          rememberMiss(cache, folder.asin, region, res.reason)
         }
       } else if (res.error) {
         return { metadata: null, error: res.error, fromCache: false, matchScore: 0 }
@@ -117,7 +140,8 @@ async function fetchMetadata(folder, cache = null, { region = 'us' } = {}) {
   const title = cleanTitle(folder.folderName)
   const author = folder.segments.length > 1 ? folder.segments[0] : null
 
-  const cached = cache?.getBySearch(title, author)
+  const scope = scopeOf(region)
+  const cached = cache?.getBySearch(title, author, scope)
   if (cached?.metadata) {
     return {
       metadata: cached.metadata, error: null, fromCache: true,
@@ -132,12 +156,12 @@ async function fetchMetadata(folder, cache = null, { region = 'us' } = {}) {
   if (error) return { metadata: null, error, fromCache: false, matchScore: 0 }
 
   if (match) {
-    cache?.setBySearch(title, author, { metadata: match, matchScore: score })
+    cache?.setBySearch(title, author, { metadata: match, matchScore: score }, scope)
     if (match.asin) cache?.setById(match.asin, { metadata: match })
     return { metadata: match, error: null, fromCache: false, matchScore: score }
   }
 
-  cache?.setBySearch(title, author, { metadata: null, notFound: true, matchScore: score })
+  cache?.setBySearch(title, author, { metadata: null, notFound: true, matchScore: score }, scope)
   return { metadata: null, error: null, fromCache: false, matchScore: score }
 }
 
@@ -261,6 +285,6 @@ async function fetchOneByAsin(asin, { region = 'us' } = {}) {
 module.exports = {
   fetchMetadata, buildProposal, fetchByAsin, normalize, cleanTitle,
   searchTitleMulti, fetchOneByAsin, searchBestMatch, positionValue,
-  shortTitle, acceptableTitles, layoutValues,
+  shortTitle, acceptableTitles, layoutValues, rememberMiss,
   MIN_AUTO_MATCH_SCORE,
 }

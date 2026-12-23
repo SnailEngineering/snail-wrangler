@@ -42,6 +42,8 @@ function extractProviderId(raw, pattern) {
 // A field is wrong when it does not match the shape the type declared, or when
 // it has been filled in without the field it depends on — a series number
 // means nothing without a series.
+const GONE = 'This item is not in the current scan any more. Re-scan, then try again.'
+
 function validate(values, editFields) {
   const errors = {}
   for (const field of editFields) {
@@ -75,6 +77,8 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   const [preview, setPreview] = useState(item.proposedPath ?? item.path)
   const [previewing, setPreviewing] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [previewError, setPreviewError] = useState(null)
+  const [saveError, setSaveError] = useState(null)
 
   const drawerRef = useRef(null)
 
@@ -108,12 +112,20 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
     let cancelled = false
     const t = setTimeout(async () => {
       setPreviewing(true)
-      const result = await window.electron.previewProposal(scanId, item.path, fields)
-      if (cancelled) return
-      setPreviewing(false)
-      if (result?.proposedPath) setPreview(result.proposedPath)
+      try {
+        const result = await window.electron.previewProposal(scanId, item.path, fields)
+        if (cancelled) return
+        // No answer is an item the scan no longer holds. The destination
+        // already on show must not stand as though it were this one's.
+        setPreviewError(result ? null : GONE)
+        if (result?.proposedPath) setPreview(result.proposedPath)
+      } catch (err) {
+        if (!cancelled) setPreviewError(err.message)
+      } finally {
+        if (!cancelled) setPreviewing(false)
+      }
     }, 250)
-    return () => { cancelled = true; clearTimeout(t) }
+    return () => { cancelled = true; clearTimeout(t); setPreviewing(false) }
   }, [item.path, fields, hasErrors])
 
   useEffect(() => {
@@ -133,16 +145,26 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   const idPattern = editFields.find(f => f.id === type?.idField)?.pattern
 
   async function runSearch() {
+    // Enter in the box gets here too, whatever the button says.
+    if (searching) return
     setSearching(true)
     setSearchError(null)
+    try {
+      await search()
+    } catch (err) {
+      setSearchError(err.message)
+      setSearchResults(null)
+    } finally {
+      setSearching(false)
+    }
+  }
 
+  async function search() {
     const raw = searchQuery.trim()
     const pastedId = raw ? extractProviderId(raw, idPattern) : null
     if (pastedId) {
       const res = await window.electron.fetchMetadataById(libraryId, pastedId)
-      setSearching(false)
       if (res?.metadata) {
-        setSearchError(null)
         setSearchResults([{ ...res.metadata, matchScore: 1 }])
       } else {
         setSearchError(res?.error ?? `No ${type?.idLabel ?? 'match'} found for that.`)
@@ -156,7 +178,6 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
     // book, a year for a film.
     const narrow = type?.searchWith ? (fields[type.searchWith] || null) : null
     const res = await window.electron.searchMetadata(libraryId, q, narrow)
-    setSearching(false)
     setSearchError(res.error)
     setSearchResults(res.results)
   }
@@ -168,10 +189,17 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   async function handleApply() {
     if (hasErrors) return
     setSaving(true)
-    const updated = await window.electron.rebuildProposal(scanId, item.path, fields)
-    setSaving(false)
-    onApplied?.(updated)
-    onClose()
+    setSaveError(null)
+    try {
+      const updated = await window.electron.rebuildProposal(scanId, item.path, fields)
+      if (!updated) throw new Error(GONE)
+      onApplied?.(updated)
+      onClose()
+    } catch (err) {
+      setSaveError(err.message)
+    } finally {
+      setSaving(false)
+    }
   }
 
   return (
@@ -258,8 +286,12 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
           <div className="drawer-label">New destination {previewing ? '…' : ''}</div>
           {hasErrors
             ? <p className="drawer-empty">Fix the fields above to see the destination.</p>
-            : <code className="drawer-path to">{preview}</code>}
+            : previewError
+              ? <p className="error-msg">No destination: {previewError}</p>
+              : <code className="drawer-path to">{preview}</code>}
         </div>
+
+        {saveError && <p className="error-msg" role="alert">Not applied: {saveError}</p>}
 
         <div className="drawer-actions">
           <button onClick={requestClose}>Cancel</button>

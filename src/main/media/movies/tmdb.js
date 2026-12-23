@@ -4,6 +4,7 @@ const { similarity, sharesPrefix, round } = require('../../match')
 const { render } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 const { parseMovieFolder } = require('./folder-name')
+const { partSuffixFor } = require('../../../shared/sidecars.mjs')
 
 const BASE_URL = 'https://api.themoviedb.org/3'
 // TMDB serves posters from its own image host, at a size chosen by path.
@@ -239,9 +240,10 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
   // A film sitting loose is filed into a folder of its own and renamed to
   // match it, which is the shape a media server reads. Its extension is kept
   // exactly — preflight refuses a move that would change one, since renaming
-  // .mkv to .mp4 transcodes nothing.
+  // .mkv to .mp4 transcodes nothing. One of several parts says which it is.
   if (item.kind === 'file' && segments.length > 0) {
-    segments.push(`${segments[segments.length - 1]}${path.extname(item.folderName ?? '')}`)
+    const part = partSuffixFor(item.folderName, item.sidecars)
+    segments.push(`${segments[segments.length - 1]}${part}${path.extname(item.folderName ?? '')}`)
   }
 
   const proposedPath = [libraryRoot, ...segments].join(path.sep)

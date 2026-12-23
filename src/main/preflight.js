@@ -1,7 +1,8 @@
 const fs = require('fs')
 const path = require('path')
 const { isInsideRoot } = require('./paths')
-const { fileMoves } = require('../shared/sidecars.mjs')
+const { visible, systemFolderIn } = require('./ignored')
+const { fileMoves, stemOf } = require('../shared/sidecars.mjs')
 
 // Validate a batch of proposed moves against the saved scan and disk state
 // before any fs op runs. Returns results parallel to the input: passing items
@@ -16,7 +17,7 @@ const { fileMoves } = require('../shared/sidecars.mjs')
 function itemFolderTest(looksLikeItemFolder) {
   return dir => {
     try {
-      return !!looksLikeItemFolder(fs.readdirSync(dir, { withFileTypes: true }))
+      return !!looksLikeItemFolder(visible(fs.readdirSync(dir, { withFileTypes: true })), path.basename(dir))
     } catch {
       return false
     }
@@ -52,11 +53,12 @@ function ancestorsWithin(to, libraryPath) {
 // filesystems report it for everything — so it proves nothing.
 const fold = p => path.resolve(p).normalize('NFC').toLowerCase()
 
-function sameEntry(a, b) {
+// `stat` is for a caller that has looked at both already.
+function sameEntry(a, b, stat = fs.lstatSync) {
   if (fold(a) !== fold(b)) return false
   try {
-    const x = fs.lstatSync(a)
-    const y = fs.lstatSync(b)
+    const x = stat(a)
+    const y = stat(b)
     if (!x.ino || !y.ino) return false
     return x.ino === y.ino && x.dev === y.dev
   } catch {
@@ -98,7 +100,7 @@ function crossesDevice(from, to) {
 
 // A folder move: the item is a directory and everything above its destination
 // has to be a directory too, and not another item.
-function checkFolder(from, to, { libraryPath, sources, isItemFolder }) {
+function checkFolder(from, to, { libraryPath, sources, isItemFolder, discOf, entriesOf }) {
   let stat
   try { stat = fs.lstatSync(from) } catch { return { ok: false, reason: 'source no longer exists' } }
   if (!stat.isDirectory()) return { ok: false, reason: 'source is not a directory' }
@@ -107,6 +109,11 @@ function checkFolder(from, to, { libraryPath, sources, isItemFolder }) {
   if (isInsideRoot(to, from) && !sameEntry(from, to)) {
     return { ok: false, reason: 'destination is inside the source folder' }
   }
+
+  // One disc of an item kept in several folders is not an item. The library
+  // root is never one, whatever is in it.
+  const partial = path.resolve(path.dirname(from)) !== path.resolve(libraryPath) && discOf?.({ from, entriesOf })
+  if (partial) return { ok: false, reason: partial }
 
   // The executor creates the destination's parent chain with mkdir -p, which
   // happily succeeds when one of those directories already exists as a book
@@ -140,7 +147,7 @@ function checkFolder(from, to, { libraryPath, sources, isItemFolder }) {
 // an item. For a folder that would mean nesting a book inside a book; for a
 // file it is the entire point — a loose film is being filed into the folder
 // that becomes its item.
-function checkFile(proposal, from, to, { libraryPath, capabilities }) {
+function checkFile(proposal, from, to, { libraryPath, capabilities, isItem, leftBehind, entriesOf }) {
   // The first of the two places `capabilities.renamesFiles` is enforced. The
   // executor asserts it again, so neither a stale renderer nor a future caller
   // can rename a file for a type that has not declared it.
@@ -164,14 +171,45 @@ function checkFile(proposal, from, to, { libraryPath, capabilities }) {
     }
   }
 
+  // A scan stored before relocated items kept their companions' new names still
+  // lists the old ones. `fileMoves` would pass over them, and the film would
+  // leave its subtitles behind.
+  const stem = stemOf(path.basename(from))
+  const moves = fileMoves({ from, to, sidecars: proposal.sidecars })
+  const moving = new Set(moves.map(move => path.basename(move.from)))
+  const renamed = (proposal.sidecars ?? []).find(name => name && !moving.has(name) && !name.startsWith(stem))
+  if (renamed) {
+    return { ok: false, reason: `${renamed} was renamed since the scan — re-scan before moving this` }
+  }
+
+  // Something beside it that is part of the same item and not in the set. What
+  // that could be is the media type's answer; the scan may predate it.
+  const entries = leftBehind ? entriesOf(path.dirname(from)) : []
+  if (!entries) return { ok: false, reason: 'the folder it is in could not be read' }
+  const missed = leftBehind?.({ name: path.basename(from), sidecars: proposal.sidecars ?? [], entries })
+  if (missed) return { ok: false, reason: missed }
+
   // Every rename the set implies, not just the video's: a companion whose
   // destination is taken would fail halfway through and be rolled back, which
   // is a worse way to find out.
-  for (const move of fileMoves({ from, to, sidecars: proposal.sidecars })) {
+  const taken = new Set()
+  for (const move of moves) {
+    // "Heat.1995.nfo" and "Heat 1995.nfo" beside a film in parts would both be
+    // renamed to one name.
+    if (taken.has(fold(move.to))) {
+      return { ok: false, reason: `two files would both be renamed to ${path.basename(move.to)}` }
+    }
+    taken.add(fold(move.to))
     // A subtitle's name is the film's plus its language and flags, so it can
     // be the one that does not fit.
     const overlong = overlongName(move.to, libraryPath)
     if (overlong) return tooLong(overlong)
+    // A scan stored by an earlier version can list another item as a
+    // companion. Refused rather than dropped from the set: the review screen
+    // showed that rename, so what was approved is not what would happen.
+    if (move.from !== from && isItem?.(move.from)) {
+      return { ok: false, reason: `${path.basename(move.from)} is an item of its own — re-scan before moving this` }
+    }
     if (!fs.existsSync(move.from)) {
       return { ok: false, reason: `${path.basename(move.from)} is no longer there` }
     }
@@ -203,7 +241,7 @@ const tooLong = name => ({
   reason: `name is too long for the filesystem (${Buffer.byteLength(name, 'utf8')} bytes, the limit is ${MAX_NAME_BYTES}): ${name.slice(0, 60)}…`,
 })
 
-function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {} } = {}) {
+function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind, discOf } = {}) {
   if (typeof looksLikeItemFolder !== 'function') {
     // Not a default: without it the nesting guard below would quietly pass
     // everything, which is the one failure mode that puts a book inside
@@ -214,6 +252,17 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     return approved.map(() => ({ ok: false, reason: 'no library path in session' }))
   }
   const isItemFolder = itemFolderTest(looksLikeItemFolder)
+  // Read once each: a flat library has every film in one folder. Nothing moves
+  // until the whole batch has been checked.
+  const listings = new Map()
+  const entriesOf = dir => {
+    if (!listings.has(dir)) {
+      let entries = null
+      try { entries = visible(fs.readdirSync(dir, { withFileTypes: true })) } catch { /* refused by the caller */ }
+      listings.set(dir, entries)
+    }
+    return listings.get(dir)
+  }
   const byTrustedPath = new Map((trusted?.items ?? []).map(i => [i.path, i]))
   const destCounts = new Map()
   const sources = new Set()
@@ -236,6 +285,16 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     if (!isInsideRoot(from, libraryPath)) return { ok: false, reason: 'source outside library root' }
     if (!isInsideRoot(to, libraryPath)) return { ok: false, reason: 'destination outside library root' }
 
+    // A scan stored before these were ignored may list what is in a recycle bin.
+    const system = systemFolderIn(path.relative(libraryPath, from))
+    if (system) return { ok: false, reason: `it is inside ${system}, which belongs to the NAS or the operating system — re-scan to clear it` }
+
+    // Nor may anything be moved into one: no scan would ever find it again. For
+    // a file the last segment is its own name, not a folder.
+    const target = path.relative(libraryPath, known.kind === 'file' ? path.dirname(to) : to)
+    const into = systemFolderIn(target)
+    if (into) return { ok: false, reason: `the destination is inside ${into}, a name the NAS or the operating system keeps for itself — no scan would find it there` }
+
     if (destCounts.get(to) > 1) return { ok: false, reason: 'another approved move targets the same destination' }
 
     const overlong = overlongName(to, libraryPath)
@@ -244,8 +303,8 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     // What an item *is* decides which checks apply. The kind comes from the
     // scan, not from the caller's say-so about a path.
     return known.kind === 'file'
-      ? checkFile(known, from, to, { libraryPath, capabilities })
-      : checkFolder(from, to, { libraryPath, sources, isItemFolder })
+      ? checkFile(known, from, to, { libraryPath, capabilities, isItem, leftBehind, entriesOf })
+      : checkFolder(from, to, { libraryPath, sources, isItemFolder, discOf, entriesOf })
   })
 }
 

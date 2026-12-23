@@ -36,22 +36,27 @@ function plan(db, { batchId, libraryId = null, reverses = null, moves }) {
   })
 }
 
+// Finds its rows by reading the batch once. Nothing indexes `from_rel`, so an
+// UPDATE that looked for one searched the whole batch for every move in it.
 function settle(db, batchId, results) {
   const now = new Date().toISOString()
   return transaction(db, () => {
-    const update = db.prepare(`
-      UPDATE move SET status = ?, to_rel = ?, reason = ?, updated_at = ?
-      WHERE batch_id = ? AND from_rel = ?
-    `)
+    const rows = new Map()
+    for (const { id, from_rel: from } of db.prepare('SELECT id, from_rel FROM move WHERE batch_id = ?').all(batchId)) {
+      rows.set(from, [...(rows.get(from) ?? []), id])
+    }
+    const update = db.prepare('UPDATE move SET status = ?, to_rel = ?, reason = ?, updated_at = ? WHERE id = ?')
     const insert = db.prepare(`
       INSERT INTO move (batch_id, from_rel, to_rel, kind, status, reason, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `)
     for (const r of results) {
-      const info = update.run(r.status, nullable(r.toRel), nullable(r.reason ?? null), now, batchId, r.fromRel)
+      const known = rows.get(r.fromRel) ?? []
+      for (const id of known) update.run(r.status, nullable(r.toRel), nullable(r.reason ?? null), now, id)
       // An undo settles moves that were never planned under its own batch id.
-      if (info.changes === 0) {
-        insert.run(batchId, r.fromRel, nullable(r.toRel), r.kind ?? 'folder', r.status, nullable(r.reason ?? null), now)
+      if (known.length === 0) {
+        const info = insert.run(batchId, r.fromRel, nullable(r.toRel), r.kind ?? 'folder', r.status, nullable(r.reason ?? null), now)
+        rows.set(r.fromRel, [info.lastInsertRowid])
       }
     }
   })
@@ -95,4 +100,33 @@ function listBatches(db, libraryId) {
   }))
 }
 
-module.exports = { recordBatch, batchExists, plan, settle, listForBatch, listBatches }
+// The rows of a library's batches the end of an execute never reached, counted
+// by batch. A move whose outcome could not be told stays `planned` with the
+// reason why, and is not one.
+function unsettled(db, libraryId) {
+  const rows = db.prepare(`
+    SELECT m.batch_id AS id, count(*) AS n FROM move m JOIN move_batch b ON b.id = m.batch_id
+    WHERE b.library_id = ? AND b.reverses IS NULL AND m.status = 'planned' AND m.reason IS NULL GROUP BY m.batch_id
+  `).all(libraryId)
+  return new Map(rows.map(r => [r.id, r.n]))
+}
+
+// The same for undos, a row at a time and in every library: what each was
+// putting back, and where.
+function unsettledUndos(db) {
+  return db.prepare(`
+    SELECT m.batch_id, b.library_id, b.reverses, m.from_rel, m.to_rel, m.kind
+    FROM move m JOIN move_batch b ON b.id = m.batch_id
+    WHERE b.reverses IS NOT NULL AND m.status = 'planned' AND m.reason IS NULL
+  `).all().map(r => ({
+    batchId: r.batch_id, libraryId: r.library_id, reverses: r.reverses,
+    fromRel: r.from_rel, toRel: r.to_rel, kind: r.kind,
+  }))
+}
+
+// The library a batch was run in; null when this database does not know.
+function libraryOf(db, batchId) {
+  return db.prepare('SELECT library_id FROM move_batch WHERE id = ?').get(batchId)?.library_id ?? null
+}
+
+module.exports = { recordBatch, batchExists, libraryOf, unsettled, unsettledUndos, plan, settle, listForBatch, listBatches }

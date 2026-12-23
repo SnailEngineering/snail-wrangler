@@ -8,6 +8,21 @@ const { sameEntry } = require('./preflight')
 //   { event: 'planned'|'moved'|'failed'|'skipped'|'undone',
 //     batchId, from, to, timestamp, kind?, group?, reason?, reverses? }
 //
+// An undo says `undoing` of the original move, under its own batch, just before
+// it renames anything, and then `undone`, or `kept` when it was not put back.
+// `undoing` and `kept` are not outcomes a move can have: a build that does not
+// know them passes over both, and reads the move as still `moved`.
+//
+// `from`, `to` and `group` are stored relative to the library, separated by
+// `/`, so the log still means the same thing once the library is mounted
+// somewhere else. Entries written before that hold absolute paths, and both
+// kinds can sit in one log, or in one batch. `readLog` resolves either against
+// the library as it is now; nothing outside this file sees a stored path.
+//
+// { event: 'root', root, timestamp } names a folder this library used to be
+// at. It is written when the library is pointed at a new root, and is what
+// lets the absolute entries of an older log be found again.
+//
 // `kind` is 'folder' or 'file'. Entries written before file moves existed have
 // none and read as 'folder', which is what they all were.
 //
@@ -34,48 +49,96 @@ function moveLogPath(libraryPath) {
 }
 
 function readRaw(libraryPath) {
-  let text
   try {
-    text = fs.readFileSync(moveLogPath(libraryPath), 'utf8')
+    return parseLog(fs.readFileSync(moveLogPath(libraryPath), 'utf8'))
   } catch {
     return []
   }
+}
 
+function parseLog(text) {
   const trimmed = text.trim()
   if (!trimmed) return []
 
   // Logs written before the switch to line-delimited events are a single
-  // JSON array. Read them so history and undo keep working across the change.
+  // JSON array. Read them so history and undo keep working across the change —
+  // including the lines appended after the array since, with or without a line
+  // break between the two. `]` then `{"` cannot occur inside the array: within
+  // a string the quote would be escaped.
   if (trimmed.startsWith('[')) {
-    try {
-      const legacy = JSON.parse(trimmed)
-      return Array.isArray(legacy)
-        ? legacy.map(e => ({ ...e, event: e.event ?? e.status ?? 'planned' }))
-        : []
-    } catch {
-      return []
-    }
+    const end = trimmed.search(/\]\s*(?:\{"|$)/) + 1
+    let legacy = []
+    try { legacy = JSON.parse(trimmed.slice(0, end)) } catch { /* the lines after it still count */ }
+    return [
+      ...legacy.map(e => ({ ...e, event: e?.event ?? e?.status ?? 'planned' })),
+      ...parseLines(trimmed.slice(end)),
+    ]
   }
 
+  return parseLines(trimmed)
+}
+
+function parseLines(text) {
   const events = []
-  for (const line of trimmed.split('\n')) {
+  for (const line of text.split('\n')) {
     const s = line.trim()
     if (!s) continue
-    try { events.push(JSON.parse(s)) } catch { /* skip a torn trailing line */ }
+    try { events.push(JSON.parse(s)) } catch { /* skip a torn line */ }
   }
   return events
+}
+
+// Absolute on the machine that wrote it, which need not be this one.
+const looksAbsolute = p => /^(?:\/|\\\\|[A-Za-z]:[\\/])/.test(p)
+
+// A path as the log stores it. One that is not inside the library, or whose
+// relative form would read back as absolute, is stored as it is.
+function toLogged(p, libraryPath) {
+  if (!p || !path.isAbsolute(p) || !isInsideRoot(p, libraryPath)) return p
+  const rel = path.relative(libraryPath, p).split(path.sep).join('/')
+  return rel && !looksAbsolute(rel) ? rel : p
+}
+
+// And back again, against the library as it is now.
+function fromLogged(p, libraryPath, formerRoots) {
+  if (!p || typeof p !== 'string') return p
+  if (!looksAbsolute(p)) return path.join(libraryPath, ...p.split('/'))
+  if (isInsideRoot(p, libraryPath)) return p
+  const former = formerRoots.find(root => isInsideRoot(p, root))
+  return former ? path.join(libraryPath, path.relative(former, p)) : p
 }
 
 // Fold the event stream into one entry per (batch, source), latest state
 // winning. A `planned` that never received a terminal event stays `planned`,
 // which is exactly how an interrupted batch should read.
-function readLog(libraryPath) {
+const readLog = libraryPath => foldEvents(readEvents(libraryPath))
+
+// Every event about a move, in order, with its paths resolved. `raw` is for a
+// caller that has read the log itself.
+function readEvents(libraryPath, raw = readRaw(libraryPath)) {
+  // Longest first, so a root inside another one is matched as itself.
+  const formerRoots = raw.filter(e => e?.event === 'root' && typeof e.root === 'string').map(e => e.root)
+    .sort((a, b) => b.length - a.length)
+  const resolve = p => fromLogged(p, libraryPath, formerRoots)
+  // Resolved before folding: undoing an older batch settles an absolute
+  // `moved` with a relative `undone`, and the two have to meet.
+  return raw.filter(stored => stored?.from)
+    .map(stored => ({ ...stored, from: resolve(stored.from), to: resolve(stored.to), group: resolve(stored.group) }))
+}
+
+function foldEvents(events) {
   const byKey = new Map()
-  for (const e of readRaw(libraryPath)) {
-    if (!e || !e.from) continue
+  for (const e of events) {
     const key = `${e.batchId ?? ''} ${e.from}`
     const prev = byKey.get(key)
     const status = e.event ?? e.status ?? 'planned'
+    // Said of a move that landed, and of nothing else.
+    if (status === 'undoing' || status === 'kept') {
+      if (prev?.status !== 'moved') continue
+      const open = status === 'undoing'
+      byKey.set(key, { ...prev, undoingAt: open ? e.timestamp : undefined, reason: open ? prev.reason : e.reason })
+      continue
+    }
     if (prev && TERMINAL.has(prev.status) && !TERMINAL.has(status)) continue
     byKey.set(key, {
       batchId: e.batchId,
@@ -97,18 +160,50 @@ function readLog(libraryPath) {
 
 function appendEvents(libraryPath, events) {
   if (!libraryPath || events.length === 0) return
-  const payload = events.map(e => JSON.stringify(e)).join('\n') + '\n'
+  const stored = p => toLogged(p, libraryPath)
+  const lines = events.map(e => JSON.stringify({ ...e, from: stored(e.from), to: stored(e.to), group: stored(e.group) }))
+  const payload = (endsMidLine(libraryPath) ? '\n' : '') + lines.join('\n') + '\n'
   // One append of one complete buffer: the kernel will not interleave it with
   // another writer, and a failure leaves prior lines untouched.
   fs.appendFileSync(moveLogPath(libraryPath), payload)
+}
+
+// Whether the log stops partway through a line: a write a crash cut short, or
+// the older array format, which ended without a line break. Appending straight
+// after either would lose the first new event along with it.
+function endsMidLine(libraryPath) {
+  let fd
+  try {
+    fd = fs.openSync(moveLogPath(libraryPath), 'r')
+    const { size } = fs.fstatSync(fd)
+    if (size === 0) return false
+    const last = Buffer.alloc(1)
+    fs.readSync(fd, last, 0, 1, size - 1)
+    return last[0] !== 0x0a
+  } catch {
+    return false // no log yet, or one the append itself will report on
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd)
+  }
+}
+
+// The library has been pointed at a new root. If its log holds absolute paths
+// from the old one, say where they were, so its past moves can still be
+// undone. Best effort: a log that cannot be written must not stop somebody
+// changing a setting.
+function noteFormerRoot(libraryPath, formerRoot) {
+  const stranded = readRaw(libraryPath).some(e =>
+    typeof e?.from === 'string' && looksAbsolute(e.from) &&
+    !isInsideRoot(e.from, libraryPath) && isInsideRoot(e.from, formerRoot))
+  if (stranded) tryAppend(libraryPath, [{ event: 'root', root: formerRoot, timestamp: new Date().toISOString() }])
 }
 
 function newBatchId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
-function planBatch(libraryPath, proposals) {
-  const batchId = newBatchId()
+// One event per rename the proposals imply.
+function eventsFor(proposals, fields) {
   const timestamp = new Date().toISOString()
   const events = []
   for (const p of proposals) {
@@ -120,8 +215,7 @@ function planBatch(libraryPath, proposals) {
       : [{ from: p.path, to: p.proposedPath ?? null }]
     for (const m of moves) {
       events.push({
-        event: 'planned',
-        batchId,
+        ...fields,
         from: m.from,
         to: m.to,
         kind: p.kind === 'file' ? 'file' : 'folder',
@@ -130,8 +224,20 @@ function planBatch(libraryPath, proposals) {
       })
     }
   }
-  appendEvents(libraryPath, events)
+  return events
+}
+
+function planBatch(libraryPath, proposals, batchId = newBatchId()) {
+  appendEvents(libraryPath, eventsFor(proposals, { event: 'planned', batchId }))
   return batchId
+}
+
+// Planned, and then not reached because the user stopped the batch. Said in
+// the log, so it does not read as a batch a crash cut short.
+const STOPPED = 'stopped before this one was reached'
+
+function skipRest(libraryPath, batchId, proposals) {
+  return tryAppend(libraryPath, eventsFor(proposals, { event: 'skipped', batchId, reason: STOPPED }))
 }
 
 // Appending to moves.log can fail — the NAS dropped, the disk filled — and
@@ -158,6 +264,53 @@ function tryAppend(libraryPath, events) {
 // to know that rather than find out when they look for it.
 const withJournal = (result, journalError) => (journalError ? { ...result, journalError } : result)
 
+// On a case-insensitive volume `brandon sanderson/` already answers to
+// `Brandon Sanderson/`, so creating the destination's parents does nothing and
+// renaming the item leaves them spelled as they were. This renames each folder
+// the two paths share that differs only in case, from the top down, and
+// returns those renames for `restoreCase` to reverse.
+//
+// Only folders on *both* paths: the item is already inside them, so a move
+// back restores them the same way. Where case makes two different folders,
+// `sameEntry` says so and nothing happens here.
+function matchCase(from, to, libraryPath) {
+  const renamed = []
+  if (!libraryPath || !isInsideRoot(from, libraryPath) || !isInsideRoot(to, libraryPath)) return renamed
+  const parents = p => path.relative(libraryPath, path.dirname(p)).split(path.sep)
+  const [have, want] = [parents(from), parents(to)]
+  const fold = name => name.normalize('NFC').toLowerCase()
+  let dir = libraryPath
+  try {
+    for (let i = 0; i < Math.min(have.length, want.length); i++) {
+      const wanted = path.join(dir, want[i])
+      if (have[i] !== want[i]) {
+        if (!sameEntry(path.join(dir, have[i]), wanted)) break
+        // What the disk says, which need not be what `from` says: an item
+        // moved before this one may have re-cased the folder already. Calling
+        // that a rename of ours would let a failure here put the old spelling
+        // back under the item that did move.
+        const names = fs.readdirSync(dir)
+        if (!names.includes(want[i])) {
+          const current = path.join(dir, names.find(n => fold(n) === fold(want[i])) ?? have[i])
+          fs.renameSync(current, wanted)
+          renamed.push({ from: current, to: wanted })
+        }
+      }
+      dir = wanted
+    }
+  } catch (err) {
+    restoreCase(renamed)
+    throw err
+  }
+  return renamed
+}
+
+function restoreCase(renamed) {
+  for (const r of [...renamed].reverse()) {
+    try { fs.renameSync(r.to, r.from) } catch { /* best effort */ }
+  }
+}
+
 async function moveFolder(proposal, libraryPath, batchId) {
   const { path: from, proposedPath: to } = proposal
 
@@ -166,6 +319,7 @@ async function moveFolder(proposal, libraryPath, batchId) {
     return { from, to, status: 'skipped', reason: 'no change' }
   }
 
+  let recased = []
   try {
     fs.mkdirSync(path.dirname(to), { recursive: true })
 
@@ -177,8 +331,10 @@ async function moveFolder(proposal, libraryPath, batchId) {
       return { from, to, status: 'error', reason: 'destination already exists' }
     }
 
+    recased = matchCase(from, to, libraryPath)
     fs.renameSync(from, to)
   } catch (err) {
+    restoreCase(recased)
     record(libraryPath, batchId, { event: 'failed', from, to, kind: 'folder', reason: err.message })
     return { from, to, status: 'error', reason: err.message }
   }
@@ -187,7 +343,7 @@ async function moveFolder(proposal, libraryPath, batchId) {
   // goes wrong can make that a failure.
   pruneEmptyAncestors(path.dirname(from), libraryPath)
   const journalError = record(libraryPath, batchId, { event: 'moved', from, to, kind: 'folder' })
-  return withJournal({ from, to, status: 'moved', timestamp: new Date().toISOString() }, journalError)
+  return withJournal({ from, to, status: 'moved', timestamp: new Date().toISOString(), recased }, journalError)
 }
 
 // Files an OS leaves in a folder on its own account: Finder's view settings
@@ -232,22 +388,31 @@ const REFUSED = 'this media type does not rename files'
 
 async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false } = {}) {
   const { path: from, proposedPath: to } = proposal
+  // Every rename that was announced is settled, not only the primary's: a
+  // companion left `planned` reads as a batch that was cut short.
+  const settleAll = (event, reason, stranded = []) =>
+    tryAppend(libraryPath, batchId
+      ? eventsFor([{ ...proposal, kind: 'file' }], { event, batchId, reason })
+        .map(e => (stranded.includes(e.from) ? { ...e, event: 'moved' } : e))
+      : [])
 
   if (!renamesFiles) {
-    record(libraryPath, batchId, { event: 'failed', from, to, kind: 'file', reason: REFUSED })
+    settleAll('failed', REFUSED)
     return { from, to, status: 'error', reason: REFUSED }
   }
 
   if (!to || from === to) {
-    record(libraryPath, batchId, { event: 'skipped', from, to, kind: 'file', reason: 'no change' })
+    settleAll('skipped', 'no change')
     return { from, to, status: 'skipped', reason: 'no change' }
   }
 
   const moves = fileMoves({ from, to, sidecars: proposal.sidecars })
   const done = []
+  let recased = []
 
   try {
     fs.mkdirSync(path.dirname(to), { recursive: true })
+    recased = matchCase(from, to, libraryPath)
     for (const move of moves) {
       // Checked again here rather than trusted from preflight: a sidecar's
       // destination can be taken by the file moved a line earlier. Excludes
@@ -261,10 +426,14 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
   } catch (err) {
     // Put back whatever landed. A film renamed without its subtitles is worse
     // than one left alone: the server matched them by name and no longer can.
+    // One that will not go back is where it was moved to, and is logged as
+    // moved, so that undo can still reach it.
+    const stranded = []
     for (const move of done.reverse()) {
-      try { fs.renameSync(move.to, move.from) } catch { /* best effort */ }
+      try { fs.renameSync(move.to, move.from) } catch { stranded.push(move.from) }
     }
-    record(libraryPath, batchId, { event: 'failed', from, to, kind: 'file', group: from, reason: err.message })
+    restoreCase(recased)
+    settleAll('failed', err.message, stranded)
     return { from, to, status: 'error', reason: err.message }
   }
 
@@ -274,7 +443,7 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
   })))
   pruneEmptyAncestors(path.dirname(from), libraryPath)
 
-  return withJournal({ from, to, status: 'moved', timestamp, files: moves }, journalError)
+  return withJournal({ from, to, status: 'moved', timestamp, files: moves, recased }, journalError)
 }
 
 // One entry point, so the caller does not choose which guard applies.
@@ -285,6 +454,7 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 }
 
 module.exports = {
-  move, moveFolder, moveFile, planBatch, readLog, readRaw, appendEvents, moveLogPath,
-  pruneEmptyAncestors, REFUSED,
+  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, parseLog, readEvents, foldEvents, appendEvents, moveLogPath,
+  newBatchId,
+  pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED,
 }

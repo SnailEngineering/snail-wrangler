@@ -59,3 +59,10 @@ test('isInsideRoot: sibling is not inside', () => {
 test('isInsideRoot: parent traversal is not inside', () => {
   assert.equal(isInsideRoot(path.resolve('/a/../b'), '/a'), false)
 })
+
+test('isInsideRoot: a name that starts with two dots is only a name', () => {
+  assert.equal(isInsideRoot('/a/...And Justice for All.mkv', '/a'), true)
+  assert.equal(isInsideRoot('/a/..b/c', '/a'), true)
+  assert.equal(isInsideRoot('/', '/a'), false, 'a bare .. is still a climb')
+  assert.equal(isInsideRoot('/...b', '/a'), false)
+})

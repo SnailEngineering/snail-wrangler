@@ -142,7 +142,9 @@ button.primary:hover:not(:disabled) {
 .progress-block p { font-size: 0.85rem; color: var(--text-muted); }
 .progress-block .sub { font-size: 0.8rem; }
 
-.scan-actions { margin-top: 0.5rem; }
+.scan-heading { text-align: center; }
+.scan-name { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.4rem; }
+.scan-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 
 .undo-result {
   background: var(--surface-2);
@@ -347,7 +349,12 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
    * padding above it, unlike .topbar which inherits .home-view's. */
   padding-top: 2.25rem;
 }
-.library-title-row { display: flex; align-items: center; gap: 0.75rem; }
+.library-title-row { display: flex; align-items: center; gap: 0.75rem; min-width: 0; }
+.library-heading { min-width: 0; }
+.library-name {
+  font-size: 0.95rem; font-weight: 600;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .back-btn {
   padding: 0.35rem 0.6rem; font-size: 1rem;
   border: 1px solid var(--border); border-radius: var(--radius);
@@ -356,7 +363,15 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 .back-btn:hover { background: var(--surface-2); }
 .library-stats { font-size: 0.9rem; font-weight: 500; }
 .library-sub-stats { font-size: 0.75rem; color: var(--text-muted); margin-top: 0.1rem; }
-.library-actions { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
+.library-actions { display: flex; gap: 0.5rem; flex-shrink: 0; }
+.library-sub-stats .link-btn { padding: 0; font-size: inherit; }
+
+.bulk-bar {
+  display: flex; flex-wrap: wrap; gap: 0.375rem; padding: 0.45rem 1.25rem;
+  border-bottom: 1px solid var(--border); flex-shrink: 0;
+}
+.bulk-bar button { padding: 0.3rem 0.65rem; font-size: 0.75rem; }
+.bulk-export { margin-left: auto; }
 
 .filter-bar {
   display: flex; gap: 0.375rem; padding: 0.6rem 1.25rem;
@@ -437,8 +452,9 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .card-action-btn.btn-approve { border: 1px solid var(--success); color: var(--success); background: transparent; }
 .card-action-btn.btn-approve:hover { background: var(--success); color: var(--on-success); }
-.card-action-btn.btn-skip    { border: 1px solid var(--danger); color: var(--danger); background: transparent; }
-.card-action-btn.btn-skip:hover    { background: var(--danger); color: var(--on-primary); }
+.card-action-btn.btn-unapprove { border: 1px solid var(--border); color: var(--text-muted); background: transparent; }
+.card-action-btn.btn-unapprove:hover { border-color: var(--text-muted); color: var(--text); }
+.approved-note { font-size: 0.8rem; color: var(--success); font-weight: 600; white-space: nowrap; }
 
 /* --- Edit drawer field validation --- */
 .drawer-grid label.field-error input { border-color: var(--danger); }
@@ -515,9 +531,13 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .confirm-row { border-bottom: 1px solid var(--surface-2); padding-bottom: 0.5rem; }
 .confirm-row:last-of-type { border-bottom: none; padding-bottom: 0; }
-.confirm-more { font-size: 0.78rem; color: var(--text-muted); padding-top: 0.25rem; }
+.confirm-more { font-size: 0.78rem; color: var(--text-muted); }
+.confirm-nav { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.confirm-nav input { flex: 1; }
 
 /* --- Inline notices --- */
+/* A flex row, so a sentence with anything inline in it needs an element of its
+   own: loose, each run of text is an item, with the gap around every one. */
 .notice {
   display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap;
   padding: 0.55rem 1.25rem; font-size: 0.8rem;
@@ -734,6 +754,9 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .metric-value.problem { color: var(--danger); }
 
+.card-note { margin-top: 0.9rem; font-size: 0.8rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.card-note.error-msg { color: var(--danger); }
+.card-note .link-btn { padding: 0; font-size: inherit; }
 .card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.55rem; margin-top: 1rem; }
 
 .add-another {
@@ -909,7 +932,9 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .drop-overlay-card strong { color: var(--text); font-size: 1rem; }
 
-/* What a scan left out, listed under the header on request. */
+/* What a scan left out, listed under the header on request. It, and a notice
+   with rows in it, stack rather than sit side by side as `.notice` would. */
+.skipped-list, .notice:has(> .failure-row) { display: block; }
 .skipped-list ul { margin: 0.5rem 0 0; padding: 0; list-style: none; max-height: 16rem; overflow: auto; }
 .skipped-list li { padding: 0.15rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }
 .skipped-head { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }

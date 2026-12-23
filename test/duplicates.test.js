@@ -79,19 +79,19 @@ test('duplicateInfoFor: exactly one copy is the keeper, and the choice can be ov
   const tidy = book({ relativePath: 'A/One [B001]', metadata: meta('B001', 'One', 'A'), diff: { changed: false } })
   const groups = findDuplicates([messy, tidy])
 
-  const auto = [messy, tidy].map(b => duplicateInfoFor(b, groups, new Map()))
+  const auto = [messy, tidy].map(b => duplicateInfoFor(b, groups))
   assert.deepEqual(auto.map(i => i.isKeeper), [false, true])
   assert.equal(auto[0].count, 2)
   assert.deepEqual(auto[0].others.map(o => o.path), [tidy.path])
 
-  const chosen = new Map([['asin:B001', messy.path]])
-  const overridden = [messy, tidy].map(b => duplicateInfoFor(b, groups, chosen))
+  const chosen = findDuplicates([{ ...messy, keptFor: 'asin:B001' }, tidy])
+  const overridden = [messy, tidy].map(b => duplicateInfoFor(b, chosen))
   assert.deepEqual(overridden.map(i => i.isKeeper), [true, false])
 })
 
 test('duplicateInfoFor: returns null for a book with no duplicates', () => {
   const only = book({ relativePath: 'A/One [B001]', metadata: meta('B001', 'One', 'A') })
-  assert.equal(duplicateInfoFor(only, findDuplicates([only]), new Map()), null)
+  assert.equal(duplicateInfoFor(only, findDuplicates([only])), null)
 })
 
 // --- a second media type --------------------------------------------------
@@ -147,4 +147,23 @@ test('findDuplicates: two different films are not a group', () => {
     film({ relativePath: 'b', metadata: { tmdbId: '2' } }),
   ], MOVIES)
   assert.equal(groups.size, 0)
+})
+
+test('stoodDown: nothing in a group is offered while another copy is where the kept one would go', async () => {
+  const { stoodDown } = await import('../src/shared/duplicates.mjs')
+  const m = meta('B001', 'One', 'A')
+  const tidy = book({ relativePath: 'A/One [B001]', metadata: m, diff: null })
+  const messy = book({ relativePath: 'Books/One [B001]', metadata: m, diff: diff({ author: true }), proposedRelativePath: 'A/One [B001]' })
+  const by = items => findDuplicates(items).get('asin:B001')
+  assert.deepEqual([by([tidy, messy]).suggested, by([tidy, messy]).occupied], [tidy.path, false])
+  const chosen = by([tidy, { ...messy, keptFor: 'asin:B001' }])
+  assert.deepEqual([chosen.chosen, chosen.occupied], [messy.path, true])
+  assert.deepEqual([...stoodDown([chosen])].sort(), [tidy.path, messy.path].sort())
+})
+
+test('findDuplicates: the copy in the way is the one in place however it is capitalised', () => {
+  const m = meta('B001', 'One', 'A')
+  const tidy = book({ relativePath: 'a/one [B001]', metadata: m, diff: null })
+  const messy = book({ relativePath: 'Books/One [B001]', metadata: m, diff: diff({ author: true }), proposedRelativePath: 'A/One [B001]' })
+  assert.equal(findDuplicates([messy, tidy]).get('asin:B001').suggested, tidy.path)
 })

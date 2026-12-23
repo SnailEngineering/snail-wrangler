@@ -2,6 +2,7 @@ import React from 'react'
 import BrandMark from './BrandMark'
 import MediaIcon from './MediaIcon'
 import { scanTime, count } from '../format'
+import { interruptedNotice } from '../../shared/review.mjs'
 
 const THEME_OPTIONS = [
   { id: 'system', label: 'Auto' },
@@ -39,7 +40,8 @@ function Metric({ label, value, problem }) {
 // next is the whole point of the state: a library nobody has scanned wants
 // scanning, one missing its provider key wants that key, and one with a scan
 // behind it wants opening.
-function primaryAction(card, { onOpen, onScan, onSettings }) {
+function primaryAction(card, walk, { onOpen, onScan, onSettings }) {
+  if (walk) return { label: 'Show progress →', onClick: () => onOpen(card) }
   switch (card.state.id) {
     case 'coming_soon':
       return { label: 'Coming soon', disabled: true, onClick: () => {} }
@@ -52,9 +54,10 @@ function primaryAction(card, { onOpen, onScan, onSettings }) {
   }
 }
 
-function LibraryCard({ card, onOpen, onScan, onSettings }) {
-  const { type, metrics, state } = card
-  const action = primaryAction(card, { onOpen, onScan, onSettings })
+function LibraryCard({ card, walk, error, interrupted, onOpen, onScan, onSettings, onDismissError }) {
+  const { type, metrics } = card
+  const state = walk ? { tone: 'warning', label: walk.label } : card.state
+  const action = primaryAction(card, walk, { onOpen, onScan, onSettings })
 
   return (
     <article className={`library-card${type?.status === 'coming-soon' ? ' coming-soon' : ''}`}>
@@ -84,6 +87,14 @@ function LibraryCard({ card, onOpen, onScan, onSettings }) {
         <Metric label={type?.metric?.label ?? '—'} value={count(metrics.extra)} />
       </div>
 
+      {walk && <p className="card-note">{walk.message}</p>}
+      {interrupted && <p className="card-note">{interruptedNotice(interrupted)}</p>}
+      {error && (
+        <p className="card-note error-msg" role="alert">
+          {error} <button className="link-btn" onClick={() => onDismissError(card.id)}>Dismiss</button>
+        </p>
+      )}
+
       <div className="card-actions">
         <button onClick={() => onSettings(card)}>Library settings</button>
         <button className="primary" onClick={action.onClick} disabled={action.disabled}>
@@ -94,7 +105,7 @@ function LibraryCard({ card, onOpen, onScan, onSettings }) {
   )
 }
 
-export default function HomeView({ cards, theme, error, onThemeChange, onAdd, onOpen, onScan, onSettings }) {
+export default function HomeView({ cards, theme, walkOf, errorOf, interruptedOf, onThemeChange, onAdd, onOpen, onScan, onSettings, onDismissError }) {
   return (
     <main className="home-view">
       <header className="topbar">
@@ -122,8 +133,6 @@ export default function HomeView({ cards, theme, error, onThemeChange, onAdd, on
           )}
         </div>
 
-        {error && <p className="error-msg">{error}</p>}
-
         {cards.length === 0 ? (
           <div className="home-empty">
             <h3>No libraries yet</h3>
@@ -141,6 +150,10 @@ export default function HomeView({ cards, theme, error, onThemeChange, onAdd, on
                 <LibraryCard
                   key={card.id}
                   card={card}
+                  walk={walkOf(card.id)}
+                  error={errorOf(card.id)}
+                  interrupted={interruptedOf(card.id)}
+                  onDismissError={onDismissError}
                   onOpen={onOpen}
                   onScan={onScan}
                   onSettings={onSettings}

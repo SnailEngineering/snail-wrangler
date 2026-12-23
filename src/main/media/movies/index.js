@@ -33,6 +33,8 @@ const movies = {
       label: 'TMDB API key',
       type: 'password',
       credential: true,
+      // One TMDB account answers for films and television alike.
+      shared: 'tmdb',
       help: 'TMDB answers nothing without one. A key is free from themoviedb.org.',
       link: { href: 'https://www.themoviedb.org/settings/api', label: 'Get a TMDB API key' },
     },
@@ -101,6 +103,8 @@ const movies = {
   detectItem: detect.detectItem,
   looksLikeItemFolder: detect.looksLikeItemFolder,
   filesIn: detect.filesIn,
+  leftBehind: detect.leftBehind,
+  discOf: detect.discOf,
   fieldsFromName: detect.fieldsFromName,
 
   identityOf: item => item.tmdbId ?? item.imdbId ?? null,
@@ -109,6 +113,7 @@ const movies = {
   extraFor: item => ({
     ...(item.shelved ? { shelved: true } : {}),
     ...(item.discRip ? { discRip: true } : {}),
+    ...(item.multiDisc ? { multiDisc: true, discCount: item.discCount } : {}),
     // The files that travel with a loose film. Kept so an item rebuilt from
     // its row moves the same set the scan found beside it.
     ...(item.sidecars?.length ? { sidecars: item.sidecars } : {}),

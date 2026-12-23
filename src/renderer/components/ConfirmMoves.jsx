@@ -1,14 +1,15 @@
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import PathDiff from './PathDiff'
+import { movesPage, MOVES_PER_PAGE } from '../../shared/review.mjs'
 
 // Last stop before anything moves on disk. Pressing "Fix N items" used to
 // start renaming folders on the NAS immediately; for a bulk, hard-to-inspect
 // filesystem operation one deliberate confirmation is worth the extra click.
 //
 // It states the scale, calls out the parts worth a second look, and shows the
-// moves themselves rather than only a count.
+// moves themselves rather than only a count: every one of them, a page at a
+// time, since a batch can be several thousand tracks.
 
-const PREVIEW_LIMIT = 40
 const LOW_CONFIDENCE = 0.8
 
 // "Books" → "book". The type names its unit in the plural, which is what the
@@ -19,23 +20,30 @@ const one = type => (type?.unit ?? 'Item').replace(/s$/i, '').toLowerCase()
 // episode or a track.
 const moving = (type, n) => {
   const noun = type?.capabilities?.moves === 'file' ? 'file' : 'folder'
-  return `${n} ${noun}${n !== 1 ? 's' : ''}`
+  return `${n.toLocaleString()} ${noun}${n !== 1 ? 's' : ''}`
 }
 
 export default function ConfirmMoves({ items, type, onCancel, onConfirm }) {
   const ref = useRef(null)
+  const listRef = useRef(null)
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
 
   useEffect(() => {
     function onKey(e) { if (e.key === 'Escape') onCancel() }
     window.addEventListener('keydown', onKey)
-    ref.current?.querySelector('button')?.focus()
     return () => window.removeEventListener('keydown', onKey)
   }, [onCancel])
+
+  // Once. `onCancel` is new on every render of the app, which lookups running
+  // behind this dialog cause constantly, and would take the focus each time.
+  useEffect(() => { ref.current?.querySelector('button')?.focus() }, [])
 
   const uncertain = items.filter(b => (b.confidence ?? 0) < LOW_CONFIDENCE)
   // Identified without the provider's own id — a title search alone.
   const noId = items.filter(b => !b.metadata?.[type?.idField ?? 'id'])
-  const preview = items.slice(0, PREVIEW_LIMIT)
+  const shown = useMemo(() => movesPage(items, { query, page }), [items, query, page])
+  useEffect(() => { listRef.current?.scrollTo(0, 0) }, [shown.page, query])
 
   return (
     <div className="drawer-backdrop" onClick={onCancel}>
@@ -78,15 +86,37 @@ export default function ConfirmMoves({ items, type, onCancel, onConfirm }) {
           </div>
         )}
 
-        <div className="confirm-list">
-          {preview.map(b => (
+        {items.length > MOVES_PER_PAGE && (
+          <div className="confirm-nav">
+            <input
+              className="library-search"
+              value={query}
+              onChange={e => { setQuery(e.target.value); setPage(0) }}
+              onKeyDown={e => { if (e.key === 'Escape' && query) { e.stopPropagation(); setQuery(''); setPage(0) } }}
+              placeholder="Find in these moves…"
+              aria-label="Find in these moves"
+              spellCheck={false}
+            />
+            <button onClick={() => setPage(shown.page - 1)} disabled={shown.page === 0}>Previous</button>
+            <span className="confirm-more" role="status">
+              {shown.from.toLocaleString()}–{shown.to.toLocaleString()} of {shown.total.toLocaleString()}
+            </span>
+            <button onClick={() => setPage(shown.page + 1)} disabled={shown.page >= shown.pages - 1}>Next</button>
+          </div>
+        )}
+        {query.trim() && (
+          <p className="confirm-more">
+            Finding only narrows this list. All {items.length.toLocaleString()} will be moved.
+          </p>
+        )}
+
+        <div className="confirm-list" ref={listRef} tabIndex={0} aria-label="Moves">
+          {shown.rows.map(b => (
             <div key={b.path} className="confirm-row">
               <PathDiff from={b.relativePath} to={b.proposedRelativePath} roles={type?.roles} />
             </div>
           ))}
-          {items.length > preview.length && (
-            <p className="confirm-more">…and {items.length - preview.length} more.</p>
-          )}
+          {shown.total === 0 && <p className="confirm-more">None of these moves match “{query.trim()}”.</p>}
         </div>
 
         <div className="drawer-actions">

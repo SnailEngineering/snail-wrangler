@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react'
+import React, { useState, useEffect, useCallback, useRef } from 'react'
 import useTheme from './useTheme'
 import HomeView from './components/HomeView'
 import AddLibrary from './components/AddLibrary'
@@ -8,6 +8,10 @@ import LibraryView from './components/LibraryView'
 import SummaryView from './components/SummaryView'
 import HistoryView from './components/HistoryView'
 import ConfirmMoves from './components/ConfirmMoves'
+import {
+  NO_PROGRESS, walked, walkStarted, walkStopping, walkSettled, resumed, isWalking, walkStatus,
+  walkRefused, lookedUp, lookupsDone, failed, dismissed, forgotten, reconciled, interruptedSeen, outcomeFor, progressFor, latestCalls,
+} from '../shared/progress.mjs'
 
 // App owns which library is open and which of its scans is being reviewed.
 // It deliberately does not own the items: those are read a page at a time by
@@ -29,21 +33,30 @@ export default function App() {
   const [adding, setAdding] = useState(false)
 
   const [scan, setScan] = useState(null)
-  const [scanningId, setScanningId] = useState(null)
-  const [scanProgress, setScanProgress] = useState(null)
-  const [enrichProgress, setEnrichProgress] = useState(null)
+  // Every library's, keyed: more than one can be looking things up at once,
+  // and what the open one shows is read out of this as it is rendered.
+  const [progress, setProgress] = useState(NO_PROGRESS)
   const [executeProgress, setExecuteProgress] = useState(null)
-  const [scanInfo, setScanInfo] = useState(null)
   const [results, setResults] = useState([])
   const [lastBatchId, setLastBatchId] = useState(null)
-  const [error, setError] = useState(null)
   const [confirming, setConfirming] = useState(null)
   const [remainingIssues, setRemainingIssues] = useState(0)
-  // What the last partial scan found, for the notice above the list.
-  const [partial, setPartial] = useState(null)
 
   const active = cards.find(card => card.id === activeId) ?? null
   const activeType = active?.type ?? null
+  const { scanProgress, enrichProgress, scanInfo } = progressFor(progress, activeId, scan)
+  const { error, partial } = outcomeFor(progress, activeId)
+
+  // What is on screen now, for work that finishes long after the render it was
+  // started from. A scan opens its library only for somebody still watching it.
+  const here = useRef({})
+  here.current = { view, activeId }
+  const watching = libraryId => here.current.view === 'scanning' && here.current.activeId === libraryId
+  // Which request to scan a library is the newest one made of it.
+  const [scanRequests] = useState(latestCalls)
+
+  const fail = (libraryId, message) => setProgress(p => failed(p, libraryId, message))
+  const dismiss = libraryId => setProgress(p => dismissed(p, libraryId))
 
   const refreshCards = useCallback(async () => {
     const next = await window.electron.getLibraryCards()
@@ -51,29 +64,49 @@ export default function App() {
     return next
   }, [])
 
+  // A walk is over, however it ended. Whoever is still watching it is taken to
+  // the scan the library now has, which for one cancelled or failed is the one it
+  // had before, or none. Whoever has gone on to something else is left there.
+  async function leaveWalk(libraryId) {
+    refreshCards().catch(() => {})
+    if (!watching(libraryId)) return
+    const current = await window.electron.getScan(libraryId).catch(() => null)
+    if (!watching(libraryId)) return
+    if (current) openScan(current)
+    else setView('home')
+  }
+
   useEffect(() => {
     async function boot() {
       setTypes(await window.electron.getMediaTypes())
       const next = await refreshCards()
+      setProgress(p => resumed(p, next))
       const current = await window.electron.getActiveLibrary()
       setActiveId(current?.id ?? next[0]?.id ?? null)
     }
     boot()
 
-    const unScan = window.electron.onScanProgress(setScanProgress)
-    const unItem = window.electron.onMetadataItem(({ done, total }) => setEnrichProgress({ done, total }))
-    const unDone = window.electron.onMetadataDone(stats => {
-      setEnrichProgress(null)
-      setScanInfo(prev => ({ ...(prev ?? {}), ...stats }))
+    const unScan = window.electron.onScanProgress(event => setProgress(p => walked(p, event)))
+    const unSettled = window.electron.onScanSettled(event => {
+      setProgress(p => walkSettled(p, event))
+      leaveWalk(event.libraryId)
+    })
+    const unItem = window.electron.onMetadataItem(event => setProgress(p => lookedUp(p, event)))
+    const unDone = window.electron.onMetadataDone(event => {
+      setProgress(p => lookupsDone(p, event))
+      // The home screen's pill says "Scanning…" until it is told otherwise.
+      refreshCards().catch(() => {})
+    })
+    const unReconciled = window.electron.onReconciled(event => {
+      setProgress(p => reconciled(p, event))
+      refreshCards().catch(() => {})
     })
     const unExec = window.electron.onExecuteProgress(setExecuteProgress)
-    return () => { unScan(); unItem(); unDone(); unExec() }
+    return () => { unScan(); unSettled(); unItem(); unDone(); unReconciled(); unExec() }
   }, [refreshCards])
 
   function openScan(current) {
-    setPartial(current?.partial ?? null)
     setScan(current)
-    setScanInfo(current?.scan ?? null)
     setView('library')
   }
 
@@ -83,56 +116,69 @@ export default function App() {
   }
 
   // "Open library" on a card that has been scanned resumes that scan; the
-  // review screen reads it a page at a time, so there is nothing to reload.
+  // review screen reads it a page at a time, so there is nothing to reload. One
+  // being walked opens on its progress: that scan is about to be replaced.
   async function openLibrary(card) {
     setActiveId(card.id)
+    // Before anything is awaited: a walk that ended in between would be left
+    // showing its progress, with nothing to come and take it away.
+    const walking = isWalking(progress, card.id)
+    if (walking) setView('scanning')
     await window.electron.setActiveLibrary(card.id)
+    if (walking) return
     const current = await window.electron.getScan(card.id)
+    // Another library may have been asked for while this one was being read.
+    if (here.current.activeId !== card.id) return
     if (current) openScan(current)
     else await runScan(card)
   }
 
-  async function runScan(card) {
+  // Shows the library's progress and starts it. How it ends comes as an event:
+  // by then another library may be open, or this window may be a new one.
+  async function walk(card, start) {
+    const isLatest = scanRequests(card.id)
     setActiveId(card.id)
-    setScanningId(card.id)
-    setError(null)
-    setScanProgress(null)
-    setEnrichProgress(null)
+    setProgress(p => walkStarted(p, card.id))
     setView('scanning')
     try {
       await window.electron.setActiveLibrary(card.id)
-      // Cancelled before anything was stored leaves the scan the library
-      // already had — or, for a first scan, none, and then there is nothing
-      // to open.
-      const current = await window.electron.scanLibrary(card.id)
-      if (current) openScan(current)
-      else await goHome()
+      await start()
     } catch (err) {
-      setError(err.message)
-      await goHome()
-    } finally {
-      setScanningId(null)
+      // A scan discarded and asked for again leaves the first request to fail
+      // behind it, and its failure says nothing about the walk now running.
+      if (!isLatest()) return
+      setProgress(p => walkRefused(p, card.id, err.message))
+      leaveWalk(card.id)
     }
   }
 
-  // One folder dropped onto the library screen. A refusal — not inside this
-  // library, a file, no scan yet to keep the rest of — leaves the library
-  // exactly as it was, so the error is shown there rather than on the home
-  // screen a failed full scan falls back to.
-  async function runFolderScan(card, folder) {
-    setScanningId(card.id)
-    setError(null)
-    setScanProgress(null)
-    setEnrichProgress(null)
-    setView('scanning')
+  const runScan = card => walk(card, () => window.electron.scanLibrary(card.id))
+
+  // One folder dropped onto the library screen.
+  const runFolderScan = (card, folder) => walk(card, () => window.electron.scanFolder(card.id, folder))
+
+  function cancelScan() {
+    setProgress(p => walkStopping(p, activeId))
+    window.electron.cancelScan(activeId)
+  }
+
+  // Both resets below throw away what a scan needs before scanning, so the
+  // folder is checked first. A NAS that is not mounted must cost nothing.
+  async function rootAvailable(card) {
+    dismiss(card.id)
     try {
-      openScan(await window.electron.scanFolder(card.id, folder))
+      await window.electron.checkRoot(card.id)
+      return true
     } catch (err) {
-      setError(err.message)
-      setView('library')
-    } finally {
-      setScanningId(null)
+      fail(card.id, err.message)
+      return false
     }
+  }
+
+  // What was heard about a scan goes with it: the next one can get its id.
+  async function clearScan(libraryId) {
+    await window.electron.clearScan(libraryId)
+    setProgress(p => forgotten(p, libraryId))
   }
 
   // Discarding the scan wipes carryOverFrom's memory, so every item is
@@ -141,7 +187,8 @@ export default function App() {
   // provider cache is left alone: anything it already has still answers
   // instantly, so this stays cheap even for a library that is mostly right.
   async function runDiscardRescan(card) {
-    await window.electron.clearScan(card.id)
+    if (!(await rootAvailable(card))) return
+    await clearScan(card.id)
     await runScan(card)
   }
 
@@ -150,8 +197,9 @@ export default function App() {
   // wrong match carried forward — cannot be reused either. Expensive: every
   // item is re-fetched from the provider, one request a second.
   async function runHardRescan(card) {
+    if (!(await rootAvailable(card))) return
     await window.electron.clearCache(card.id)
-    await window.electron.clearScan(card.id)
+    await clearScan(card.id)
     await runScan(card)
   }
 
@@ -173,6 +221,7 @@ export default function App() {
 
   async function handleRemove() {
     await window.electron.removeLibrary(activeId)
+    setProgress(p => forgotten(p, activeId))
     setActiveId(null)
     setScan(null)
     await goHome()
@@ -180,7 +229,7 @@ export default function App() {
 
   async function handleDiscardScan() {
     if (!activeId) return
-    await window.electron.clearScan(activeId)
+    await clearScan(activeId)
     setScan(null)
     await refreshCards()
   }
@@ -197,7 +246,7 @@ export default function App() {
     const toMove = confirming ?? []
     setConfirming(null)
     setExecuteProgress(null)
-    setError(null)
+    dismiss(activeId)
     setView('executing')
     try {
       const res = await window.electron.executeProposals(scan.scanId, toMove)
@@ -206,7 +255,7 @@ export default function App() {
       setRemainingIssues((await window.electron.getCounts(scan.scanId)).issues ?? 0)
       setView('summary')
     } catch (err) {
-      setError(err.message)
+      fail(activeId, err.message)
       setView('library')
     }
   }
@@ -222,7 +271,10 @@ export default function App() {
         <HomeView
           cards={cards}
           theme={theme}
-          error={error}
+          walkOf={id => walkStatus(progress, id)}
+          errorOf={id => outcomeFor(progress, id).error}
+          interruptedOf={id => progress.interrupted[id] ?? null}
+          onDismissError={dismiss}
           onThemeChange={setTheme}
           onAdd={() => setAdding(true)}
           onOpen={openLibrary}
@@ -233,6 +285,7 @@ export default function App() {
       {view === 'settings' && active && (
         <LibrarySettings
           card={active}
+          walking={isWalking(progress, active.id)}
           onBack={goHome}
           onSaved={refreshCards}
           onRemoved={handleRemove}
@@ -241,22 +294,27 @@ export default function App() {
         />
       )}
       {view === 'history' && (
-        <HistoryView libraryId={activeId} onBack={() => setView(active ? 'settings' : 'home')} />
+        <HistoryView libraryId={activeId} walking={isWalking(progress, activeId)} onBack={() => setView(active ? 'settings' : 'home')} />
       )}
       {view === 'scanning' && (
         <ScanView
+          name={active?.name}
           scanProgress={scanProgress}
-          onCancel={() => window.electron.cancelScan(activeId)}
+          stopping={walkStatus(progress, activeId)?.label === 'Stopping…'}
+          onCancel={cancelScan}
+          onLeave={goHome}
         />
       )}
       {view === 'library' && scan && (
         <LibraryView
           libraryId={activeId}
+          name={active?.name}
+          rootPath={active?.rootPath}
           scanId={scan.scanId}
           total={scan.total}
           skipped={scan.skipped}
           scanInfo={scanInfo}
-          scanning={scanningId === activeId}
+          scanning={isWalking(progress, activeId)}
           enrichProgress={enrichProgress}
           onExecute={requestExecute}
           onRescan={mode => {
@@ -267,7 +325,12 @@ export default function App() {
           }}
           onScanFolder={folder => active && runFolderScan(active, folder)}
           partial={partial}
-          onDismissPartial={() => setPartial(null)}
+          onDismiss={() => dismiss(activeId)}
+          interrupted={progress.interrupted[activeId] ?? null}
+          onDismissInterrupted={() => {
+            setProgress(p => interruptedSeen(p, activeId))
+            window.electron.dismissInterrupted(activeId)
+          }}
           onBack={goHome}
           onStopEnriching={() => window.electron.cancelScan(activeId)}
           error={error}

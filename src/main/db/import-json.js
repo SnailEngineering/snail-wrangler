@@ -3,6 +3,7 @@ const path = require('path')
 const sqlite = require('node:sqlite')
 
 const { transaction } = require('./index')
+const { relativeWithin } = require('../paths')
 const settingsRepo = require('./repo/settings')
 const librariesRepo = require('./repo/libraries')
 const scansRepo = require('./repo/scans')
@@ -36,9 +37,7 @@ function readJson(file) {
 }
 
 function relative(root, absolute) {
-  if (!absolute) return null
-  const rel = path.relative(root, absolute)
-  return rel && !rel.startsWith('..') ? rel : null
+  return absolute ? relativeWithin(root, absolute) : null
 }
 
 // A book from session.json becomes an item row. `segments`, `changed` and the

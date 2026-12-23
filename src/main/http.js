@@ -62,7 +62,9 @@ function getOnce(url, { timeoutMs, maxBytes }) {
         return
       }
 
-      let raw = ''
+      // Kept as bytes until the end: a chunk can stop halfway through a
+      // multi-byte character, and each half decoded alone is a replacement mark.
+      const chunks = []
       let bytes = 0
       let aborted = false
       res.on('data', c => {
@@ -74,12 +76,16 @@ function getOnce(url, { timeoutMs, maxBytes }) {
           resolve({ error: 'response too large' })
           return
         }
-        raw += c
+        chunks.push(c)
       })
+      // The connection dropped partway through the body. `end` never comes, and
+      // the request's own error handler does not hear about it. An error even
+      // when the status was 404: the reason was in the body that was lost.
+      res.on('error', err => resolve({ error: err.message }))
       res.on('end', () => {
         if (aborted) return
         let parsed = null
-        try { parsed = JSON.parse(raw) } catch { /* body may be empty or HTML */ }
+        try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { /* body may be empty or HTML */ }
 
         if (status === 404) {
           resolve({ notFound: true, body: parsed })

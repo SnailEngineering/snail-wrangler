@@ -1,0 +1,169 @@
+// The app itself, from its first window to its last: scan, approve, move and
+// undo, on temp libraries. What one module does is for test/; this is for what
+// only shows once they are joined up. Run with `npm run e2e`.
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { launch } = require('./driver')
+const { fixture, filesIn, book } = require('./fixtures')
+const { readLog } = require('../src/main/executor')
+
+// Longer than any wait inside, which says more about what went wrong.
+const LIMIT = { timeout: 120000 }
+const card = text => ({ selector: '.item-card', text })
+const library = text => ({ selector: '.library-card', text })
+const dialog = { selector: '[role=dialog]' }
+
+test('a library is added, scanned, moved and put back from its window', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Audio', [
+    'Books/One [B000000001]/a.m4b', 'Books/Two [B000000002]/a.m4b', 'Books/Three [B000000003]/a.m4b',
+    'Ann Author/Four [B000000004]/a.m4b',
+  ])
+  f.prepare(({ cache }) => {
+    const known = cache('audnexus')
+    known.setById('B000000001', { metadata: book('B000000001', 'One', { seriesName: 'Numbers', seriesPosition: '1' }) })
+    known.setById('B000000002', { metadata: book('B000000002', 'Two') })
+    known.setById('B000000003', { metadata: book('B000000003', 'Three') })
+    known.setById('B000000004', { metadata: book('B000000004', 'Four') })
+  })
+  const before = filesIn(root)
+  const app = await launch(f)
+
+  await app.see(/No libraries yet/)
+  await app.click('+ Add library')
+  await app.click(/Audiobooks/, dialog)
+  await app.answer('showOpenDialog', { canceled: false, filePaths: [root] })
+  await app.click('Browse', dialog)
+  await app.until(`document.querySelector('[aria-label="Library folder"]').value === ${JSON.stringify(root)}`, 'the chosen folder in its box')
+  await app.click('Continue', dialog)
+  await app.click('Add library', dialog)
+  await app.click('Scan library', library('Audiobooks'))
+
+  await app.click('Approve', card('One'))
+  await app.see(/1 approved/)
+  await app.click('Approve all matching (2)')
+  await app.see(/3 approved/)
+  await app.click('Unapprove', card('Three'))
+  await app.see(/2 approved/)
+
+  await app.click('Fix 2 items')
+  await app.see(/Move 2 folders\?/)
+  assert.equal(await app.run(`document.querySelectorAll('.confirm-row').length`), 2)
+  await app.click('Cancel', dialog)
+  await app.until(`!document.querySelector('[role=dialog]')`, 'the dialog closed')
+  assert.deepEqual(filesIn(root), before, 'nothing moves until it is confirmed')
+  assert.ok(!fs.existsSync(path.join(root, 'moves.log')))
+
+  await app.click('Fix 2 items')
+  await app.click('Move 2 folders', dialog)
+  await app.see(/Done\s*2\s*moved\s*0\s*skipped/)
+  assert.deepEqual(filesIn(root), {
+    'Ann Author/Numbers/01 - One [B000000001]/a.m4b': 'Books/One [B000000001]/a.m4b',
+    'Ann Author/Two [B000000002]/a.m4b': 'Books/Two [B000000002]/a.m4b',
+    'Books/Three [B000000003]/a.m4b': 'Books/Three [B000000003]/a.m4b',
+    'Ann Author/Four [B000000004]/a.m4b': 'Ann Author/Four [B000000004]/a.m4b',
+  })
+
+  await app.click('Undo 2 moves')
+  await app.see(/Confirm revert of 2/)
+  assert.equal(readLog(root).filter(e => e.status === 'undone').length, 0, 'the first click only asks')
+  await app.click('Confirm revert of 2')
+  await app.see(/Reverted 2 of 2 moves/)
+  assert.deepEqual(filesIn(root), before)
+
+  await app.click(/^Back to library/)
+  await app.see(/4 books/i)
+  await app.close()
+})
+
+test('a loose film moves as its card says, and is put back after a restart', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Films', ['Heat.1995.1080p.mkv', 'Heat.1995.1080p.en.srt'])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'movies', rootPath: root, name: 'Films', options: { foldFlatFiles: true, tmdbApiKey: 'not-a-key' } })
+    cache('tmdb').setBySearch('heat', '1995', {
+      metadata: { tmdbId: '949', imdbId: 'tt0113277', title: 'Heat', originalTitle: 'Heat', year: '1995', releaseDate: '1995-12-15', directors: ['Michael Mann'], coverUrl: null, source: 'tmdb' },
+      matchScore: 1,
+    })
+  })
+  const before = filesIn(root)
+
+  let app = await launch(f)
+  await app.click('Scan library', library('Films'))
+  await app.click('Approve', card('Heat'))
+  const promised = await app.run(`[...document.querySelectorAll('.item-file-to')].map(e => e.textContent)`)
+  await app.click('Fix 1 item')
+  await app.click(/^Move 1 /, dialog)
+  await app.see(/Done\s*1\s*moved/)
+  assert.deepEqual(filesIn(root), {
+    'Heat (1995)/Heat (1995).mkv': 'Heat.1995.1080p.mkv',
+    'Heat (1995)/Heat (1995).en.srt': 'Heat.1995.1080p.en.srt',
+  })
+  assert.deepEqual(promised.sort(), fs.readdirSync(path.join(root, 'Heat (1995)')).sort(), 'the card named every file as it ended up')
+  await app.close()
+
+  app = await launch(f)
+  await app.click('Library settings', library('Films'))
+  await app.click('Move history')
+  await app.click(/^Undo \d+ moves?$/)
+  await app.click(/^Confirm revert of /)
+  await app.see(/Reverted (\d+) of \1 moves/)
+  assert.deepEqual(filesIn(root), before)
+  await app.close()
+})
+
+// --- quitting -------------------------------------------------------------
+
+const COUNT = 12
+const [FINISH, STOP, STAY] = [0, 1, 2]
+
+// Starts moving twelve books, with the app asked to quit as given ones move.
+async function moving(t, quitAt, choices) {
+  const f = fixture(t)
+  const books = Array.from({ length: COUNT }, (_, i) => ({ asin: `B1000000${String(i).padStart(2, '0')}`, title: `Book ${'ABCDEFGHIJKL'[i]}` }))
+  const root = f.library('Audio', books.map(b => `Books/${b.title} [${b.asin}]/a.m4b`))
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' })
+    for (const b of books) cache('audnexus').setById(b.asin, { metadata: book(b.asin, b.title) })
+  })
+  const app = await launch(f, { quitAt })
+  for (const response of choices) await app.answer('showMessageBox', { response })
+  await app.click('Scan library', library('Audio'))
+  await app.click(`Approve all matching (${COUNT})`)
+  await app.click(`Fix ${COUNT} items`)
+  await app.click(`Move ${COUNT} folders`, dialog)
+  await app.ends()
+
+  const files = filesIn(root)
+  assert.deepEqual(Object.values(files).sort(), books.map(b => `Books/${b.title} [${b.asin}]/a.m4b`).sort(), 'every book is somewhere, once')
+  const count = status => readLog(root).filter(e => e.status === status).length
+  const moved = Object.keys(files).filter(p => p.startsWith('Ann Author/')).length
+  return { f, app, count, moved }
+}
+
+test('quitting during a move asks first, and can finish it', LIMIT, async t => {
+  const { app, count, moved } = await moving(t, [2], [FINISH])
+  assert.equal(app.dialogs.length, 1)
+  assert.match(app.dialogs[0].message, /still moving files in “Audio”/)
+  assert.equal(app.dialogs[0].buttons[FINISH], 'Finish, then quit')
+  assert.equal(moved, COUNT)
+  assert.equal(count('moved'), COUNT)
+})
+
+test('a quit can be refused, and a later one stops the move with nothing half done', LIMIT, async t => {
+  const { f, app, count, moved } = await moving(t, [2, 6], [STAY, STOP])
+  assert.equal(app.dialogs.length, 2)
+  assert.equal(app.dialogs[0].buttons[STAY], "Don't quit")
+  assert.equal(app.dialogs[1].buttons[STOP], 'Stop and quit')
+  assert.ok(moved >= 6 && moved < COUNT, `${moved} were moved`)
+  assert.deepEqual([count('moved'), count('skipped'), count('planned')], [moved, COUNT - moved, 0])
+
+  const again = await launch(f)
+  await again.click('Open library →', library('Audio'))
+  const seen = await again.see(/(\d+) approved/)
+  assert.equal(Number(seen[1]), COUNT - moved, 'what was not reached is still approved')
+  assert.doesNotMatch(await again.run('document.body.textContent'), /cut short/)
+  await again.close()
+})

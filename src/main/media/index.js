@@ -82,7 +82,7 @@ function missingCredentials(type, library) {
 // The card's status pill. Ordered by what the user has to do about it: a type
 // the app cannot organise at all outranks a missing key, which outranks
 // anything about the library's own contents.
-function libraryState({ type, library, scan, issues = 0, scanning = false } = {}) {
+function libraryState({ type, library, scan, issues = 0, unidentified = 0, pending = 0, scanning = false } = {}) {
   if (!type || type.status === 'coming-soon') {
     return { id: 'coming_soon', label: 'Coming soon', tone: 'muted' }
   }
@@ -97,6 +97,14 @@ function libraryState({ type, library, scan, issues = 0, scanning = false } = {}
   }
   if (issues > 0) {
     return { id: 'needs_attention', label: `${issues.toLocaleString()} need attention`, tone: 'warning' }
+  }
+  // Neither is a fault in the library, so neither is a warning. But "Clean" is
+  // a claim about items that were checked.
+  if (pending > 0) {
+    return { id: 'unfinished', label: `${pending.toLocaleString()} not looked up`, tone: 'muted' }
+  }
+  if (unidentified > 0) {
+    return { id: 'unidentified', label: `${unidentified.toLocaleString()} not identified`, tone: 'muted' }
   }
   return { id: 'clean', label: 'Clean', tone: 'ok' }
 }

@@ -1,4 +1,5 @@
 import React from 'react'
+import { credentialView } from '../../shared/credentials.mjs'
 
 // A media type declares the settings it needs — the Audible region, a TMDB key
 // — and both the add-library flow and the settings screen render that list
@@ -8,7 +9,7 @@ import React from 'react'
 // A credential is never sent back to the renderer once saved — only whether
 // there is one — so a saved key shows as an empty box that says so, and
 // leaving it empty keeps the key.
-export function SettingsField({ field, value, saved = false, onChange }) {
+export function SettingsField({ field, value, credential = null, onChange, onScope }) {
   const id = `field-${field.id}`
 
   // A switch reads the other way round: the label belongs beside the box, not
@@ -30,9 +31,11 @@ export function SettingsField({ field, value, saved = false, onChange }) {
     )
   }
 
+  const view = field.credential ? credentialView({ ...credential, field, typed: value }) : null
+
   return (
     <div className="config-row">
-      <label className="config-field" htmlFor={id}>
+      {(!view || view.input) && <label className="config-field" htmlFor={id}>
         {field.label}
         {field.type === 'select' ? (
           <select id={id} value={value ?? field.default ?? ''} onChange={e => onChange(field.id, e.target.value)}>
@@ -47,11 +50,23 @@ export function SettingsField({ field, value, saved = false, onChange }) {
             value={value ?? ''}
             spellCheck={false}
             autoComplete="off"
-            placeholder={field.credential ? (saved ? 'Saved — type a new one to replace it' : 'Required') : ''}
+            placeholder={view?.placeholder ?? ''}
             onChange={e => onChange(field.id, e.target.value)}
           />
         )}
-      </label>
+      </label>}
+      {view?.hint && <p className="config-hint">{view.hint}</p>}
+      {view?.choice && (
+        <label className="config-check" htmlFor={`${id}-own`}>
+          <input
+            id={`${id}-own`}
+            type="checkbox"
+            checked={credential?.scope === 'own'}
+            onChange={e => onScope(field.id, e.target.checked ? 'own' : 'shared')}
+          />
+          <span>Use a different key for this library only</span>
+        </label>
+      )}
       {(field.help || field.link) && (
         <p className="config-hint">
           {field.help}
@@ -66,7 +81,7 @@ export function SettingsField({ field, value, saved = false, onChange }) {
   )
 }
 
-export default function SettingsFields({ type, options, saved = [], onChange }) {
+export default function SettingsFields({ type, options, credentials = {}, onChange, onScope }) {
   if (!type?.settings?.length) return null
   return (
     <>
@@ -75,8 +90,9 @@ export default function SettingsFields({ type, options, saved = [], onChange }) 
           key={field.id}
           field={field}
           value={options?.[field.id]}
-          saved={saved.includes(field.id)}
+          credential={credentials[field.id]}
           onChange={onChange}
+          onScope={onScope}
         />
       ))}
     </>

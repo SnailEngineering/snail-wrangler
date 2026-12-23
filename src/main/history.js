@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { readLog, appendEvents, pruneEmptyAncestors } = require('./executor')
+const { readLog, appendEvents, pruneEmptyAncestors, matchCase, restoreCase, STOPPED } = require('./executor')
 const { isInsideRoot } = require('./paths')
 const { sameEntry } = require('./preflight')
 
@@ -84,6 +84,23 @@ function planUndo(libraryPath, batchId) {
   })
 }
 
+const eventFor = (entry, event, reason) => ({
+  event, batchId: entry.batchId, from: entry.from, to: entry.to, kind: entry.kind, group: entry.group,
+  timestamp: new Date().toISOString(), reason,
+})
+
+// Said before anything is renamed, so that an undo the app dies in can be told
+// from one that never began. A log that cannot be written does not stop the
+// undo, which says so when it is done. Answers what went wrong, or null.
+function announce(libraryPath, item) {
+  try {
+    appendEvents(libraryPath, item.files.map(f => eventFor(f.entry, 'undoing')))
+    return null
+  } catch (err) {
+    return `moves.log could not be written: ${err.message}`
+  }
+}
+
 // The events for one operation's reversal. Written as each operation lands,
 // not once at the end: a crash or a dropped NAS halfway through a long undo
 // would otherwise leave folders already put back that the log still calls
@@ -99,19 +116,14 @@ function undoEvents(results) {
     for (const f of files) {
       // Settle the original move so it stops counting as reversible, then
       // record the reversal itself under its own batch.
-      if (r.ok) {
-        events.push({
-          event: 'undone',
-          batchId: f.entry.batchId,
-          from: f.entry.from,
-          to: f.entry.to,
-          kind: f.entry.kind,
-          group: f.entry.group,
-          timestamp,
-        })
-      }
+      // One that failed takes back what was announced, but for a file that would
+      // not return to where the undo took it from.
+      if (r.ok || r.stranded?.includes(f)) events.push(eventFor(f.entry, 'undone'))
+      else if (r.announced) events.push(eventFor(f.entry, 'kept', r.reason))
+      // Nobody can tell what became of it, so nothing is said of the reversal.
+      if (r.unknown) continue
       events.push({
-        event: r.ok ? 'undone' : 'failed',
+        event: r.ok ? 'undone' : r.cutShort ? 'skipped' : 'failed',
         batchId: `undo-${f.entry.batchId}`,
         from: f.undoFrom ?? f.entry.to,
         to: f.undoTo ?? f.entry.from,
@@ -142,10 +154,19 @@ function journal(libraryPath, result) {
 // and the window with it — for their whole length.
 const yieldToEventLoop = () => new Promise(resolve => setImmediate(resolve))
 
-async function executeUndo(libraryPath, batchId, { onProgress } = {}) {
+//
+// `isStopping` ends it between operations. What was not reached is still
+// `moved` in the log, so it can be undone later.
+// `onPlanned` is given the whole plan before the first rename.
+async function executeUndo(libraryPath, batchId, { onPlanned, onProgress, isStopping } = {}) {
   const plan = planUndo(libraryPath, batchId)
+  onPlanned?.(plan)
   const results = []
   for (let i = 0; i < plan.length; i++) {
+    if (isStopping?.()) {
+      results.push(...plan.slice(i).map(item => ({ ...item, ok: false, reason: STOPPED })))
+      break
+    }
     onProgress?.({ current: i + 1, total: plan.length, entry: plan[i].entry })
     results.push(journal(libraryPath, undoOne(plan[i], libraryPath)))
     await yieldToEventLoop()
@@ -157,8 +178,15 @@ async function executeUndo(libraryPath, batchId, { onProgress } = {}) {
 function undoOne(item, libraryPath) {
   if (!item.ok) return item
 
+  const journalError = announce(libraryPath, item)
+  const announced = !journalError
+  const said = journalError ? { journalError } : {}
   const done = []
+  let recased = []
   try {
+    // A move that corrected a parent folder's capitalisation goes back to the
+    // spelling it had. One operation's files share a folder, so once is enough.
+    recased = matchCase(item.undoFrom, item.undoTo, libraryPath)
     for (const f of item.files) {
       fs.mkdirSync(path.dirname(f.undoTo), { recursive: true })
       fs.renameSync(f.undoFrom, f.undoTo)
@@ -167,16 +195,18 @@ function undoOne(item, libraryPath) {
   } catch (err) {
     // The operation went back as a whole or not at all. Half-reversing a
     // film's files leaves exactly the mess undo was asked to clear up.
+    const stranded = []
     for (const f of done.reverse()) {
-      try { fs.renameSync(f.undoTo, f.undoFrom) } catch { /* best effort */ }
+      try { fs.renameSync(f.undoTo, f.undoFrom) } catch { stranded.push(f) }
     }
-    return { ...item, ok: false, reason: err.message }
+    restoreCase(recased)
+    return { ...item, ...said, ok: false, announced, stranded, reason: err.message }
   }
   // Filing a loose film created a folder for it. Undoing that has to take
   // the folder with it, or the library keeps an empty one the next scan has
   // to report as holding nothing.
   for (const f of done) pruneEmptyAncestors(path.dirname(f.undoFrom), libraryPath)
-  return { ...item, status: 'undone' }
+  return { ...item, ...said, status: 'undone', recased }
 }
 
-module.exports = { listBatches, planUndo, executeUndo }
+module.exports = { listBatches, planUndo, executeUndo, undoEvents }

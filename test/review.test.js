@@ -1,0 +1,116 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+
+const { standing, openingFilter, bulkButtons, movesPage, undoFailed, interruptedNotice, moveStatus } = require('../src/shared/review.mjs')
+
+const item = (over = {}) => ({ pending: false, metadata: { title: 'Heat' }, issues: [], lookupError: null, ...over })
+const issue = { code: 'shelved', severity: 'info', label: 'On a shelf' }
+
+test('review: only an identified item can be called correctly filed', () => {
+  assert.equal(standing(item()), 'correct')
+  assert.equal(standing(item({ metadata: null })), 'unidentified')
+  assert.equal(standing(item({ metadata: null, issues: [issue] })), 'unidentified')
+})
+
+test('review: waiting and failing are not the same as finding nothing', () => {
+  assert.equal(standing(item({ metadata: null, pending: true })), 'pending')
+  assert.equal(standing(item({ metadata: null, lookupError: 'timed out', issues: [issue] })), 'unfixable')
+})
+
+test('review: a move to approve and a duplicate come first', () => {
+  assert.equal(standing(item({ issues: [issue] }), { canFix: true }), 'fixable')
+  assert.equal(standing(item({ metadata: null }), { standDown: true }), 'duplicate')
+  assert.equal(standing(item({ issues: [issue] })), 'unfixable')
+})
+
+test('review: a scan opens on what needs a decision', () => {
+  assert.equal(openingFilter({ issues: 3, no_match: 2 }), 'issues')
+  assert.equal(openingFilter({ issues: 0, no_match: 2 }), 'no_match')
+  assert.equal(openingFilter({ issues: 0, no_match: 0 }), 'all')
+  assert.equal(openingFilter(), 'all')
+})
+
+test('review: the bulk buttons say how many items they act on, seen or not', () => {
+  const { approve, unapprove } = bulkButtons({ unselected: 1812, selected: 1 }, { filterLabel: 'Needs attention', search: 'heat' })
+  assert.equal(approve.label, 'Approve all matching (1,812)')
+  assert.equal(approve.title, 'Approves 1,812 items in “Needs attention” matching “heat”, including any further down the list')
+  assert.equal(unapprove.label, 'Unapprove all matching (1)')
+  assert.match(unapprove.title, /^Unapproves 1 item in /)
+})
+
+test('review: a bulk button with nothing to do, or no count yet, cannot be pressed', () => {
+  for (const actions of [{ unselected: 0, selected: 0 }, null]) {
+    const { approve, unapprove } = bulkButtons(actions)
+    assert.deepEqual([approve.label, approve.disabled], ['Approve all matching', true])
+    assert.equal(unapprove.disabled, true)
+  }
+})
+
+test('review: every move of a large batch can be reached, a page at a time', () => {
+  const moves = Array.from({ length: 3214 }, (_, i) => ({ relativePath: `Old/${i}`, proposedRelativePath: `New/${i}` }))
+  const seen = []
+  const { pages } = movesPage(moves)
+  for (let page = 0; page < pages; page++) seen.push(...movesPage(moves, { page }).rows)
+  assert.deepEqual(seen, moves)
+  const last = movesPage(moves, { page: 999 })
+  assert.deepEqual([last.page, last.from, last.to, last.total], [32, 3201, 3214, 3214])
+})
+
+test('review: moves are found by where they are or where they go', () => {
+  const moves = [
+    { relativePath: 'heat', proposedRelativePath: 'Heat (1995)' },
+    { relativePath: 'Ame\u0301lie', proposedRelativePath: 'Am\u00e9lie (2001)' },
+  ]
+  assert.deepEqual(movesPage(moves, { query: ' 1995 ' }).rows, [moves[0]])
+  assert.deepEqual(movesPage(moves, { query: 'am\u00e9lie' }).rows, [moves[1]])
+  const none = movesPage(moves, { query: 'zzz', page: 4 })
+  assert.deepEqual([none.rows, none.from, none.to, none.total, none.pages], [[], 0, 0, 0, 1])
+})
+
+test('review: a Windows path is found with either slash', () => {
+  const moves = [{ relativePath: 'Old\\heat', proposedRelativePath: 'Heat (1995)' }]
+  assert.equal(movesPage(moves, { query: 'old/heat' }).total, 1)
+  assert.equal(movesPage(moves, { query: 'old\\heat' }).total, 1)
+})
+
+test('review: a failed undo says that some of it may have happened', () => {
+  assert.equal(undoFailed('disk full.'),
+    'The undo did not finish (disk full). Anything already put back stays put back, and Move history shows what is left.')
+})
+
+test('review: the button that moves files says how many', () => {
+  const { fixButton } = require('../src/shared/review.mjs')
+  assert.deepEqual(fixButton(1812), { label: 'Fix 1,812 items', disabled: false })
+  assert.deepEqual(fixButton(1), { label: 'Fix 1 item', disabled: false })
+  assert.deepEqual(fixButton(0), { label: 'Fix 0 items', disabled: true })
+})
+
+test('review: a batch cut short is described by what became of its items', () => {
+  assert.equal(interruptedNotice(null), null)
+  assert.equal(interruptedNotice({ moved: 2, notMoved: 1, split: 0, unknown: 0 }),
+    'A batch of moves in this library was cut short: 2 items had been moved; 1 item had not, and is where it was. Move history lists them. What was moved can be undone there.')
+  assert.equal(interruptedNotice({ moved: 0, notMoved: 0, split: 0, unknown: 3 }),
+    'A batch of moves in this library was cut short: 3 items could not be told either way. Move history lists them.')
+})
+
+test('review: a move with no outcome is unfinished until it has been checked', () => {
+  assert.equal(moveStatus({ status: 'planned' }), 'unfinished')
+  assert.equal(moveStatus({ status: 'planned', reason: 'not known: …' }), 'not known')
+  assert.equal(moveStatus({ status: 'moved', reason: 'x' }), 'moved')
+})
+
+test('review: a kept copy with another in its way is never called correctly filed', () => {
+  assert.equal(standing({ metadata: {}, issues: [] }, { blocked: true }), 'unfixable')
+})
+
+test('review: an undo cut short says what was put back and what was not', () => {
+  const none = { moved: 0, notMoved: 0, split: 0, unknown: 0 }
+  assert.equal(interruptedNotice({ ...none, undo: { undone: 2, split: 0, kept: 1, unknown: 0 } }),
+    'An undo in this library was cut short: 2 items had been put back; 1 item had not. What was not put back can still be undone in Move history.')
+  assert.match(interruptedNotice({ ...none, moved: 1, undo: { undone: 1, split: 0, kept: 0, unknown: 0 } }), /^A batch of moves.*An undo in this library.*put back\.$/)
+  assert.match(interruptedNotice({ ...none, undo: { undone: 0, split: 1, kept: 0, unknown: 0 } }), /put back without some of its companion files\./)
+})
+
+test('review: an ignored item is that before anything else', () => {
+  assert.equal(standing({ ignored: true, pending: true }, { canFix: true, standDown: true }), 'ignored')
+})

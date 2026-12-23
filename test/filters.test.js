@@ -35,7 +35,7 @@ function matchFilter(book, id) {
   if (id === 'title_differs') return !!book.cosmetic && !!book.diff?.title
   if (id === 'number_style') return !!book.cosmetic && !book.diff?.title && !!book.diff?.padding
   if (id === 'pending') return !!book.pending
-  if (id === 'no_match') return !book.pending && !book.metadata
+  if (id === 'no_match') return !book.pending && !book.metadata && !book.lookupError
   if (id === 'bad_structure') return book.issues?.some(i => BAD_STRUCTURE.has(i.code))
   return book.issues?.some(i => i.code === id)
 }
@@ -46,7 +46,7 @@ function jsCounts(books) {
   for (const b of books) {
     if (b.issues?.length > 0) c.issues++
     if (b.pending) c.pending++
-    else if (!b.metadata) c.no_match++
+    else if (!b.metadata && !b.lookupError) c.no_match++
     if (b.diff?.author || b.diff?.series) c.location++
     if (b.cosmetic && b.diff?.title) c.title_differs++
     if (b.cosmetic && !b.diff?.title && b.diff?.padding) c.number_style++
@@ -84,6 +84,7 @@ const BOOKS = [
   { rel: 'Brandon Sanderson/Warbreaker [B003EZYDBO]', metadata: meta('Warbreaker', 'Brandon Sanderson') },
   { rel: 'Unlooked/Up Yet', pending: true },
   { rel: 'Nobody/Knows This One', metadata: null },
+  { rel: 'Nobody/Got An Answer', metadata: null, lookupError: 'timed out', issues: [issue('lookup_error', 'error')] },
   {
     rel: 'Books/Galaxy in Flames [B076B516QM]',
     metadata: meta('Galaxy in Flames', 'Ben Counter', 'The Horus Heresy'),
@@ -172,6 +173,7 @@ function asBook(b) {
     structural: !!b.structural,
     cosmetic: !!b.cosmetic,
     pending: !!b.pending,
+    lookupError: b.lookupError ?? null,
     issues: b.issues ?? [],
   }
 }
@@ -188,6 +190,7 @@ function asRecord(b) {
     structural: !!b.structural,
     cosmetic: !!b.cosmetic,
     pending: !!b.pending,
+    lookupError: b.lookupError ?? null,
     confidence: b.confidence ?? 0,
     issues: b.issues ?? [],
   }

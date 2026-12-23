@@ -1,4 +1,5 @@
 const path = require('path')
+const { isHidden } = require('../../ignored')
 
 // What counts as a track file, and what is only sitting next to one.
 //
@@ -28,11 +29,12 @@ function isAudio(name) {
 
 // The audio files in a directory that are the work itself. Dot-files are
 // skipped: a macOS share leaves an AppleDouble `._track.flac` beside every
-// real one and it parses as an empty file, not a track.
+// real one and it parses as an empty file, not a track. A title in dots, like
+// `...And Justice for All.flac`, is not one.
 function audioFiles(entries) {
   return (entries ?? []).filter(
     e => e.isFile() &&
-      !e.name.startsWith('.') &&
+      !isHidden(e.name) &&
       isAudio(e.name) &&
       !NOT_THE_WORK_RE.test(path.parse(e.name).name)
   )

@@ -43,11 +43,16 @@ contextBridge.exposeInMainWorld('electron', {
   // Forgets the library. Never touches a file on disk.
   removeLibrary: libraryId => invoke('libraries:remove', libraryId),
   updateLibrary: (libraryId, patch) => invoke('libraries:update', libraryId, patch),
+  // Keys more than one library uses: [{ id, set, usedBy }]. Never the key itself.
+  getSharedCredentials: () => invoke('credentials:shared'),
+  forgetSharedCredential: id => invoke('credentials:forget-shared', id),
   previewLayout: (libraryId, layout) => invoke('layout:preview', libraryId, layout),
 
   openFolderDialog: () => invoke('dialog:open-folder'),
 
   scanLibrary: libraryId => invoke('library:scan', libraryId),
+  // Throws, saying why, when the library's folder could not be scanned now.
+  checkRoot: libraryId => invoke('library:check-root', libraryId),
   // A partial scan: the top-level folder the given path is in, and nothing else.
   scanFolder: (libraryId, folder) => invoke('library:scan-folder', libraryId, folder),
   // Where a file dragged in from Finder or Explorer lives. The renderer is
@@ -67,6 +72,9 @@ contextBridge.exposeInMainWorld('electron', {
   approveMatching: (scanId, options) => invoke('items:approve-matching', scanId, options),
   getApproved: scanId => invoke('items:approved', scanId),
   getDuplicates: scanId => invoke('items:duplicates', scanId),
+  keepCopy: (scanId, key, itemPath) => invoke('items:keep-copy', scanId, key, itemPath),
+
+  ignoreItem: (scanId, itemPath, ignored) => invoke('items:ignore', scanId, itemPath, ignored),
 
   executeProposals: (scanId, approved) => invoke('proposals:execute', { scanId, approved }),
   previewProposal: (scanId, itemPath, overrides) =>
@@ -91,6 +99,11 @@ contextBridge.exposeInMainWorld('electron', {
   fetchMetadataById: (libraryId, id) => invoke('metadata:fetch-by-id', { libraryId, id }),
 
   onScanProgress: on('scan:progress'),
+  // A walk is over, whatever came of it: { libraryId, error, partial }.
+  onScanSettled: on('scan:settled'),
+  // A batch of moves cut short earlier has been checked: { libraryId, interrupted }.
+  onReconciled: on('library:reconciled'),
+  dismissInterrupted: libraryId => invoke('library:dismiss-interrupted', libraryId),
   onMetadataItem: on('metadata:item'),
   onMetadataDone: on('metadata:done'),
   onExecuteProgress: on('execute:progress'),

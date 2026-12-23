@@ -29,6 +29,7 @@ Module._load = function (request, ...rest) {
 }
 const { registerHandlers } = require('../src/main/ipc')
 const { open } = require('../src/main/db')
+const { createDiskWork } = require('../src/main/disk-work')
 const session = require('../src/main/session')
 Module._load = realLoad
 
@@ -48,12 +49,13 @@ function harness() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-ipc-'))
   const db = open(path.join(dir, 'snail-wrangler.db'))
   const win = fakeWindow()
+  const work = createDiskWork()
   handlers.clear()
-  registerHandlers(win, db)
+  registerHandlers(win, db, { work })
   // Async on purpose: ipcMain turns a handler's synchronous throw into a
   // rejected invoke, and the renderer only ever sees the promise.
   const invoke = async (channel, ...args) => handlers.get(channel)({}, ...args)
-  return { db, dir, win, invoke }
+  return { db, dir, win, invoke, work }
 }
 
 const tempDir = name => fs.mkdtempSync(path.join(os.tmpdir(), `sw-${name}-`))
@@ -1669,6 +1671,90 @@ test('ipc: history says what moved where, in the library\'s own terms', async ()
   db.close()
 })
 
+test('ipc: re-casing an author folder for one book keeps the scan in step for the rest', async () => {
+  const { db, dir, invoke } = harness()
+  fs.mkdirSync(path.join(dir, 'probe'))
+  const ignoresCase = fs.existsSync(path.join(dir, 'PROBE'))
+  const { library, root, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('brandon sanderson', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+    [path.join('brandon sanderson', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson')],
+  ])
+  const chosen = items.find(b => b.metadata.title === 'Warbreaker')
+  await invoke('items:approve', scanId, chosen.path, true)
+  const { results, batchId } = await invoke('proposals:execute', {
+    scanId, approved: await invoke('items:approved', scanId),
+  })
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+
+  // Elantris was not approved. Where case is ignored it is under the new
+  // spelling anyway; where it is not, it has not moved.
+  const other = ignoresCase ? 'Brandon Sanderson' : 'brandon sanderson'
+  const paths = async id => (await settled(invoke, id)).map(b => b.relativePath).sort()
+  const expected = [path.join('Brandon Sanderson', 'Warbreaker [B003EZYDBO]'), path.join(other, 'Elantris [B002UZJGYY]')].sort()
+  assert.deepEqual(await paths(scanId), expected)
+
+  // A partial scan copies what is outside the folder by exact path, so a row
+  // left under the old spelling would come back as a second copy.
+  const partial = await invoke('library:scan-folder', library.id, path.join(root, 'Brandon Sanderson'))
+  assert.deepEqual(await paths(partial.scanId), expected)
+
+  const undone = await invoke('history:undo', library.id, batchId)
+  assert.deepEqual(undone.map(r => r.status), ['undone'])
+  assert.deepEqual(await paths(partial.scanId),
+    ['Elantris [B002UZJGYY]', 'Warbreaker [B003EZYDBO]'].map(n => path.join('brandon sanderson', n)))
+  db.close()
+})
+
+test('ipc: undoing out of order still finds an item whose folder was re-cased since', async () => {
+  const { db, dir, invoke } = harness()
+  fs.mkdirSync(path.join(dir, 'probe'))
+  const ignoresCase = fs.existsSync(path.join(dir, 'PROBE'))
+  const shelved = path.join('Books', 'Warbreaker [B003EZYDBO]')
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('brandon sanderson', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson')],
+    [shelved, book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+  ])
+  const run = async title => {
+    await invoke('items:approve', scanId, items.find(b => b.metadata.title === title).path, true)
+    const { results, batchId } = await invoke('proposals:execute', {
+      scanId, approved: await invoke('items:approved', scanId),
+    })
+    assert.deepEqual(results.map(r => r.status), ['moved'])
+    return batchId
+  }
+  const first = await run('Elantris')
+  const second = await run('Warbreaker')
+
+  // Undoing the first re-cases the folder the second moved its book into.
+  for (const batchId of [first, second]) {
+    assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  }
+  assert.deepEqual((await settled(invoke, scanId)).map(b => b.relativePath).sort(),
+    [shelved, path.join('brandon sanderson', 'Elantris [B002UZJGYY]')].sort(),
+    ignoresCase ? 'the row is found under its new spelling' : 'the folders were never one')
+  db.close()
+})
+
+test('ipc: pointing a library at its new mount keeps moves logged with absolute paths undoable', async () => {
+  const { db, invoke } = harness()
+  const root = tempDir('oldmount')
+  const to = path.join(root, 'Brandon Sanderson', 'Warbreaker')
+  fs.mkdirSync(to, { recursive: true })
+  fs.writeFileSync(path.join(root, 'moves.log'), JSON.stringify({
+    event: 'moved', batchId: 'old', from: path.join(root, 'Books', 'Warbreaker'), to, timestamp: '2026-01-01T00:00:00.000Z',
+  }) + '\n')
+  const { library } = await invoke('libraries:add', { mediaType: 'audiobooks', rootPath: root })
+
+  const next = path.join(tempDir('newmount'), 'Audiobooks')
+  fs.renameSync(root, next)
+  await invoke('libraries:update', library.id, { rootPath: next })
+
+  const [result] = await invoke('history:undo', library.id, 'old')
+  assert.equal(result.status, 'undone', result.reason)
+  assert.ok(fs.existsSync(path.join(next, 'Books', 'Warbreaker')))
+  db.close()
+})
+
 // --- the plan export ------------------------------------------------------------
 
 test('ipc: a plan export has the type\'s own columns, not an audiobook\'s', async () => {
@@ -1686,5 +1772,1139 @@ test('ipc: a plan export has the type\'s own columns, not an audiobook\'s', asyn
   const [header, row] = fs.readFileSync(out, 'utf8').split('\n')
   assert.equal(header, 'current_path,proposed_path,Title,Year,Edition,IMDb ID,TMDB ID,confidence,issues')
   assert.match(row, /,Inception,2010,,tt1375666,27205,/)
+  db.close()
+})
+
+test('ipc: filing one film leaves the film whose name starts the same way', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  const film = (tmdbId, title, year) => ({ tmdbId, imdbId: null, title, originalTitle: title, year, directors: [], coverUrl: null, source: 'tmdb' })
+  cache.setBySearch('Alien', null, { metadata: film('348', 'Alien', '1979'), matchScore: 1 })
+  cache.setBySearch('Aliens', null, { metadata: film('679', 'Aliens', '1986'), matchScore: 1 })
+  const { scanId, root, byTitle } = await movieLibrary(invoke, db, {
+    tree: ['Alien.mkv', 'Alien.srt', 'Aliens.mkv', 'Aliens.srt'], options: { foldFlatFiles: true },
+  })
+  await invoke('items:approve', scanId, byTitle('Alien').path, true)
+  const { results } = await invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Alien (1979)')).sort(), ['Alien (1979).mkv', 'Alien (1979).srt'])
+  assert.ok(fs.existsSync(path.join(root, 'Aliens.mkv')))
+  assert.ok(fs.existsSync(path.join(root, 'Aliens.srt')))
+  db.close()
+})
+
+// Approve one item, run it, and say how it went.
+async function moveOne(invoke, scanId, itemPath) {
+  await invoke('items:approve', scanId, itemPath, true)
+  return invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+}
+
+test('ipc: a film moved twice without a rescan keeps its subtitles, and so does the undo', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, byTitle } = await movieLibrary(invoke, db, {
+    tree: ['Inception.2010.mkv', 'Inception.2010.en.srt'], options: { foldFlatFiles: true },
+  })
+  const only = async () => (await invoke('items:page', scanId, { filter: 'all' })).items[0]
+  const first = await moveOne(invoke, scanId, byTitle('Inception').path)
+  assert.deepEqual((await only()).sidecars, ['Inception (2010).en.srt'])
+
+  await invoke('proposals:rebuild', { scanId, itemPath: (await only()).path, overrides: { year: '2011' } })
+  const second = await moveOne(invoke, scanId, (await only()).path)
+  assert.deepEqual(second.results.map(r => r.status), ['moved'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Inception (2011)')).sort(),
+    ['Inception (2011).en.srt', 'Inception (2011).mkv'])
+  assert.ok(!fs.existsSync(path.join(root, 'Inception (2010)')), 'nothing was left behind')
+
+  for (const { batchId } of [second, first]) {
+    assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  }
+  assert.deepEqual((await only()).sidecars, ['Inception.2010.en.srt'])
+  assert.deepEqual(fs.readdirSync(root).sort(), ['Inception.2010.en.srt', 'Inception.2010.mkv', 'moves.log'])
+  db.close()
+})
+
+test('ipc: a folder item is given no companion list by a move or its undo', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('Books', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+  ])
+  const only = async () => (await invoke('items:page', scanId, { filter: 'all' })).items[0]
+  const { batchId } = await moveOne(invoke, scanId, items[0].path)
+  assert.ok(!('sidecars' in await only()))
+  await invoke('history:undo', library.id, batchId)
+  assert.ok(!('sidecars' in await only()))
+  db.close()
+})
+
+test('ipc: a film whose name starts with dots can be moved and put back', async () => {
+  const { db, invoke } = harness()
+  require('../src/main/db/repo/cache').forProvider(db, 'tmdb').setBySearch('And Justice for All', '1979', {
+    metadata: {
+      tmdbId: '17443', imdbId: null, title: '...And Justice for All', originalTitle: '...And Justice for All',
+      year: '1979', directors: [], coverUrl: null, source: 'tmdb',
+    },
+    matchScore: 1,
+  })
+  const name = '...And Justice for All (1979).mkv'
+  const { library, scanId, root, items } = await movieLibrary(invoke, db, { tree: [name], options: { foldFlatFiles: true } })
+  // It is the only thing in the folder, and the folder is not empty.
+  await invoke('library:check-root', library.id)
+  const { results, batchId } = await moveOne(invoke, scanId, items[0].path)
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+  assert.ok(!fs.existsSync(path.join(root, name)))
+  assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  assert.ok(fs.existsSync(path.join(root, name)))
+  db.close()
+})
+
+test('ipc: a scan stored with another item as a companion is refused, not acted on', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, byTitle } = await movieLibrary(invoke, db, {
+    tree: ['Inception.2010.mkv', 'Inception.2010.Extended.mkv'], options: { foldFlatFiles: true },
+  })
+  const film = byTitle('Inception')
+  db.prepare("UPDATE item SET extra = json_set(extra, '$.sidecars', json(?)) WHERE scan_id = ? AND rel_path = ?")
+    .run(JSON.stringify(['Inception.2010.Extended.mkv']), scanId, 'Inception.2010.mkv')
+  await invoke('items:approve', scanId, path.join(root, 'Inception.2010.mkv'), true)
+  const { results } = await invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+  assert.ok(film)
+  assert.equal(results[0].status, 'error')
+  assert.match(results[0].reason, /item of its own/)
+  assert.ok(fs.existsSync(path.join(root, 'Inception.2010.mkv')))
+  db.close()
+})
+
+test('ipc: a rescan leaves a match exactly as uncertain as it was', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  cache.setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', imdbId: null, title: 'Heat', originalTitle: 'Heat', year: '1995', directors: [], coverUrl: null, source: 'tmdb' },
+    matchScore: 0.55,
+  })
+  const { library, scanId, items } = await movieLibrary(invoke, db, { tree: [path.join('Action', 'Heat (1995)', 'heat.mkv')] })
+  assert.equal(items[0].confidence, 0.55)
+  assert.equal((await invoke('items:action-counts', scanId, { filter: 'all' })).safe, 0)
+  for (const n of [1, 2]) {
+    const { scanId: next } = await invoke('library:scan', library.id)
+    const [again] = await settled(invoke, next)
+    assert.equal(again.confidence, 0.55, `rescan ${n}`)
+    assert.equal((await invoke('items:action-counts', next, { filter: 'all' })).safe, 0)
+  }
+  db.close()
+})
+
+test('ipc: a hand edit does not inherit the score of the match it replaced', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await movieLibrary(invoke, db, { tree: [path.join('Action', 'The Matrix (1999)', 'matrix.mkv')] })
+  assert.equal(items[0].confidence, 0.95)
+  const edited = await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Something Else', tmdbId: '1' } })
+  for (const n of [1, 2]) {
+    const { scanId: next } = await invoke('library:scan', library.id)
+    const [again] = await settled(invoke, next)
+    assert.equal(again.metadata.title, 'Something Else')
+    assert.equal(again.confidence, edited.confidence, `rescan ${n}`)
+  }
+  db.close()
+})
+
+test('ipc: a score survives a rescan under a layout the item cannot fill', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  cache.setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', imdbId: null, title: 'Heat', originalTitle: 'Heat', year: '1995', directors: [], coverUrl: null, source: 'tmdb' },
+    matchScore: 0.55,
+  })
+  const { library } = await movieLibrary(invoke, db, { tree: [path.join('Action', 'Heat (1995)', 'heat.mkv')] })
+
+  // This film has no IMDb id, so there is nothing to name its folder with.
+  const rescanWith = async layout => {
+    await invoke('libraries:update', library.id, { layout })
+    const { scanId } = await invoke('library:scan', library.id)
+    return (await settled(invoke, scanId))[0]
+  }
+  assert.ok((await rescanWith('{imdbId}')).issues.some(i => i.code === 'layout_unfillable'))
+  assert.equal((await rescanWith('plex')).confidence, 0.55)
+  db.close()
+})
+
+// --- a root that is not there ------------------------------------------------
+
+async function scannedAndApproved(invoke, db) {
+  const made = await audiobookLibrary(invoke, db, [
+    [path.join('Books', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+  ])
+  await invoke('items:approve', made.scanId, made.items[0].path, true)
+  return made
+}
+
+async function assertScanKept(invoke, { library, scanId }) {
+  const kept = await invoke('scan:current', library.id)
+  assert.equal(kept.scanId, scanId, 'no new scan was stored')
+  assert.equal(kept.total, 1)
+  assert.equal(kept.approved, 1, 'and the approval is still there')
+  const card = (await invoke('libraries:cards')).find(c => c.id === library.id)
+  assert.equal(card.state.id, 'needs_attention', 'neither clean nor scanning')
+}
+
+test('ipc: a scan of a root that is not there is refused, and the last scan kept', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  fs.renameSync(made.root, `${made.root}-away`)
+  await assert.rejects(() => invoke('library:scan', made.library.id), /mounted/)
+  await assert.rejects(() => invoke('library:check-root', made.library.id), /mounted/)
+  await assertScanKept(invoke, made)
+
+  // What an unmounted share leaves behind on Linux: its mount point, empty.
+  fs.mkdirSync(made.root)
+  fs.writeFileSync(path.join(made.root, '.DS_Store'), '')
+  await assert.rejects(() => invoke('library:scan', made.library.id), /empty/)
+  await assertScanKept(invoke, made)
+
+  // Cleared on purpose, an empty folder is just an empty library.
+  await invoke('scan:clear', made.library.id)
+  assert.equal((await invoke('library:scan', made.library.id)).total, 0)
+  db.close()
+})
+
+for (const hook of ['detectItem', 'classifyAll']) {
+  test(`ipc: a root that goes away during ${hook} stores nothing`, async () => {
+    const { db, invoke } = harness()
+    const made = await scannedAndApproved(invoke, db)
+    const audiobooks = require('../src/main/media').get('audiobooks')
+    const real = audiobooks[hook]
+    audiobooks[hook] = async (...args) => {
+      if (fs.existsSync(made.root)) fs.renameSync(made.root, `${made.root}-away`)
+      return real(...args)
+    }
+    try {
+      await assert.rejects(() => invoke('library:scan', made.library.id), /mounted/)
+    } finally {
+      audiobooks[hook] = real
+    }
+    await assertScanKept(invoke, made)
+    db.close()
+  })
+}
+
+test('ipc: a refused scan does not stop one already walking', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const real = audiobooks.classifyAll
+  audiobooks.classifyAll = async (...args) => {
+    await assert.rejects(() => invoke('library:scan-folder', made.library.id, tempDir('elsewhere')), /not inside/)
+    return real(...args)
+  }
+  let next
+  try { next = await invoke('library:scan', made.library.id) } finally { audiobooks.classifyAll = real }
+  assert.ok(!next.cancelled)
+  assert.notEqual(next.scanId, made.scanId)
+  await settled(invoke, next.scanId)
+  db.close()
+})
+
+test('ipc: a refused scan leaves another scan\'s placeholder alone', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const real = audiobooks.classifyAll
+  let release
+  let second
+  let calls = 0
+  audiobooks.classifyAll = async (...args) => {
+    // The first scan starts a second over itself and then fails. The second
+    // must still be there to finish.
+    if (++calls === 1) {
+      second = invoke('library:scan', made.library.id)
+      throw new Error('first scan failed')
+    }
+    await new Promise(resolve => { release = resolve })
+    return real(...args)
+  }
+  try {
+    await assert.rejects(() => invoke('library:scan', made.library.id), /first scan failed/)
+    // Bounded, so that a second scan dropped before it classifies fails the
+    // assertion below rather than hanging the suite.
+    for (let i = 0; i < 200 && !release; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    release?.()
+    const next = await second
+    assert.ok(!next.cancelled)
+    assert.notEqual(next.scanId, made.scanId)
+    await settled(invoke, next.scanId)
+  } finally {
+    audiobooks.classifyAll = real
+  }
+  db.close()
+})
+
+// --- lookups for a scan that has been thrown away ------------------------------
+
+async function threeBooks(invoke, db) {
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'audnexus')
+  const root = tempDir('lookups')
+  for (const [asin, title] of [['B000000001', 'One'], ['B000000002', 'Two'], ['B000000003', 'Three']]) {
+    const dir = path.join(root, 'Some Author', `${title} [${asin}]`)
+    fs.mkdirSync(dir, { recursive: true })
+    fs.writeFileSync(path.join(dir, '01.m4b'), '')
+    cache.setById(asin, { metadata: book(asin, title, 'Some Author') })
+  }
+  return (await invoke('libraries:add', { mediaType: 'audiobooks', rootPath: root, name: 'Books' })).library
+}
+
+// The first lookup waits to be released, and then answers with something no
+// scan but its own should ever hold. Later ones answer as usual.
+function heldFirstLookup(t) {
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const identify = audiobooks.identify
+  let open
+  const gate = new Promise(resolve => { open = resolve })
+  let calls = 0
+  let finished = false
+  t.mock.method(audiobooks, 'identify', async (...args) => {
+    if (++calls > 1) return identify(...args)
+    await gate
+    finished = true
+    return { metadata: book('B0000000XX', 'From The Discarded Run', 'Nobody'), error: null, matchScore: 1 }
+  })
+  return async () => {
+    open()
+    await until(() => finished)
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+}
+
+async function assertUntouched(invoke, libraryId, scanId) {
+  const titles = (await invoke('items:page', scanId, { filter: 'all' })).items.map(i => i.metadata?.title).sort()
+  assert.deepEqual(titles, ['One', 'Three', 'Two'])
+  assert.equal((await invoke('scan:current', libraryId)).scan.cancelled, false)
+}
+
+test('ipc: a scan discarded while it looks things up leaves the next one alone', async t => {
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const release = heldFirstLookup(t)
+
+  const first = await invoke('library:scan', library.id)
+  await invoke('scan:clear', library.id)
+  const card = (await invoke('libraries:cards')).find(c => c.id === library.id)
+  assert.equal(card.state.id, 'never_scanned')
+
+  const second = await invoke('library:scan', library.id)
+  assert.equal(second.scanId, first.scanId, 'the case this is about: the id is used again')
+  await settled(invoke, second.scanId)
+  await release()
+
+  await assertUntouched(invoke, library.id, second.scanId)
+  assert.equal(win.sent.filter(([channel]) => channel === 'metadata:done').length, 1)
+  db.close()
+})
+
+test('ipc: a run a rescan replaced is discarded with the rest', async t => {
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const release = heldFirstLookup(t)
+
+  const first = await invoke('library:scan', library.id)
+  const rescan = await invoke('library:scan', library.id)
+  await settled(invoke, rescan.scanId)
+  await invoke('scan:clear', library.id)
+  const next = await invoke('library:scan', library.id)
+  assert.equal(next.scanId, first.scanId)
+  await settled(invoke, next.scanId)
+  await release()
+
+  await assertUntouched(invoke, library.id, next.scanId)
+  assert.equal(win.sent.filter(([channel]) => channel === 'metadata:done').length, 2,
+    'from the rescan and the scan after the clear, and nothing from the first')
+  db.close()
+})
+
+test('ipc: removing a library discards its lookups, whose ids the next one gets', async t => {
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const release = heldFirstLookup(t)
+
+  const first = await invoke('library:scan', library.id)
+  await invoke('libraries:remove', library.id)
+  const other = await threeBooks(invoke, db)
+  const second = await invoke('library:scan', other.id)
+  assert.equal(second.scanId, first.scanId)
+  await settled(invoke, second.scanId)
+  await release()
+
+  await assertUntouched(invoke, other.id, second.scanId)
+  assert.equal(win.sent.filter(([channel]) => channel === 'metadata:done').length, 1)
+  db.close()
+})
+
+// --- lookups that throw -------------------------------------------------------
+
+const doneEvent = (win, libraryId) =>
+  until(() => win.sent.find(([channel, d]) => channel === 'metadata:done' && d.libraryId === libraryId)?.[1])
+
+test('ipc: an item whose lookup throws is reported, and the rest are still looked up', async t => {
+  t.mock.method(console, 'error', () => {})
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const identify = audiobooks.identify
+  t.mock.method(audiobooks, 'identify', async (item, ...rest) => {
+    if (item.asin === 'B000000002') throw new Error('unexpected shape')
+    return identify(item, ...rest)
+  })
+
+  const { scanId } = await invoke('library:scan', library.id)
+  const done = await doneEvent(win, library.id)
+  assert.equal(done?.cancelled, false)
+  assert.equal(done.analysed, 3)
+  assert.equal(done.apiErrors, 1)
+
+  const items = (await invoke('items:page', scanId, { filter: 'all' })).items
+  assert.deepEqual(items.filter(i => i.metadata).map(i => i.metadata.title).sort(), ['One', 'Three'])
+  const failed = items.find(i => !i.metadata)
+  assert.equal(failed.pending, false)
+  assert.match(failed.lookupError, /unexpected shape/)
+  assert.ok(failed.issues.some(i => i.code === 'lookup_error'))
+  db.close()
+})
+
+test('ipc: lookups that cannot be written stop, say so, and leave nothing "scanning"', async t => {
+  t.mock.method(console, 'error', () => {})
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const itemsRepo = require('../src/main/db/repo/items')
+  const write = t.mock.method(itemsRepo, 'enrichMany', () => { throw new Error('disk is full') })
+
+  await invoke('library:scan', library.id)
+  const done = await doneEvent(win, library.id)
+  assert.equal(done?.cancelled, true)
+  assert.equal(done.enriching, false)
+  assert.match(done.error, /disk is full/)
+  assert.equal(done.analysed, 0, 'what was not written was not looked up')
+
+  const { scan } = await invoke('scan:current', library.id)
+  assert.equal(scan.cancelled, true)
+  assert.equal(scan.analysed, 0)
+  const card = (await invoke('libraries:cards')).find(c => c.id === library.id)
+  assert.notEqual(card.state.id, 'scanning')
+
+  // And it can be finished once whatever it was has passed.
+  write.mock.restore()
+  const { scanId } = await invoke('library:scan', library.id)
+  assert.ok((await settled(invoke, scanId)).every(i => i.metadata))
+  db.close()
+})
+
+test('ipc: a write that fails once loses nothing that was held', async t => {
+  t.mock.method(console, 'error', () => {})
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const itemsRepo = require('../src/main/db/repo/items')
+  const enrichMany = itemsRepo.enrichMany
+  let failed = false
+  t.mock.method(itemsRepo, 'enrichMany', (...args) => {
+    if (!failed) { failed = true; throw new Error('database is locked') }
+    return enrichMany(...args)
+  })
+
+  const { scanId } = await invoke('library:scan', library.id)
+  const done = await doneEvent(win, library.id)
+  assert.match(done.error, /database is locked/)
+  assert.equal(done.analysed, 3)
+  assert.equal((await invoke('scan:current', library.id)).scan.analysed, 3)
+  assert.ok((await invoke('items:page', scanId, { filter: 'all' })).items.every(i => i.metadata && !i.pending))
+  db.close()
+})
+
+// --- a film in parts ----------------------------------------------------------
+
+async function heatInParts(invoke, db) {
+  require('../src/main/db/repo/cache').forProvider(db, 'tmdb').setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', imdbId: null, title: 'Heat', originalTitle: 'Heat', year: '1995', directors: [], coverUrl: null, source: 'tmdb' },
+    matchScore: 1,
+  })
+  return movieLibrary(invoke, db, {
+    tree: ['Heat (1995) cd1.avi', 'Heat (1995) cd1.srt', 'Heat (1995) cd2.avi', 'Heat (1995) cd2.srt', 'Heat (1995).nfo'],
+    options: { foldFlatFiles: true },
+  })
+}
+
+test('ipc: a film in parts is filed, filed again and put back whole', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, items } = await heatInParts(invoke, db)
+  const before = fs.readdirSync(root).sort()
+  const only = async () => {
+    const all = (await invoke('items:page', scanId, { filter: 'all' })).items
+    assert.equal(all.length, 1)
+    return all[0]
+  }
+  const named = year => ['- cd1.avi', '- cd1.srt', '- cd2.avi', '- cd2.srt'].map(end => `Heat (${year}) ${end}`).concat(`Heat (${year}).nfo`)
+  assert.equal(items[0].proposedRelativePath, path.join('Heat (1995)', 'Heat (1995) - cd1.avi'))
+
+  const first = await moveOne(invoke, scanId, (await only()).path)
+  assert.deepEqual(first.results.map(r => r.status), ['moved'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Heat (1995)')).sort(), named('1995'))
+
+  await invoke('proposals:rebuild', { scanId, itemPath: (await only()).path, overrides: { year: '1996' } })
+  const second = await moveOne(invoke, scanId, (await only()).path)
+  assert.deepEqual(second.results.map(r => r.status), ['moved'], second.results[0].reason)
+  assert.deepEqual(fs.readdirSync(root).sort(), ['Heat (1996)', 'moves.log'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Heat (1996)')).sort(), named('1996'))
+
+  for (const { batchId } of [second, first]) {
+    assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  }
+  assert.deepEqual(fs.readdirSync(root).sort(), [...before, 'moves.log'])
+
+  db.close()
+})
+
+test('ipc: a filed film in parts is one correctly filed folder to the next scan', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await heatInParts(invoke, db)
+  await moveOne(invoke, scanId, items[0].path)
+  const again = await settled(invoke, (await invoke('library:scan', library.id)).scanId)
+  assert.deepEqual(again.map(i => [i.relativePath, i.kind, i.changed, i.issues]), [['Heat (1995)', 'folder', false, []]])
+  db.close()
+})
+
+test('ipc: a scan stored with each part as its own film cannot file one without the other', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, items } = await heatInParts(invoke, db)
+  db.prepare("UPDATE item SET extra = '{}', proposed_rel_path = ? WHERE scan_id = ?")
+    .run(path.join('Heat (1995)', 'Heat (1995).avi'), scanId)
+  const { results } = await moveOne(invoke, scanId, items[0].path)
+  assert.equal(results[0].status, 'error')
+  assert.match(results[0].reason, /cd2\.avi is another part of this film/)
+  assert.ok(fs.existsSync(path.join(root, 'Heat (1995) cd1.avi')))
+  db.close()
+})
+
+test('ipc: a part that arrives, or goes, after the scan stops the move', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, items } = await heatInParts(invoke, db)
+  const third = path.join(root, 'Heat (1995) cd3.avi')
+  fs.writeFileSync(third, 'video')
+  assert.match((await moveOne(invoke, scanId, items[0].path)).results[0].reason, /cd3\.avi is another part/)
+  fs.rmSync(third)
+  fs.rmSync(path.join(root, 'Heat (1995) cd2.avi'))
+  assert.match((await moveOne(invoke, scanId, items[0].path)).results[0].reason, /not all beside it/)
+  assert.ok(fs.existsSync(path.join(root, 'Heat (1995) cd1.avi')))
+  db.close()
+})
+
+test('ipc: two companions that would be renamed onto one name stop the move', async () => {
+  const { db, invoke } = harness()
+  require('../src/main/db/repo/cache').forProvider(db, 'tmdb').setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', title: 'Heat', year: '1995', directors: [], source: 'tmdb' },
+    matchScore: 1,
+  })
+  const tree = ['Heat.1995.cd1.avi', 'Heat 1995 cd2.avi', 'Heat.1995.nfo', 'Heat 1995.nfo']
+  const { scanId, root, items } = await movieLibrary(invoke, db, { tree, options: { foldFlatFiles: true } })
+  const [{ status, reason }] = (await moveOne(invoke, scanId, items[0].path)).results
+  assert.equal(status, 'error')
+  assert.match(reason, /two files would both be renamed to Heat \(1995\)\.nfo/)
+  assert.deepEqual(tree.filter(name => !fs.existsSync(path.join(root, name))), [])
+  db.close()
+})
+
+// --- items nobody could identify ------------------------------------------------
+
+test('ipc: a library where nothing was found does not read as clean, and says which', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  for (const year of ['1990', '1991']) cache.setBySearch('Home Video', year, { metadata: null, notFound: true, matchScore: 0 })
+  const { scanId } = await movieLibrary(invoke, db, {
+    tree: ['Home Video (1990)/a.mkv', 'Home Video (1991)/b.mkv', 'Inception (2010)/c.mkv'],
+  })
+  await until(async () => (await invoke('libraries:cards'))[0].state.id !== 'scanning')
+  const [card] = await invoke('libraries:cards')
+  assert.deepEqual(card.state, { id: 'unidentified', label: '2 not identified', tone: 'muted' })
+  assert.equal(card.metrics.issues, 0, 'and it is not counted as something wrong')
+  const listed = (await invoke('items:page', scanId, { filter: 'no_match' })).items
+  assert.deepEqual(listed.map(i => i.relativePath), ['Home Video (1990)', 'Home Video (1991)'])
+  db.close()
+})
+
+// --- a film with a folder per disc ------------------------------------------------
+
+// What a disc folder would be searched as, answered here: a lookup that gets as
+// far as the network is a test that depends on it.
+const seedDiscMisses = cache => {
+  for (const title of ['CD1', 'CD2']) cache.setBySearch(title, null, { metadata: null, notFound: true, matchScore: 0 })
+}
+
+const heatInDiscs = (invoke, db) => {
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  seedDiscMisses(cache)
+  cache.setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', title: 'Heat', year: '1995', directors: [], source: 'tmdb' },
+    matchScore: 1,
+  })
+  return movieLibrary(invoke, db, {
+    tree: ['Heat.1995.dvdrip/CD1/heat.avi', 'Heat.1995.dvdrip/CD1/heat.srt', 'Heat.1995.dvdrip/CD2/heat.avi'],
+  })
+}
+
+test('ipc: a film with a folder per disc moves as one folder, with nothing inside it touched', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, items } = await heatInDiscs(invoke, db)
+  assert.deepEqual(items.map(i => [i.relativePath, i.proposedRelativePath, i.kind, i.discCount]), [
+    ['Heat.1995.dvdrip', 'Heat (1995)', 'folder', 2],
+  ])
+  const inside = dir => fs.readdirSync(path.join(root, dir), { recursive: true }).sort()
+  const before = inside('Heat.1995.dvdrip')
+  const { results, batchId } = await moveOne(invoke, scanId, items[0].path)
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+  assert.deepEqual(inside('Heat (1995)'), before)
+
+  const again = await settled(invoke, (await invoke('library:scan', library.id)).scanId)
+  assert.deepEqual(again.map(i => [i.relativePath, i.changed, i.issues]), [['Heat (1995)', false, []]])
+  await invoke('history:undo', library.id, batchId)
+  assert.deepEqual(inside('Heat.1995.dvdrip'), before)
+  db.close()
+})
+
+test('ipc: a scan stored with each disc as its own film cannot move one away from the other', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, items } = await heatInDiscs(invoke, db)
+  const disc = path.join('Heat.1995.dvdrip', 'CD1')
+  db.prepare("UPDATE item SET rel_path = ?, name = 'CD1', depth = 1 WHERE scan_id = ?").run(disc, scanId)
+  const { results } = await moveOne(invoke, scanId, path.join(root, disc))
+  assert.equal(results[0].status, 'error')
+  assert.match(results[0].reason, /CD1 is one disc of the film in Heat\.1995\.dvdrip — re-scan/)
+  assert.ok(fs.existsSync(path.join(root, disc, 'heat.avi')) && items.length === 1)
+  db.close()
+})
+
+test('ipc: a film on a shelf of folders called CD1 can still be moved', async () => {
+  const { db, invoke } = harness()
+  seedDiscMisses(require('../src/main/db/repo/cache').forProvider(db, 'tmdb'))
+  const { scanId, root, items } = await movieLibrary(invoke, db, { tree: ['Action/CD1/Heat.avi', 'Action/CD2/Ronin.avi'] })
+  assert.equal(items.length, 2)
+  const itemPath = path.join(root, 'Action', 'CD1')
+  await invoke('proposals:rebuild', { scanId, itemPath, overrides: { title: 'Heat', year: '1995' } })
+  assert.equal((await moveOne(invoke, scanId, itemPath)).results[0].status, 'moved')
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Heat (1995)')), ['Heat.avi'])
+  db.close()
+})
+
+// --- stopping part-way, to quit ---------------------------------------------------
+
+async function threeFilms(h) {
+  const cache = require('../src/main/db/repo/cache').forProvider(h.db, 'tmdb')
+  const years = { Alien: '1979', Heat: '1995', Ronin: '1998' }
+  for (const [title, year] of Object.entries(years)) {
+    cache.setBySearch(title, year, { metadata: { tmdbId: year, title, year, directors: [], source: 'tmdb' }, matchScore: 1 })
+  }
+  const made = await movieLibrary(h.invoke, h.db, {
+    tree: Object.entries(years).map(([title, year]) => `Shelf/${title} (${year})/a.mkv`),
+  })
+  await h.invoke('items:approve-matching', made.scanId, { filter: 'all' })
+  const send = h.win.webContents.send
+  return {
+    ...made,
+    approved: await h.invoke('items:approved', made.scanId),
+    // Quitting is asked for while the first item is in hand.
+    stopDuring: channel => {
+      h.win.webContents.send = (name, data) => {
+        if (name === channel && data.current === 1) h.work.stop()
+        send(name, data)
+      }
+    },
+  }
+}
+
+test('ipc: a batch stopped part-way finishes the item in hand and keeps the rest approved', async () => {
+  const h = harness()
+  const { library, scanId, root, approved, stopDuring } = await threeFilms(h)
+  stopDuring('execute:progress')
+  const { results, batchId } = await h.invoke('proposals:execute', { scanId, approved })
+  assert.deepEqual(results.map(r => r.status), ['moved', 'skipped', 'skipped'])
+  assert.match(results[1].reason, /stopped before/)
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Shelf')), ['Heat (1995)', 'Ronin (1998)'])
+
+  const left = await h.invoke('items:approved', scanId)
+  assert.deepEqual(left.map(i => i.folderName), ['Heat (1995)', 'Ronin (1998)'])
+  const [batch] = await h.invoke('history:list', library.id)
+  assert.deepEqual([batch.batchId, batch.counts.moved, batch.counts.skipped, batch.counts.planned], [batchId, 1, 2, 0])
+  assert.equal(h.work.busy(), false)
+  h.win.webContents.send = () => {}
+  const rest = await h.invoke('proposals:execute', { scanId, approved: left })
+  assert.deepEqual(rest.results.map(r => r.status), ['moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: an undo stopped part-way can be finished later', async () => {
+  const h = harness()
+  const { library, scanId, root, approved, stopDuring } = await threeFilms(h)
+  const { batchId } = await h.invoke('proposals:execute', { scanId, approved })
+  stopDuring('undo:progress')
+  const first = await h.invoke('history:undo', library.id, batchId)
+  assert.deepEqual(first.map(r => r.status), ['undone', undefined, undefined])
+  assert.match(first[1].reason, /stopped before/)
+  assert.ok(first[1].relFrom)
+  h.win.webContents.send = () => {}
+  assert.deepEqual((await h.invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone', 'undone'])
+  assert.equal(fs.readdirSync(path.join(root, 'Shelf')).length, 3)
+  h.db.close()
+})
+
+test('ipc: a library being changed refuses a second move or undo until it is done', async () => {
+  const h = harness()
+  const { library, scanId, approved } = await threeFilms(h)
+  const first = h.invoke('proposals:execute', { scanId, approved })
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /still being changed/)
+  await assert.rejects(h.invoke('history:undo', library.id, 'any'), /still being changed/)
+  assert.deepEqual((await first).results.map(r => r.status), ['moved', 'moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: a stopped batch still reports a move preflight refused as refused', async () => {
+  const h = harness()
+  const { scanId, root, approved, stopDuring } = await threeFilms(h)
+  fs.mkdirSync(path.join(root, 'Ronin (1998)'))
+  stopDuring('execute:progress')
+  const { results } = await h.invoke('proposals:execute', { scanId, approved })
+  assert.deepEqual(results.map(r => r.status), ['moved', 'skipped', 'error'])
+  assert.match(results[2].reason, /destination already exists/)
+  assert.deepEqual((await h.invoke('items:approved', scanId)).map(i => i.folderName), ['Heat (1995)'])
+  h.db.close()
+})
+
+// --- a NAS's own folders ----------------------------------------------------
+
+test('ipc: a system folder is neither scanned when dropped nor a sign of a mounted library', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  fs.mkdirSync(path.join(made.root, '#recycle'))
+  await assert.rejects(() => invoke('library:scan-folder', made.library.id, path.join(made.root, '#recycle')), /belongs to the NAS/)
+
+  fs.renameSync(made.root, `${made.root}-away`)
+  fs.mkdirSync(path.join(made.root, 'lost+found'), { recursive: true })
+  await assert.rejects(() => invoke('library:scan', made.library.id), /empty/)
+  db.close()
+})
+
+// A scan stored by an earlier version may list what is in a recycle bin, and a
+// partial scan copies what it does not walk.
+test('ipc: a partial scan carries nothing over from a system folder', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  await settled(invoke, made.scanId)
+  const old = path.join('#recycle', 'Warbreaker')
+  db.prepare('UPDATE item SET rel_path = ?').run(old)
+  made.add(path.join('New', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson'))
+
+  const next = await invoke('library:scan-folder', made.library.id, path.join(made.root, 'New'))
+  const items = await settled(invoke, next.scanId)
+  assert.deepEqual(items.map(i => i.relativePath), [path.join('New', 'Elantris [B002UZJGYY]')])
+  db.close()
+})
+
+test('ipc: a dropped folder whose name starts with dots is scanned, not called hidden', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const rel = path.join('...And Justice', 'Elantris [B002UZJGYY]')
+  made.add(rel, book('B002UZJGYY', 'Elantris', 'Brandon Sanderson'))
+
+  const next = await invoke('library:scan-folder', made.library.id, path.join(made.root, '...And Justice'))
+  assert.ok((await settled(invoke, next.scanId)).some(i => i.relativePath === rel))
+  db.close()
+})
+
+
+// --- other libraries, while one is walked -----------------------------------
+
+// Holds one library's walk at its classifying step, which for music is the
+// minutes spent reading tags, while `during` runs. Every other scan goes on.
+async function whileWalking(invoke, library, during) {
+  const type = require('../src/main/media').get('audiobooks')
+  const real = type.classifyAll
+  let release
+  let reached
+  const held = new Promise(resolve => { release = resolve })
+  const walking = new Promise(resolve => { reached = resolve })
+  let first = true
+  type.classifyAll = async (...args) => {
+    if (first) { first = false; reached(); await held }
+    return real(...args)
+  }
+  const scan = invoke('library:scan', library.id)
+  try {
+    await Promise.race([walking, scan])
+    await during()
+  } finally {
+    release()
+    type.classifyAll = real
+  }
+  return scan
+}
+
+const settledEvents = win => win.sent.filter(([c]) => c === 'scan:settled').map(([, d]) => d)
+
+test('ipc: while one library is walked, another can be scanned, moved in and undone', async () => {
+  const { db, invoke, win } = harness()
+  const a = await scannedAndApproved(invoke, db)
+  const { library: b } = await invoke('libraries:add', { mediaType: 'audiobooks', rootPath: seededBookLibrary(db, 'walk-b'), name: 'B' })
+
+  const next = await whileWalking(invoke, a.library, async () => {
+    const cards = await invoke('libraries:cards')
+    assert.deepEqual(cards.map(c => [c.name, c.walking]), [[a.library.name, true], ['B', false]])
+
+    const { scanId } = await invoke('library:scan', b.id)
+    await settled(invoke, scanId)
+    const { items: [book] } = await invoke('items:page', scanId, { filter: 'all' })
+    const rebuilt = await invoke('proposals:rebuild', { scanId, itemPath: book.path, overrides: { title: 'Elantris' } })
+    await invoke('items:approve', scanId, rebuilt.path, true)
+    const { results, batchId } = await invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+    assert.deepEqual(results.map(r => r.status), ['moved'])
+    assert.deepEqual((await invoke('history:undo', b.id, batchId)).map(r => r.status), ['undone'])
+    assert.deepEqual(settledEvents(win).map(e => e.libraryId).slice(-1), [b.id])
+  })
+
+  assert.notEqual(next.scanId, a.scanId)
+  assert.deepEqual(settledEvents(win).at(-1), { libraryId: a.library.id, error: null, partial: null })
+  const said = win.sent.filter(([c, d]) => c === 'scan:progress' && d.libraryId === a.library.id)
+  assert.equal(said.at(-1)[1].phase, 'done', 'the walk still says how it ended')
+  assert.equal((await invoke('libraries:cards'))[0].walking, false)
+  await settled(invoke, next.scanId)
+  db.close()
+})
+
+test('ipc: a library being walked refuses a move, an undo and a new folder', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const next = await whileWalking(invoke, made.library, async () => {
+    const approved = await invoke('items:approved', made.scanId)
+    await assert.rejects(() => invoke('proposals:execute', { scanId: made.scanId, approved }), /being scanned/)
+    await assert.rejects(() => invoke('history:undo', made.library.id, 'any'), /being scanned/)
+    await assert.rejects(() => invoke('libraries:update', made.library.id, { rootPath: tempDir('moved-root') }), /being scanned/)
+    await invoke('libraries:update', made.library.id, { name: 'Renamed' })
+  })
+  assert.ok(!fs.existsSync(path.join(made.root, 'moves.log')), 'nothing was even planned')
+  await settled(invoke, next.scanId)
+  db.close()
+})
+
+test('ipc: discarding or removing a library ends its walk, which stores nothing', async () => {
+  for (const channel of ['scan:clear', 'libraries:remove']) {
+    const { db, invoke, win } = harness()
+    const made = await scannedAndApproved(invoke, db)
+    const result = await whileWalking(invoke, made.library, async () => {
+      await invoke(channel, made.library.id)
+      // Told to stop, it is no longer in anybody's way.
+      if (channel === 'scan:clear') assert.equal((await invoke('libraries:cards'))[0].walking, false)
+    })
+    assert.equal(result, null, channel)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM scan').get().n, 0, channel)
+    assert.deepEqual(settledEvents(win).at(-1), { libraryId: made.library.id, error: null, partial: null })
+    db.close()
+  }
+})
+
+test('ipc: a walk that fails says so once; one that never began says nothing', async () => {
+  const { db, invoke, win } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  win.sent.length = 0
+  await assert.rejects(() => whileWalking(invoke, made.library, async () => {
+    fs.renameSync(made.root, `${made.root}-away`)
+  }), /mounted/)
+  assert.equal(settledEvents(win).length, 1)
+  assert.match(settledEvents(win)[0].error, /mounted/)
+  await assert.rejects(() => invoke('library:scan', made.library.id), /mounted/)
+  assert.equal(settledEvents(win).length, 1)
+  db.close()
+})
+
+test('ipc: a library whose files are being moved cannot be scanned, discarded, removed or repointed', async () => {
+  const { db, invoke, work } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  let finish
+  const job = work.run({ libraryId: made.library.id, libraryName: 'Books', kind: 'undo' }, () => new Promise(r => { finish = r }))
+  for (const [channel, ...args] of [
+    ['library:scan'], ['library:scan-folder', made.root], ['library:check-root'], ['scan:clear'], ['libraries:remove'],
+    ['libraries:update', { rootPath: tempDir('elsewhere') }],
+  ]) await assert.rejects(() => invoke(channel, made.library.id, ...args), /still being changed/, channel)
+  finish()
+  await job
+  assert.equal((await invoke('scan:current', made.library.id)).scanId, made.scanId)
+  db.close()
+})
+
+// --- batches cut short -----------------------------------------------------------
+
+test('ipc: a batch the app died in is followed by the scan, and can be undone', async t => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  // The process ends as the second move lands, before anything is recorded of it.
+  const real = fs.renameSync
+  let moves = 0
+  const append = t.mock.method(fs, 'appendFileSync', fs.appendFileSync)
+  t.mock.method(fs, 'renameSync', (a, b) => {
+    real(a, b)
+    if (++moves === 2) append.mock.mockImplementation(() => { throw new Error('gone') })
+  })
+  const send = h.win.webContents.send
+  h.win.webContents.send = (name, data) => { if (name === 'execute:progress' && data.current === 3) throw new Error('died') ; send(name, data) }
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /died/)
+  t.mock.restoreAll()
+  h.win.webContents.send = send
+
+  handlers.clear()
+  const { checkAllInterrupted } = registerHandlers(h.win, h.db, { work: createDiskWork() })
+  await checkAllInterrupted()
+  const [card] = await h.invoke('libraries:cards')
+  assert.deepEqual(card.interrupted, { moved: 2, notMoved: 1, split: 0, unknown: 0 })
+  const items = (await h.invoke('items:page', scanId, { filter: 'all' })).items
+  assert.deepEqual(items.map(i => [i.relativePath, i.approved]), [['Alien (1979)', false], ['Heat (1995)', false], [path.join('Shelf', 'Ronin (1998)'), true]])
+  const [batch] = await h.invoke('history:list', library.id)
+  assert.deepEqual([batch.counts.moved, batch.counts.skipped, batch.counts.planned], [2, 1, 0])
+  assert.deepEqual((await h.invoke('history:undo', library.id, batch.batchId)).map(r => r.status), ['undone', 'undone'])
+  assert.equal(fs.readdirSync(path.join(root, 'Shelf')).length, 3)
+  h.db.close()
+})
+
+test('ipc: a normal batch leaves nothing to check, and a running one is not touched', async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  const running = h.invoke('proposals:execute', { scanId, approved })
+  const [batch] = await h.invoke('history:list', library.id)
+  assert.ok(batch.counts.planned > 0)
+  assert.deepEqual((await running).results.map(r => r.status), ['moved', 'moved', 'moved'])
+  const before = fs.readFileSync(path.join(root, 'moves.log'), 'utf8')
+  await h.invoke('history:list', library.id)
+  assert.equal(fs.readFileSync(path.join(root, 'moves.log'), 'utf8'), before)
+  assert.equal((await h.invoke('libraries:cards'))[0].interrupted, null)
+  h.db.close()
+})
+
+test('ipc: a batch cut short on a share that was away is checked before anything else is moved', async () => {
+  const h = harness()
+  const { scanId, root, approved } = await threeFilms(h)
+  const batchId = require('../src/main/executor').newBatchId()
+  require('../src/main/db/repo/moves').recordBatch(h.db, { batchId })
+  require('../src/main/executor').planBatch(root, approved, batchId)
+  fs.renameSync(root, `${root}-away`)
+  handlers.clear()
+  const { checkAllInterrupted } = registerHandlers(h.win, h.db, { work: createDiskWork() })
+  await checkAllInterrupted()
+  assert.equal((await h.invoke('libraries:cards'))[0].interrupted, null)
+  assert.ok(!fs.existsSync(root))
+
+  fs.renameSync(`${root}-away`, root)
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /Nothing was moved/)
+  assert.equal(fs.readdirSync(path.join(root, 'Shelf')).length, 3)
+  const again = await h.invoke('items:approved', scanId)
+  assert.deepEqual((await h.invoke('proposals:execute', { scanId, approved: again })).results.map(r => r.status), ['moved', 'moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: a batch is in the database before moves.log names it', async t => {
+  const h = harness()
+  const { scanId, approved } = await threeFilms(h)
+  const executor = require('../src/main/executor')
+  const plan = executor.planBatch
+  let known
+  t.mock.method(executor, 'planBatch', (root, proposals, id) => {
+    known = require('../src/main/db/repo/moves').batchExists(h.db, id)
+    return plan(root, proposals, id)
+  })
+  await h.invoke('proposals:execute', { scanId, approved })
+  assert.equal(known, true)
+  h.db.close()
+})
+
+const executorModule = () => require('../src/main/executor')
+const movesModule = () => require('../src/main/db/repo/moves')
+
+// A batch as `execute` leaves it when the process ends before anything moves.
+function cutShort(db, libraryId, root, approved) {
+  const batchId = executorModule().newBatchId()
+  movesModule().plan(db, {
+    batchId, libraryId,
+    moves: approved.map(p => ({ fromRel: path.relative(root, p.path), toRel: path.relative(root, p.proposedPath) })),
+  })
+  movesModule().recordBatch(db, { batchId, libraryId })
+  executorModule().planBatch(root, approved, batchId)
+  return batchId
+}
+
+test('ipc: a batch cut short is told once, and does not stand in the way after that', async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  cutShort(h.db, library.id, root, approved)
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /Nothing was moved/)
+  await h.invoke('library:dismiss-interrupted', library.id)
+  await h.invoke('history:list', library.id)
+  assert.equal((await h.invoke('libraries:cards'))[0].interrupted, null)
+  assert.equal(movesModule().unsettled(h.db, library.id).size, 0)
+  const { results } = await h.invoke('proposals:execute', { scanId, approved })
+  assert.deepEqual(results.map(r => r.status), ['moved', 'moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: a batch under way in one library is left alone by another that shares its folder', async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  const { library: other } = await h.invoke('libraries:add', { mediaType: 'tv', rootPath: root, name: 'Shows' })
+  const running = h.invoke('proposals:execute', { scanId, approved })
+  const [batch] = await h.invoke('history:list', other.id)
+  assert.ok(batch.counts.planned > 0 && batch.counts.skipped === 0)
+  await running
+  assert.ok(!executorModule().readRaw(root).some(e => e.event === 'skipped'))
+  h.db.close()
+})
+
+test("ipc: a shared log's cut-short batch brings its own library up to date, whoever looks first", async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  const { library: other } = await h.invoke('libraries:add', { mediaType: 'tv', rootPath: root, name: 'Shows' })
+  cutShort(h.db, library.id, root, approved)
+  fs.renameSync(approved[0].path, approved[0].proposedPath)
+  await h.invoke('history:list', other.id)
+  const card = async id => (await h.invoke('libraries:cards')).find(c => c.id === id).interrupted
+  assert.equal(await card(other.id), null)
+  await h.invoke('history:list', library.id)
+  assert.deepEqual(await card(library.id), { moved: 1, notMoved: 2, split: 0, unknown: 0 })
+  const paths = (await h.invoke('items:page', scanId, { filter: 'all' })).items.map(i => i.path)
+  assert.ok(paths.includes(approved[0].proposedPath))
+  h.db.close()
+})
+
+test('ipc: a folder re-cased by a batch that was cut short takes the rows beside it along', async t => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, items } = await audiobookLibrary(invoke, db, [
+    [path.join('brandon sanderson', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+    [path.join('brandon sanderson', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson')],
+  ])
+  if (!fs.existsSync(path.join(root, 'BRANDON SANDERSON'))) { db.close(); return t.skip('case-sensitive volume') }
+  const moving = items.find(i => i.relativePath.includes('Warbreaker'))
+  cutShort(db, library.id, root, [moving])
+  fs.renameSync(path.join(root, 'brandon sanderson'), path.join(root, 'Brandon Sanderson'))
+  await invoke('history:list', library.id)
+  const rows = (await invoke('items:page', scanId, { filter: 'all' })).items.map(i => i.segments[0])
+  assert.deepEqual(rows, ['Brandon Sanderson', 'Brandon Sanderson'])
+  db.close()
+})
+
+// --- what the user decided -------------------------------------------------------
+
+test('ipc: a hand edit survives rescans as an edit, whatever the folder already says', async () => {
+  const { db, invoke } = harness()
+  const w = book('B003EZYDBO', 'The Lion: Son of the Forest', 'Mike Brooks')
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('Mike Brooks', 'The Lion [B003EZYDBO]'), w], [path.join('Old', 'The Lion [B003EZYDBO]'), w],
+  ])
+  const edited = await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'THE LION', asin: 'B00AAAAAAA' } })
+  await invoke('items:approve', scanId, edited.path, true)
+  for (const n of [1, 2]) {
+    const { scanId: next } = await invoke('library:scan', library.id)
+    const [first, other] = await settled(invoke, next)
+    assert.deepEqual([first.edited, first.metadata.title, first.metadata.asin, first.proposedRelativePath, first.cosmetic, first.approved],
+      [true, 'THE LION', 'B00AAAAAAA', edited.proposedRelativePath, false, true], `rescan ${n}`)
+    assert.deepEqual([other.edited, other.metadata.title], [false, w.title], 'and the other copy has not caught it')
+  }
+  db.close()
+})
+
+test('ipc: a hand edit outlives a scan stopped before reaching it', async t => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')], [path.join('B', 'Two [B00OINDP7O]'), book('B00OINDP7O', 'Two', 'B')],
+  ])
+  await invoke('proposals:rebuild', { scanId, itemPath: items[1].path, overrides: { title: 'Deux' } })
+  const type = require('../src/main/media').get('audiobooks')
+  const propose = type.propose
+  t.mock.method(type, 'propose', (...a) => { invoke('library:cancel', library.id); return propose(...a) })
+  const { scanId: stopped } = await invoke('library:scan', library.id)
+  await until(async () => (await invoke('scan:current', library.id)).scan.cancelled)
+  const row = (await invoke('items:page', stopped, { filter: 'all' })).items[1]
+  assert.deepEqual([row.pending, row.edited, row.metadata?.title], [true, true, 'Deux'])
+  t.mock.restoreAll()
+  const { scanId: next } = await invoke('library:scan', library.id)
+  assert.deepEqual((await settled(invoke, next)).map(i => [i.edited, i.metadata.title]), [[false, 'One'], [true, 'Deux']])
+  db.close()
+})
+
+test('ipc: an edit follows a folder renamed outside the app only by the id it was given', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items, root } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')],
+  ])
+  await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Uno', asin: 'B00AAAAAAA' } })
+  fs.renameSync(path.join(root, 'A', 'One [B003EZYDBO]'), path.join(root, 'A', 'Something [B00AAAAAAA]'))
+  const { scanId: next } = await invoke('library:scan', library.id)
+  const [found] = await settled(invoke, next)
+  assert.deepEqual([found.edited, found.metadata.title], [true, 'Uno'])
+  db.close()
+})
+
+test('ipc: an edit that borrowed an id does not spread to the folder that has it', async () => {
+  const { db, invoke } = harness()
+  const two = book('B00OINDP7O', 'Two', 'B')
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')], [path.join('B', 'Two [B00OINDP7O]'), two],
+  ])
+  // The second book is looked up again rather than carried, so only the edit has its id.
+  db.prepare('UPDATE item SET metadata = NULL, external_id = NULL WHERE scan_id = ? AND rel_path = ?').run(scanId, path.join('B', 'Two [B00OINDP7O]'))
+  await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Uno', asin: 'B00OINDP7O' } })
+  const { scanId: next } = await invoke('library:scan', library.id)
+  assert.deepEqual((await settled(invoke, next)).map(i => [i.edited, i.metadata.title]), [[true, 'Uno'], [false, 'Two']])
+  db.close()
+})
+
+test('ipc: an edit follows its id to neither of two folders that both state it', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items, root } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')],
+  ])
+  await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Uno' } })
+  const old = path.join(root, 'A', 'One [B003EZYDBO]')
+  fs.cpSync(old, path.join(root, 'A', 'First [B003EZYDBO]'), { recursive: true })
+  fs.renameSync(old, path.join(root, 'A', 'Second [B003EZYDBO]'))
+  const { scanId: next } = await invoke('library:scan', library.id)
+  assert.deepEqual((await settled(invoke, next)).map(i => [i.edited, i.metadata.title]), [[false, 'One'], [false, 'One']])
+  db.close()
+})
+
+test('ipc: the copy chosen to be kept is remembered across a rescan and a move', async () => {
+  const { db, invoke } = harness()
+  const w = book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')
+  const { library, scanId, root } = await audiobookLibrary(invoke, db, [
+    [path.join('Brandon Sanderson', 'OLD warbreaker [B003EZYDBO]'), w], [path.join('Books', 'Warbreaker [B003EZYDBO]'), w],
+  ])
+  const [group] = await invoke('items:duplicates', scanId)
+  const other = group.items.find(i => i.path !== group.suggested)
+  assert.equal(group.chosen, null)
+  await invoke('items:approve', scanId, group.suggested, true)
+  assert.equal(await invoke('items:keep-copy', scanId, group.key, other.path), true)
+  assert.equal((await invoke('items:approved', scanId)).length, 0)
+  const { scanId: next } = await invoke('library:scan', library.id)
+  await settled(invoke, next)
+  assert.equal((await invoke('items:duplicates', next))[0].chosen, other.path)
+
+  // Its own move takes the choice with it, and so does putting it back.
+  await invoke('items:keep-copy', next, group.key, path.join(root, 'Books', 'Warbreaker [B003EZYDBO]'))
+  fs.rmSync(path.join(root, 'Brandon Sanderson'), { recursive: true })
+  const { batchId } = await moveOne(invoke, next, path.join(root, 'Books', 'Warbreaker [B003EZYDBO]'))
+  const row = async () => (await invoke('items:page', next, { filter: 'all' })).items.filter(i => i.keptFor).map(i => i.relativePath)
+  assert.deepEqual(await row(), [path.join('Brandon Sanderson', 'Warbreaker [B003EZYDBO]')])
+  await invoke('history:undo', library.id, batchId)
+  assert.deepEqual(await row(), [path.join('Books', 'Warbreaker [B003EZYDBO]')])
+  db.close()
+})
+
+test('ipc: a choice made while the last one was out of the group replaces it', async () => {
+  const { db, invoke } = harness()
+  const w = book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')
+  const { scanId } = await audiobookLibrary(invoke, db, ['A', 'B', 'C'].map(n => [path.join(n, 'Warbreaker [B003EZYDBO]'), w]))
+  const [group] = await invoke('items:duplicates', scanId)
+  const [a, b] = group.items
+  await invoke('items:keep-copy', scanId, group.key, a.path)
+  db.prepare('UPDATE item SET pending = 1 WHERE scan_id = ? AND rel_path = ?').run(scanId, a.relativePath)
+  await invoke('items:keep-copy', scanId, group.key, b.path)
+  db.prepare('UPDATE item SET pending = 0 WHERE scan_id = ?').run(scanId)
+  assert.equal((await invoke('items:duplicates', scanId))[0].chosen, b.path)
   db.close()
 })

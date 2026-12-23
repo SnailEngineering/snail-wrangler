@@ -13,9 +13,14 @@ const { transaction, bool, nullable, json, parseJson } = require('../index')
 const MAX_AGE_DAYS = 90
 const MAX_AGE_MS = MAX_AGE_DAYS * 24 * 60 * 60 * 1000
 
-function searchKey(title, author) {
-  return `${(title || '').toLowerCase().trim()}|${(author || '').toLowerCase().trim()}`
+// `scope` is for a provider that answers the same question differently
+// depending on where it is asked, as Audible's regional stores do. Null adds
+// nothing, so a key written before scopes existed is the unscoped one.
+function searchKey(title, author, scope = null) {
+  return scoped(`${(title || '').toLowerCase().trim()}|${(author || '').toLowerCase().trim()}`, scope)
 }
+
+const scoped = (key, scope) => (key && scope ? `${key}|scope=${scope}` : key)
 
 function entry(r) {
   if (!r) return null
@@ -102,10 +107,10 @@ function count(db, provider = null) {
 function forProvider(db, provider) {
   return {
     provider,
-    getById: id => get(db, provider, 'id', id),
-    setById: (id, value) => set(db, provider, 'id', id, value),
-    getBySearch: (title, author) => get(db, provider, 'search', searchKey(title, author)),
-    setBySearch: (title, author, value) => set(db, provider, 'search', searchKey(title, author), value),
+    getById: (id, scope = null) => get(db, provider, 'id', scoped(id, scope)),
+    setById: (id, value, scope = null) => set(db, provider, 'id', scoped(id, scope), value),
+    getBySearch: (title, author, scope = null) => get(db, provider, 'search', searchKey(title, author, scope)),
+    setBySearch: (title, author, value, scope = null) => set(db, provider, 'search', searchKey(title, author, scope), value),
     batch: fn => transaction(db, fn),
   }
 }

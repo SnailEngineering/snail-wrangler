@@ -1,0 +1,16 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const { shelf } = require('./support/shelf')
+const executor = require('../src/main/executor')
+const movesRepo = require('../src/main/db/repo/moves')
+
+test('undo: a batch this database does not know can be undone with a scan open', async () => {
+  const h = await shelf(['One [B000000001]'])
+  const [item] = await h.items(h.scanId)
+  const batchId = executor.planBatch(h.root, [item])
+  await executor.move(item, h.root, batchId)
+  assert.deepEqual((await h.invoke('history:undo', h.library.id, batchId)).map(r => r.status), ['undone'])
+  assert.ok(fs.existsSync(item.path))
+  assert.deepEqual(movesRepo.listBatches(h.db, h.library.id).map(b => [b.batchId, b.counts.undone]), [[`undo-${batchId}`, 1]])
+})

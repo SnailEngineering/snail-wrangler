@@ -34,7 +34,8 @@ const tv = {
       label: 'TMDB API key',
       type: 'password',
       credential: true,
-      help: 'The same key a movie library uses. Free from themoviedb.org.',
+      shared: 'tmdb',
+      help: 'TMDB answers nothing without one. A key is free from themoviedb.org.',
       link: { href: 'https://www.themoviedb.org/settings/api', label: 'Get a TMDB API key' },
     },
   ],
@@ -135,12 +136,16 @@ const tv = {
     }
 
     const first = build()
-    if (!first.diff.episodeTitle) return first
+    // A title that opens with dots is the one case where the parsed titles can
+    // agree and the names still not: the parser reads past them.
+    const dotted = first.diff.name && String(metadata.title).startsWith('.')
+    if (!first.diff.episodeTitle && !dotted) return first
 
     const current = parseEpisodeName(item.folderName).title
-    return current && compact(current) === compact(metadata.title)
-      ? build({ keepTitle: current })
-      : first
+    if (!current || compact(current) !== compact(metadata.title)) return first
+    // Kept, then, only when that leaves nothing to rename.
+    const kept = build({ keepTitle: current })
+    return first.diff.episodeTitle || !kept.diff.name ? kept : first
   },
 
   mergeOverrides(item, overrides = {}) {

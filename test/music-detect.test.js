@@ -109,6 +109,15 @@ test('music: a track carries the files named after it', async () => {
   assert.deepEqual(first.sidecars, ['01 - Come Together.lrc'])
 })
 
+test('music: a track whose name starts with dots is a track, and a hidden file is not', async () => {
+  const root = fixture([
+    'Metallica/Album/...And Justice for All.flac', 'Metallica/Album/...And Justice for All.lrc',
+    'Metallica/Album/._01 - Blackened.flac', 'Metallica/Album/.hidden.flac',
+  ])
+  const { items } = await walk(root)
+  assert.deepEqual(items.map(i => [i.folderName, i.sidecars]), [['...And Justice for All.flac', ['...And Justice for All.lrc']]])
+})
+
 test('music: an empty folder is reported, not walked forever', async () => {
   const root = fixture(['The Beatles/Abbey Road/', 'The Beatles/Abbey Road/01 - x.flac', 'Nobody/'])
   const result = await walk(root)

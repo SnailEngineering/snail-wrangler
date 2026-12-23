@@ -51,7 +51,7 @@ test('sidecars: companions are found beside a file, by name', () => {
     'Interstellar.2014.mkv', 'poster.jpg',
   ])
   const entries = fs.readdirSync(root, { withFileTypes: true })
-  assert.deepEqual(sidecarsFor('Inception.2010.mkv', entries),
+  assert.deepEqual(sidecarsFor('Inception.2010.mkv', entries, ['Inception.2010.mkv', 'Interstellar.2014.mkv']),
     ['Inception.2010.en.srt', 'Inception.2010.nfo'])
 })
 
@@ -134,7 +134,7 @@ test('move file: every rename is journalled, under one group', async () => {
   const moved = events(root).filter(e => e.event === 'moved')
   assert.equal(moved.length, 2, 'the subtitle is recorded too, not just the film')
   assert.ok(moved.every(e => e.kind === 'file'))
-  assert.ok(moved.every(e => e.group === from), 'the set is one operation')
+  assert.ok(moved.every(e => e.group === 'Inception.2010.mkv'), 'the set is one operation')
 })
 
 test('move file: a proposal that changes nothing is skipped, not moved', async () => {
@@ -325,4 +325,105 @@ test('undo: a batch recorded before groups existed still reverses', async () => 
   const [result] = await history.executeUndo(root, 'old')
   assert.equal(result.status, 'undone')
   assert.ok(fs.existsSync(here(root, 'Old Name')))
+})
+
+// --- whose companion a file is ---------------------------------------------
+
+const beside = (names, primaries) => {
+  const entries = names.map(name => ({ name, isFile: () => true }))
+  return Object.fromEntries(primaries.map(p => [p, sidecarsFor(p, entries, primaries)]))
+}
+
+test('sidecars: a longer word or number is not the same name', () => {
+  assert.deepEqual(beside(
+    ['Alien.mkv', 'Alien.srt', 'Aliens.mkv', 'Aliens.srt', 'Track 1.flac', 'Track 1.lrc', 'Track 10.flac', 'Track 10.lrc'],
+    ['Alien.mkv', 'Aliens.mkv', 'Track 1.flac', 'Track 10.flac']
+  ), {
+    'Alien.mkv': ['Alien.srt'], 'Aliens.mkv': ['Aliens.srt'],
+    'Track 1.flac': ['Track 1.lrc'], 'Track 10.flac': ['Track 10.lrc'],
+  })
+})
+
+test('sidecars: a companion belongs to the longest-named primary it follows', () => {
+  assert.deepEqual(beside(
+    ['Alien.mkv', 'Alien-trailer.mkv', 'Alien.en.srt', 'Alien.Resurrection.mkv', 'Alien.Resurrection.en.srt'],
+    ['Alien.mkv', 'Alien.Resurrection.mkv']
+  ), {
+    'Alien.mkv': ['Alien-trailer.mkv', 'Alien.en.srt'],
+    'Alien.Resurrection.mkv': ['Alien.Resurrection.en.srt'],
+  })
+})
+
+test('sidecars: two primaries with one stem never claim the same companion', () => {
+  assert.deepEqual(beside(['Heat.mkv', 'Heat.mp4', 'Heat.srt'], ['Heat.mp4', 'Heat.mkv']),
+    { 'Heat.mkv': ['Heat.srt'], 'Heat.mp4': [] })
+})
+
+test('sidecars: a decomposed accent is part of the word before it', () => {
+  assert.deepEqual(beside(['Cafe.mkv', 'Cafe\u0301.srt'], ['Cafe.mkv']), { 'Cafe.mkv': [] })
+})
+
+test('sidecars: fileMoves refuses a longer name a stored scan still lists', () => {
+  assert.equal(fileMoves({ from: '/l/Alien.mkv', to: '/l/Alien (1979).mkv', sidecars: ['Aliens.mkv'] }).length, 1)
+})
+
+test('move file: a case-only change to the show and season folders lands on disk, and undo reverses it', async () => {
+  // The same listing on a case-sensitive volume, where the emptied folders are
+  // pruned instead of renamed.
+  const root = fixture(['the wire/season 01/e1.mkv', 'the wire/season 01/e1.srt'])
+  const proposal = {
+    kind: 'file', path: here(root, 'the wire', 'season 01', 'e1.mkv'),
+    proposedPath: here(root, 'The Wire', 'Season 01', 'The Wire - S01E01.mkv'), sidecars: ['e1.srt'],
+  }
+  const batchId = executor.planBatch(root, [proposal])
+  const moved = await executor.moveFile(proposal, root, batchId, ALLOWED)
+  assert.equal(moved.status, 'moved', moved.reason)
+
+  const listing = () => fs.readdirSync(root, { recursive: true }).filter(n => n !== 'moves.log').sort()
+  assert.deepEqual(listing(), [
+    'The Wire', 'The Wire/Season 01',
+    'The Wire/Season 01/The Wire - S01E01.mkv', 'The Wire/Season 01/The Wire - S01E01.srt',
+  ].map(path.normalize))
+
+  const [undone] = await history.executeUndo(root, batchId)
+  assert.equal(undone.status, 'undone', undone.reason)
+  assert.deepEqual(listing(), [
+    'the wire', 'the wire/season 01', 'the wire/season 01/e1.mkv', 'the wire/season 01/e1.srt',
+  ].map(path.normalize))
+})
+
+test('undo: a film and its companions stay one operation once the library is mounted elsewhere', async () => {
+  const root = filmFixture()
+  const { batchId } = await movedFilm(root)
+  const next = path.join(fixture([]), 'remounted')
+  fs.renameSync(root, next)
+
+  const results = await history.executeUndo(next, batchId)
+  assert.deepEqual(results.map(r => r.status), ['undone'])
+  assert.equal(path.basename(results[0].entry.from), 'Inception.2010.mkv')
+  assert.ok(fs.existsSync(here(next, 'Inception.2010.srt')))
+})
+
+test('move file: a failure settles every rename that was announced', async () => {
+  const root = fixture(['h.mkv', 'h.srt', 'H/H.srt'])
+  const p = { kind: 'file', path: here(root, 'h.mkv'), proposedPath: here(root, 'H', 'H.mkv'), sidecars: ['h.srt'] }
+  const batchId = executor.planBatch(root, [p])
+  assert.equal((await executor.moveFile(p, root, batchId, ALLOWED)).status, 'error')
+  assert.deepEqual(executor.readLog(root).map(e => e.status), ['failed', 'failed'])
+})
+
+test('move file: one that cannot be put back after a failure is logged as moved', async t => {
+  const root = fixture(['h.mkv', 'h.srt'])
+  const p = { kind: 'file', path: here(root, 'h.mkv'), proposedPath: here(root, 'H', 'H.mkv'), sidecars: ['h.srt'] }
+  const batchId = executor.planBatch(root, [p])
+  const real = fs.renameSync
+  let renames = 0
+  t.mock.method(fs, 'renameSync', (a, b) => {
+    if (++renames > 1) throw new Error('the share went away')
+    real(a, b)
+  })
+  assert.equal((await executor.moveFile(p, root, batchId, ALLOWED)).status, 'error')
+  t.mock.restoreAll()
+  assert.deepEqual(executor.readLog(root).map(e => [path.basename(e.from), e.status]),
+    [['h.mkv', 'moved'], ['h.srt', 'failed']])
 })

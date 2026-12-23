@@ -2,6 +2,8 @@ import React from 'react'
 import PathDiff from './PathDiff'
 import { valueAt } from '../../shared/fields.mjs'
 import { fileMoves } from '../../shared/sidecars.mjs'
+import { standing } from '../../shared/review.mjs'
+import { duplicateLead } from '../../shared/duplicates.mjs'
 
 const SEVERITY_CLASS = { error: 'sev-error', warning: 'sev-warning', info: 'sev-info' }
 
@@ -23,7 +25,7 @@ function describeDiff(diff, type) {
 
 export default function ItemCard({
   item, type, approved, onToggle, onEdit, index, focused, onFocus,
-  fixable, duplicate, onChooseKeeper,
+  fixable, duplicate, onChooseKeeper, onIgnore,
 }) {
   const { metadata, issues, confidence, diff } = item
 
@@ -44,15 +46,20 @@ export default function ItemCard({
     : []
   const hasIssues = issues?.length > 0
   const canFix = fixable ?? (item.changed && !!item.proposedPath)
-  const standDown = duplicate && !duplicate.isKeeper
+  const standDown = !!duplicate && !duplicate.isKeeper
+  // Kept, and waiting for the copy in its way: not correctly filed, whatever
+  // else is or is not wrong with it.
+  const blocked = !!duplicate?.occupied && duplicate.isKeeper && item.changed
+  const state = standing(item, { canFix, standDown, blocked })
 
   let cardClass = 'item-card'
   if (focused) cardClass += ' focused'
-  if (standDown) cardClass += ' stood-down'
-  if (item.pending) cardClass += ' pending'
+  if (standDown || item.ignored) cardClass += ' stood-down'
+  if (item.ignored) cardClass += ' ignored'
+  else if (item.pending) cardClass += ' pending'
   else if (canFix && approved) cardClass += ' has-issues approved'
   else if (hasIssues) cardClass += ' has-issues'
-  else cardClass += ' clean'
+  else if (state !== 'unidentified') cardClass += ' clean'
 
   return (
     <div className={cardClass} data-index={index} onMouseDown={onFocus}>
@@ -121,20 +128,19 @@ export default function ItemCard({
         {duplicate && (
           <div className="dup-panel">
             <div className="dup-lead">
-              {duplicate.count} copies of this item.{' '}
-              {duplicate.isKeeper
-                ? 'This is the copy that will be fixed.'
-                : 'Another copy is the one that will be fixed.'}
+              {duplicateLead(duplicate)}
             </div>
             {duplicate.others.map(other => (
               <div key={other.path} className="dup-other">
                 <code>{other.relativePath}</code>
-                <button
-                  className="link-btn"
-                  onClick={() => onChooseKeeper?.(duplicate.key, other.path)}
-                >
-                  Keep this one instead
-                </button>
+                {other.ignored ? <span className="no-fix-note">Ignored</span> : (
+                  <button
+                    className="link-btn"
+                    onClick={() => onChooseKeeper?.(duplicate.key, other.path)}
+                  >
+                    Keep this one instead
+                  </button>
+                )}
               </div>
             ))}
             <div className="dup-note">
@@ -145,26 +151,43 @@ export default function ItemCard({
       </div>
 
       <div className="card-right">
-        {item.pending && <span className="pending-note">Looking up…</span>}
-        {!item.pending && !hasIssues && !canFix && <span className="clean-badge" title="Correctly filed">✓</span>}
-        {standDown && <span className="no-fix-note">Duplicate — standing by</span>}
-        {!item.pending && !standDown && hasIssues && !canFix && <span className="no-fix-note">No fix found</span>}
-        {canFix && (
+        {state === 'ignored' && <span className="no-fix-note">Ignored</span>}
+        {state === 'pending' && <span className="pending-note">Looking up…</span>}
+        {state === 'correct' && <span className="clean-badge" title="Correctly filed">✓</span>}
+        {state === 'duplicate' && <span className="no-fix-note">Duplicate — standing by</span>}
+        {state === 'unidentified' && (
+          <span className="no-fix-note" title="The lookup found no match, so nothing is proposed. Use Edit to search by hand.">
+            Not identified
+          </span>
+        )}
+        {state === 'unfixable' && <span className="no-fix-note">No fix found</span>}
+        {/* An approval can outlive the offer — a second copy turns up behind it
+            — and it is still in the batch, so it must still be undoable. */}
+        {(canFix || approved) && (
           <>
+            {approved && <span className="approved-note">✓ Approved</span>}
             <button
-              className={`card-action-btn ${approved ? 'btn-skip' : 'btn-approve'}`}
+              className={`card-action-btn ${approved ? 'btn-unapprove' : 'btn-approve'}`}
               onClick={onToggle}
-              aria-pressed={approved}
             >
-              {approved ? 'Skip' : 'Approve'}
+              {approved ? 'Unapprove' : 'Approve'}
             </button>
             <span className="confidence-line" title="How certain the match was">
               {Math.round((confidence ?? 0) * 100)}% match
             </span>
           </>
         )}
-        {onEdit && !item.pending && (
+        {onEdit && !item.pending && !item.ignored && (
           <button className="card-edit-btn" onClick={onEdit}>Edit</button>
+        )}
+        {onIgnore && (
+          <button
+            className="card-edit-btn"
+            onClick={onIgnore}
+            title={item.ignored ? 'Count this item and offer to fix it again.' : 'Leave this item as it is. It is not counted or moved, and the choice is remembered across scans.'}
+          >
+            {item.ignored ? 'Stop ignoring' : 'Ignore'}
+          </button>
         )}
       </div>
     </div>

@@ -135,6 +135,7 @@ const audiobooks = {
 
   detectItem: detect.detectItem,
   looksLikeItemFolder: detect.looksLikeItemFolder,
+  discOf: detect.discOf,
 
   // The fields this type reads off a folder name — the same shape
   // `detectItem` puts on a freshly scanned item, so an item rebuilt from its
@@ -175,7 +176,7 @@ const audiobooks = {
     // so it is not written as a permanent negative. A network error leaves the
     // stale entry in place to be retried later.
     if (res.notFound && res.reason !== 'region_unavailable') {
-      cache.setById(id, { metadata: null, notFound: true, reason: res.reason })
+      audnexus.rememberMiss(cache, id, region, res.reason)
     }
     return false
   },

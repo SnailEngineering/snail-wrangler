@@ -1,5 +1,6 @@
 const fsp = require('fs/promises')
 const path = require('path')
+const { visible } = require('./ignored')
 
 // Walks a library and returns { items, skipped }. `skipped` records folders
 // deliberately not treated as items so the UI can say what was left out rather
@@ -17,9 +18,11 @@ const path = require('path')
 // How deep below the library root to look.
 const MAX_DEPTH = 5
 
+// The one place a scan reads a folder. A media type is handed this too, so no
+// type meets a NAS's own folders.
 async function readDir(dirPath) {
   try {
-    return await fsp.readdir(dirPath, { withFileTypes: true })
+    return visible(await fsp.readdir(dirPath, { withFileTypes: true }))
   } catch {
     return null
   }
@@ -72,11 +75,15 @@ async function scan(libraryPath, { detectItem, filesIn, options = {}, onProgress
     }
 
     if (entries === null) {
+      // The folder the walk was asked for, not one it came across.
+      if (visited === 1) {
+        throw new Error(`${path.basename(dirPath)} could not be read, so nothing was scanned. If it lives on a NAS, check it is mounted.`)
+      }
       if (depth > 0) skip(dirPath, 'unreadable')
       continue
     }
 
-    const subdirs = entries.filter(e => e.isDirectory() && !e.name.startsWith('.'))
+    const subdirs = entries.filter(e => e.isDirectory())
 
     // The library root is never an item in its own right.
     if (depth > 0) {

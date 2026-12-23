@@ -36,8 +36,8 @@ function seeded(db, items = [], { startedAt } = {}) {
 
 const item = (relPath, extra = {}) => ({
   relPath,
-  name: relPath.split('/').pop(),
-  depth: relPath.split('/').length - 1,
+  name: relPath.split(/[\\/]/).pop(),
+  depth: relPath.split(/[\\/]/).length - 1,
   kind: 'folder',
   classification: 'clean',
   pending: false,
@@ -151,7 +151,7 @@ test('session: a skipped folder is reported with a path the user can read', () =
   scansRepo.addSkipped(db, scanId, [{ relativePath: 'Author/Empty', reason: 'no audio files' }])
 
   assert.deepEqual(session.describeScan(db, library.id).skipped, [
-    { path: `${ROOT}/Author/Empty`, relativePath: 'Author/Empty', reason: 'no audio files' },
+    { path: path.join(ROOT, 'Author', 'Empty'), relativePath: 'Author/Empty', reason: 'no audio files' },
   ])
   db.close()
 })
@@ -200,7 +200,7 @@ test('session: clearing one library\'s scan leaves the other library alone', () 
 
 test('session: absolute paths and segments are derived from the library root', () => {
   const db = fresh()
-  const { scanId } = seeded(db, [item('Brandon Sanderson/The Stormlight Archive/1 - The Way of Kings [B003P2WO5E]', {
+  const { scanId } = seeded(db, [item(path.join('Brandon Sanderson', 'The Stormlight Archive', '1 - The Way of Kings [B003P2WO5E]'), {
     externalId: 'B003P2WO5E',
     metadata: { asin: 'B003P2WO5E', title: 'The Way of Kings' },
     proposedRelPath: 'Brandon Sanderson/The Stormlight Archive/01 - The Way of Kings [B003P2WO5E]',
@@ -210,10 +210,10 @@ test('session: absolute paths and segments are derived from the library root', (
   })])
 
   const [book] = books(db, scanId)
-  assert.equal(book.path, `${ROOT}/Brandon Sanderson/The Stormlight Archive/1 - The Way of Kings [B003P2WO5E]`)
+  assert.equal(book.path, path.join(ROOT, 'Brandon Sanderson', 'The Stormlight Archive', '1 - The Way of Kings [B003P2WO5E]'))
   assert.deepEqual(book.segments, ['Brandon Sanderson', 'The Stormlight Archive', '1 - The Way of Kings [B003P2WO5E]'])
   assert.equal(book.folderName, '1 - The Way of Kings [B003P2WO5E]')
-  assert.equal(book.proposedPath, `${ROOT}/Brandon Sanderson/The Stormlight Archive/01 - The Way of Kings [B003P2WO5E]`)
+  assert.equal(book.proposedPath, path.join(ROOT, 'Brandon Sanderson', 'The Stormlight Archive', '01 - The Way of Kings [B003P2WO5E]'))
   assert.equal(book.changed, true, 'changed comes from the stored diff')
   assert.equal(book.cosmetic, true)
   db.close()
@@ -264,10 +264,12 @@ test('session: an item carries its own approval, so a page needs nothing else', 
 test('session: a path from outside the library root has no relative form', () => {
   // The renderer hands back absolute paths. One that climbs out of the root is
   // refused rather than quietly resolved into something that does.
-  assert.equal(session.relativeWithin(ROOT, `${ROOT}/Author/Book`), 'Author/Book')
+  assert.equal(session.relativeWithin(ROOT, `${ROOT}/Author/Book`), path.join('Author', 'Book'))
   assert.equal(session.relativeWithin(ROOT, '/etc/passwd'), null)
   assert.equal(session.relativeWithin(ROOT, `${ROOT}/../elsewhere`), null)
   assert.equal(session.relativeWithin(ROOT, ROOT), null, 'the root itself is not an item')
+  assert.equal(session.relativeWithin(ROOT, `${ROOT}/...And Justice for All`), '...And Justice for All')
+  assert.equal(session.relativeWithin(ROOT, `${ROOT}/..`), null)
 })
 
 test('session: an item round-trips back into a record unchanged', () => {
@@ -355,11 +357,29 @@ test('session: a scan in flight is asked for, not read back out of the row', () 
   // A crash mid-scan leaves the row saying `enriching` forever; the truthful
   // answer lives in the main process, so the card takes it as an argument.
   const db = fresh()
-  const { library } = seeded(db, [item('Author/Book')])
+  const { library } = seeded(db, [item('Author/Book', { metadata: { title: 'Book' } })])
 
   assert.equal(session.libraryCards(db)[0].state.id, 'clean')
   assert.equal(session.libraryCards(db, { isScanning: id => id === library.id })[0].state.id, 'scanning')
   db.close()
+})
+
+test('session: a library is only clean once every item has been looked up and found', () => {
+  const found = { metadata: { title: 'Book' } }
+  const stateOf = items => {
+    const db = fresh()
+    seeded(db, items)
+    const [{ state }] = session.libraryCards(db)
+    db.close()
+    return state
+  }
+  assert.deepEqual(stateOf([item('A/1', found), item('A/2'), item('A/3')]),
+    { id: 'unidentified', label: '2 not identified', tone: 'muted' })
+  assert.equal(stateOf([item('A/1', found), item('A/2'), item('A/3', { pending: true })]).label, '1 not looked up')
+  assert.equal(stateOf([item('A/1', found), item('A/2', { lookupError: 'timed out' })]).id, 'clean',
+    'a failed lookup is counted by the issue it carries, not as a miss')
+  assert.equal(stateOf([item('A/1'), item('A/2', { issues: [{ code: 'x', severity: 'info', label: 'x' }] })]).id, 'needs_attention')
+  assert.equal(stateOf([item('A/1', found)]).id, 'clean')
 })
 
 test('session: the fourth metric is the type-specific one, and only when it can be answered', () => {
