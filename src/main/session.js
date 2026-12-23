@@ -7,6 +7,7 @@ const cacheRepo = require('./db/repo/cache')
 const mediaTypes = require('./media')
 const { diffVocabulary, storedDiff } = require('./structure')
 const secrets = require('./secrets')
+const { relativeWithin } = require('./paths')
 
 // Library and scan state, and the translation between a database row and the
 // object shape the renderer works in.
@@ -428,14 +429,6 @@ function toRecord(item, { matchScore = 0, type = null } = {}) {
     lookupError: item.lookupError ?? null,
     issues: item.issues ?? [],
   }
-}
-
-// A relative path the caller can be trusted with: anything that climbs out of
-// the library root is refused rather than quietly resolved.
-function relativeWithin(root, absolute) {
-  const rel = path.relative(root, absolute)
-  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
-  return rel
 }
 
 module.exports = {

@@ -268,6 +268,8 @@ test('session: a path from outside the library root has no relative form', () =>
   assert.equal(session.relativeWithin(ROOT, '/etc/passwd'), null)
   assert.equal(session.relativeWithin(ROOT, `${ROOT}/../elsewhere`), null)
   assert.equal(session.relativeWithin(ROOT, ROOT), null, 'the root itself is not an item')
+  assert.equal(session.relativeWithin(ROOT, `${ROOT}/...And Justice for All`), '...And Justice for All')
+  assert.equal(session.relativeWithin(ROOT, `${ROOT}/..`), null)
 })
 
 test('session: an item round-trips back into a record unchanged', () => {

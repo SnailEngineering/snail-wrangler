@@ -249,12 +249,13 @@ function registerHandlers(windowFor, db) {
   })
 
   // Whether there is anything in a folder, hidden files aside: a `.DS_Store`
-  // left in a mount point is not a library. Stops at the first entry.
+  // left in a mount point is not a library. A name in dots, like
+  // `...And Justice for All.mkv`, is not hidden. Stops at the first entry.
   function holdsAnything(dir) {
     const handle = fs.opendirSync(dir)
     try {
       for (let e = handle.readSync(); e; e = handle.readSync()) {
-        if (!e.name.startsWith('.')) return true
+        if (!e.name.startsWith('.') || e.name.startsWith('..')) return true
       }
       return false
     } finally {

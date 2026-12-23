@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 681 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 683 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -139,7 +139,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       rejection. *Verified* with an injected throw.
 - [ ] **`relocate` leaves the stored sidecar names stale**, so a second move without a rescan
       leaves subtitles behind. *Verified.*
-- [ ] **A name that merely starts with `..` counts as outside the library.** `isInsideRoot`
+- [x] **A name that merely starts with `..` counts as outside the library.** `isInsideRoot`
       (`src/main/paths.js`) and `relativeWithin` (`src/main/session.js`) test `startsWith('..')`, so
       a top-level `...And Justice for All.mkv` can be neither moved nor undone. Test for the `..`
       segment itself, and keep refusing real climbs.

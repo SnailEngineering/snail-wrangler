@@ -1791,6 +1791,33 @@ test('ipc: filing one film leaves the film whose name starts the same way', asyn
   db.close()
 })
 
+// Approve one item, run it, and say how it went.
+async function moveOne(invoke, scanId, itemPath) {
+  await invoke('items:approve', scanId, itemPath, true)
+  return invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+}
+
+test('ipc: a film whose name starts with dots can be moved and put back', async () => {
+  const { db, invoke } = harness()
+  require('../src/main/db/repo/cache').forProvider(db, 'tmdb').setBySearch('And Justice for All', '1979', {
+    metadata: {
+      tmdbId: '17443', imdbId: null, title: '...And Justice for All', originalTitle: '...And Justice for All',
+      year: '1979', directors: [], coverUrl: null, source: 'tmdb',
+    },
+    matchScore: 1,
+  })
+  const name = '...And Justice for All (1979).mkv'
+  const { library, scanId, root, items } = await movieLibrary(invoke, db, { tree: [name], options: { foldFlatFiles: true } })
+  // It is the only thing in the folder, and the folder is not empty.
+  await invoke('library:check-root', library.id)
+  const { results, batchId } = await moveOne(invoke, scanId, items[0].path)
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+  assert.ok(!fs.existsSync(path.join(root, name)))
+  assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  assert.ok(fs.existsSync(path.join(root, name)))
+  db.close()
+})
+
 test('ipc: a scan stored with another item as a companion is refused, not acted on', async () => {
   const { db, invoke } = harness()
   const { scanId, root, byTitle } = await movieLibrary(invoke, db, {
