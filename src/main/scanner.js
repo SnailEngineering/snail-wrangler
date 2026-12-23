@@ -72,6 +72,10 @@ async function scan(libraryPath, { detectItem, filesIn, options = {}, onProgress
     }
 
     if (entries === null) {
+      // The folder the walk was asked for, not one it came across.
+      if (visited === 1) {
+        throw new Error(`${path.basename(dirPath)} could not be read, so nothing was scanned. If it lives on a NAS, check it is mounted.`)
+      }
       if (depth > 0) skip(dirPath, 'unreadable')
       continue
     }

@@ -140,7 +140,22 @@ export default function App() {
   // match that carried a wrong answer forward across every rescan since. The
   // provider cache is left alone: anything it already has still answers
   // instantly, so this stays cheap even for a library that is mostly right.
+  // Both resets below throw away what a scan needs before scanning, so the
+  // folder is checked first. A NAS that is not mounted must cost nothing.
+  async function rootAvailable(card) {
+    setError(null)
+    try {
+      await window.electron.checkRoot(card.id)
+      return true
+    } catch (err) {
+      setError(err.message)
+      await goHome()
+      return false
+    }
+  }
+
   async function runDiscardRescan(card) {
+    if (!(await rootAvailable(card))) return
     await window.electron.clearScan(card.id)
     await runScan(card)
   }
@@ -150,6 +165,7 @@ export default function App() {
   // wrong match carried forward — cannot be reused either. Expensive: every
   // item is re-fetched from the provider, one request a second.
   async function runHardRescan(card) {
+    if (!(await rootAvailable(card))) return
     await window.electron.clearCache(card.id)
     await window.electron.clearScan(card.id)
     await runScan(card)

@@ -246,6 +246,37 @@ function registerHandlers(windowFor, db) {
     return result.canceled ? null : result.filePaths[0]
   })
 
+  // Whether there is anything in a folder, hidden files aside: a `.DS_Store`
+  // left in a mount point is not a library. Stops at the first entry.
+  function holdsAnything(dir) {
+    const handle = fs.opendirSync(dir)
+    try {
+      for (let e = handle.readSync(); e; e = handle.readSync()) {
+        if (!e.name.startsWith('.')) return true
+      }
+      return false
+    } finally {
+      handle.closeSync()
+    }
+  }
+
+  // A share that is not mounted walks as an empty library, and storing that
+  // scan reads as "Clean" and loses every approval. An empty folder is only
+  // suspicious where the last scan found something: a new library may well be
+  // empty, and discarding the scan is how the user says this one really is.
+  function assertRootAvailable(library, { expectContents }) {
+    const refuse = reason => { throw new Error(`"${library.name}" was not scanned. ${reason}`) }
+    const check = inspectRoot(library.rootPath, library.mediaType)
+    if (!check.ok) refuse(check.reason)
+    let holds
+    try { holds = holdsAnything(library.rootPath) } catch (err) { refuse(`Its folder can't be read (${err.code}).`) }
+    if (expectContents && !holds) {
+      refuse('Its folder is empty, but it held items before. If it lives on a NAS, check it is mounted. If it really is empty now, use "Discard current scan" in library settings, then scan again.')
+    }
+  }
+
+  const heldItemsIn = scan => !!scan && itemsRepo.countForScan(db, scan.id) > 0
+
   // --- enrichment ---------------------------------------------------------
 
   // Turn one scanned folder into a full item record: metadata lookup, proposed
@@ -517,7 +548,7 @@ function registerHandlers(windowFor, db) {
   // count, duplicate group and preflight check reads one scan, and a scan
   // that held only the dropped folder would tell all of them the rest of the
   // library had gone.
-  async function startScan(libraryId, { folder = null } = {}) {
+  async function startScan(libraryId, { folder = null, own = {} } = {}) {
     const library = session.libraryOr(db, libraryId)
     if (!library) throw new Error('no library to scan')
     // A type whose phase has not landed has no scanner to run. The home screen
@@ -527,8 +558,10 @@ function registerHandlers(windowFor, db) {
 
     // Everything a partial scan can refuse is refused before anything running
     // is stopped: a mistaken drop must not cost the lookups already under way.
-    const scope = folder == null ? null : scopeFor(library, folder)
     const previous = scansRepo.latest(db, library.id)
+    const heldItems = heldItemsIn(previous)
+    assertRootAvailable(library, { expectContents: heldItems })
+    const scope = folder == null ? null : scopeFor(library, folder)
     if (scope && !previous) {
       throw new Error('Scan the whole library once before scanning one folder of it.')
     }
@@ -556,6 +589,7 @@ function registerHandlers(windowFor, db) {
     // out of eighteen thousand files. The full run replaces this one below.
     const placeholder = { libraryId: library.id, scanId: null, cancelled: false, pending: [], stats: () => ({}) }
     enrichments.set(library.id, placeholder)
+    own.placeholder = placeholder
     const cancelled = () => placeholder.cancelled || enrichments.get(library.id) !== placeholder
 
     // Cancelled before anything was stored: nothing is stored. A scan cut off
@@ -588,6 +622,11 @@ function registerHandlers(windowFor, db) {
       isCancelled: cancelled,
     })
     if (cancelled()) return abandon()
+    // The share can drop while it is being walked, which looks like folders
+    // going missing rather than like an error. Asked again after classifying,
+    // which for music reads every file.
+    const expectContents = heldItems || folders.length > 0 || skipped.length > 0
+    assertRootAvailable(library, { expectContents })
 
     // Classification is pattern-matching on a name and a depth for three of
     // the four types, and is over before it starts. For music it is the scan:
@@ -616,6 +655,7 @@ function registerHandlers(windowFor, db) {
       },
     })
     if (cancelled()) return abandon()
+    assertRootAvailable(library, { expectContents })
     const reclassified = together ? everything.slice(folders.length) : rebuilt
 
     // What is outside the folder is copied across exactly as the last scan
@@ -716,16 +756,27 @@ function registerHandlers(windowFor, db) {
   }
 
   async function scanOrClearUp(libraryId, options) {
+    const own = {}
     try {
-      return await startScan(libraryId, options)
+      return await startScan(libraryId, { ...options, own })
     } catch (err) {
-      // Only ever the placeholder: a run that got as far as a scan id has
-      // enrichment behind it, and that clears up after itself.
+      // Only this call's placeholder. A run that got as far as a scan id has
+      // enrichment behind it, which clears up after itself, and one belonging
+      // to another call is a scan still under way.
       const library = session.libraryOr(db, libraryId)
-      if (library && enrichments.get(library.id)?.scanId == null) enrichments.delete(library.id)
+      if (library && enrichments.get(library.id) === own.placeholder) enrichments.delete(library.id)
       throw err
     }
   }
+
+  // Asked before a rescan that throws something away first: clearing the scan
+  // or the cache and then finding the share gone would leave nothing.
+  ipcMain.handle('library:check-root', (_, libraryId) => {
+    const library = session.libraryOr(db, libraryId)
+    if (!library) throw new Error('no library to scan')
+    assertRootAvailable(library, { expectContents: heldItemsIn(scansRepo.latest(db, library.id)) })
+    return true
+  })
 
   ipcMain.handle('library:scan', (_, libraryId) => scanOrClearUp(libraryId))
   // One folder, dropped onto the app: see startScan.

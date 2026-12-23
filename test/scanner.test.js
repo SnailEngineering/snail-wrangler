@@ -185,3 +185,9 @@ test('scan: isCancelled stops the walk between folders', async () => {
   })
   assert.ok(items.length < 3, 'a cancelled walk does not reach every folder')
 })
+
+test('scan: a folder the walk was asked for and cannot read is an error, not an empty library', async () => {
+  const root = makeLibrary({ 'Author/Book': ['01.m4b'] })
+  await assert.rejects(() => scan(path.join(root, 'gone'), { detectItem }), /could not be read/)
+  await assert.rejects(() => scan(root, { detectItem, startAt: 'gone' }), /could not be read/)
+})

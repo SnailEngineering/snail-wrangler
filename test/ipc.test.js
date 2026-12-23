@@ -1776,3 +1776,113 @@ test('ipc: a score survives a rescan under a layout the item cannot fill', async
   assert.equal((await rescanWith('plex')).confidence, 0.55)
   db.close()
 })
+
+// --- a root that is not there ------------------------------------------------
+
+async function scannedAndApproved(invoke, db) {
+  const made = await audiobookLibrary(invoke, db, [
+    [path.join('Books', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+  ])
+  await invoke('items:approve', made.scanId, made.items[0].path, true)
+  return made
+}
+
+async function assertScanKept(invoke, { library, scanId }) {
+  const kept = await invoke('scan:current', library.id)
+  assert.equal(kept.scanId, scanId, 'no new scan was stored')
+  assert.equal(kept.total, 1)
+  assert.equal(kept.approved, 1, 'and the approval is still there')
+  const card = (await invoke('libraries:cards')).find(c => c.id === library.id)
+  assert.equal(card.state.id, 'needs_attention', 'neither clean nor scanning')
+}
+
+test('ipc: a scan of a root that is not there is refused, and the last scan kept', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  fs.renameSync(made.root, `${made.root}-away`)
+  await assert.rejects(() => invoke('library:scan', made.library.id), /mounted/)
+  await assert.rejects(() => invoke('library:check-root', made.library.id), /mounted/)
+  await assertScanKept(invoke, made)
+
+  // What an unmounted share leaves behind on Linux: its mount point, empty.
+  fs.mkdirSync(made.root)
+  fs.writeFileSync(path.join(made.root, '.DS_Store'), '')
+  await assert.rejects(() => invoke('library:scan', made.library.id), /empty/)
+  await assertScanKept(invoke, made)
+
+  // Cleared on purpose, an empty folder is just an empty library.
+  await invoke('scan:clear', made.library.id)
+  assert.equal((await invoke('library:scan', made.library.id)).total, 0)
+  db.close()
+})
+
+for (const hook of ['detectItem', 'classifyAll']) {
+  test(`ipc: a root that goes away during ${hook} stores nothing`, async () => {
+    const { db, invoke } = harness()
+    const made = await scannedAndApproved(invoke, db)
+    const audiobooks = require('../src/main/media').get('audiobooks')
+    const real = audiobooks[hook]
+    audiobooks[hook] = async (...args) => {
+      if (fs.existsSync(made.root)) fs.renameSync(made.root, `${made.root}-away`)
+      return real(...args)
+    }
+    try {
+      await assert.rejects(() => invoke('library:scan', made.library.id), /mounted/)
+    } finally {
+      audiobooks[hook] = real
+    }
+    await assertScanKept(invoke, made)
+    db.close()
+  })
+}
+
+test('ipc: a refused scan does not stop one already walking', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const real = audiobooks.classifyAll
+  audiobooks.classifyAll = async (...args) => {
+    await assert.rejects(() => invoke('library:scan-folder', made.library.id, tempDir('elsewhere')), /not inside/)
+    return real(...args)
+  }
+  let next
+  try { next = await invoke('library:scan', made.library.id) } finally { audiobooks.classifyAll = real }
+  assert.ok(!next.cancelled)
+  assert.notEqual(next.scanId, made.scanId)
+  await settled(invoke, next.scanId)
+  db.close()
+})
+
+test('ipc: a refused scan leaves another scan\'s placeholder alone', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const real = audiobooks.classifyAll
+  let release
+  let second
+  let calls = 0
+  audiobooks.classifyAll = async (...args) => {
+    // The first scan starts a second over itself and then fails. The second
+    // must still be there to finish.
+    if (++calls === 1) {
+      second = invoke('library:scan', made.library.id)
+      throw new Error('first scan failed')
+    }
+    await new Promise(resolve => { release = resolve })
+    return real(...args)
+  }
+  try {
+    await assert.rejects(() => invoke('library:scan', made.library.id), /first scan failed/)
+    // Bounded, so that a second scan dropped before it classifies fails the
+    // assertion below rather than hanging the suite.
+    for (let i = 0; i < 200 && !release; i++) await new Promise(resolve => setTimeout(resolve, 5))
+    release?.()
+    const next = await second
+    assert.ok(!next.cancelled)
+    assert.notEqual(next.scanId, made.scanId)
+    await settled(invoke, next.scanId)
+  } finally {
+    audiobooks.classifyAll = real
+  }
+  db.close()
+})

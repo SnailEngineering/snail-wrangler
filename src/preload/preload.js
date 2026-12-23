@@ -48,6 +48,8 @@ contextBridge.exposeInMainWorld('electron', {
   openFolderDialog: () => invoke('dialog:open-folder'),
 
   scanLibrary: libraryId => invoke('library:scan', libraryId),
+  // Throws, saying why, when the library's folder could not be scanned now.
+  checkRoot: libraryId => invoke('library:check-root', libraryId),
   // A partial scan: the top-level folder the given path is in, and nothing else.
   scanFolder: (libraryId, folder) => invoke('library:scan-folder', libraryId, folder),
   // Where a file dragged in from Finder or Explorer lives. The renderer is

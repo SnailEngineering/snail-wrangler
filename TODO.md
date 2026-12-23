@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 644 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 660 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -119,7 +119,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 - [x] **A rescan inflates confidence** (`src/main/ipc.js`, `matchScore = cached ? 1 : 0`).
       *Verified:* a 0.55 match came back as 0.95 and was counted by "Select safe fixes". Carry the
       original score with the carried metadata.
-- [ ] **Scanning an unmounted or unreadable root stores an empty scan.** *Verified:* the library
+- [x] **Scanning an unmounted or unreadable root stores an empty scan.** *Verified:* the library
       reads "Clean" with 0 items and its approvals are gone. Refuse before anything is stored, and
       treat a root that fails during the walk the same way.
 - [ ] **`moves.log` holds absolute paths**, so undo refuses everything once the mount path changes.
