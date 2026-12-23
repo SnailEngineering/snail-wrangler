@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 790 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 793 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -172,10 +172,14 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       (`src/main/scanner.js`, `audioFiles`). Every dot-leading name was skipped as hidden, so
       `...And Justice for All.flac`, and a whole album or film folder of that name, was neither listed
       nor reported. One leading dot is hidden; two or more is a title. `._` files stay ignored.
-- [ ] **A film beside an ordinary subfolder is reported as loose**
+- [x] **A film beside an ordinary subfolder is reported as loose**
       (`src/main/media/movies/detect.js`, `detectItem`). *Verified:* `Heat (1995)/heat.mkv` with
       `Heat (1995)/Soundtrack/01.mp3` gives no item. Any folder that is not an extras folder by name
       makes its parent look like a shelf, even one holding no video.
+      *Fixed:* a folder with its own video or disc rip is the film when its name says so (year, id,
+      a file named for it, or the rip) and no folder in it holds a film. One that cannot be read or
+      is too deep to see into behaves as before. Also covers `VIDEO_TS` beside `Scans`, which made
+      `VIDEO_TS` the item.
 - [ ] **An AppleDouble file makes an author folder a book**
       (`src/main/media/audiobooks/detect.js`, `hasAudioFile`). *Verified:* `Author/._x.m4b` beside
       `Author/Book One/` and `Author/Book Two/` scans as one item, `Author`, and both books are lost

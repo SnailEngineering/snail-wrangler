@@ -223,3 +223,31 @@ test('movies: preflight can ask whether a folder is itself a movie', async () =>
   assert.equal(detect.looksLikeItemFolder(entriesOf('Inception (2010)')), true)
   assert.equal(detect.looksLikeItemFolder(entriesOf('Shelf')), false)
 })
+
+test('movies: a film beside a folder with no film in it is one film', async () => {
+  const cases = [
+    ['Heat (1995)/heat.mkv', 'Heat (1995)/Soundtrack/Disc 1/01.mp3'],
+    ['Heat/heat.mkv', 'Heat/Scans/a.jpg'],
+    ['Casablanca (1942)/VIDEO_TS/VTS_01_1.VOB', 'Casablanca (1942)/Scans/a.jpg'],
+  ]
+  for (const tree of cases) assert.deepEqual(found(await walk(fixture(tree))), [tree[0].split('/')[0]], tree[1])
+})
+
+test('movies: a film beside a folder that may hold another is still reported as loose', async () => {
+  for (const tree of [
+    ['Heat (1995)/heat.mkv', 'Heat (1995)/More/Ronin (1998)/ronin.mkv'],
+    ['Action/Speed (1994).mkv', 'Action/Posters/a.jpg'],
+  ]) assert.ok(skipped(await walk(fixture(tree))).includes(path.join(...tree[0].split('/'))), tree[0])
+})
+
+test('movies: a folder that cannot be read, or is too deep to see into, may hold another film', async () => {
+  const root = fixture(['Heat (1995)/heat.mkv', 'Heat (1995)/Deep/a/b/c/d/e.txt'])
+  assert.deepEqual(found(await walk(root)), [], 'too deep')
+
+  const dirent = (name, dir) => ({ name, isDirectory: () => dir, isFile: () => !dir })
+  const entries = [dirent('heat.mkv', false), dirent('Scans', true)]
+  const verdict = await detect.detectItem({
+    dir: path.join(root, 'Heat (1995)'), entries, subdirs: [entries[1]], readDir: async () => null,
+  })
+  assert.equal(verdict.kind, 'recurse')
+})

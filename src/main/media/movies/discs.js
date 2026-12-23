@@ -136,4 +136,19 @@ function filmInDiscs(dir, entries, listing) {
   return { kind: 'item', discs: discs.length, ripped }
 }
 
-module.exports = { readCandidates, filmInDiscs, isDiscFolder }
+// `filmBelow` for a whole folder, reading as it goes and stopping at the first
+// film: whether any of the folders in it holds one.
+async function filmInside(dir, subdirs, readDir, depth = 1) {
+  if (depth > DEEPEST) return null
+  let unread = false
+  for (const d of contentDirs(subdirs)) {
+    const child = path.join(dir, d.name)
+    const inside = await readDir(child)
+    const film = !inside ? null : holdsFilm(inside) || await filmInside(child, dirsOf(inside), readDir, depth + 1)
+    if (film) return true
+    unread ||= film === null
+  }
+  return unread ? null : false
+}
+
+module.exports = { filmInside, readCandidates, filmInDiscs, isDiscFolder }

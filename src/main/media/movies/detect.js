@@ -1,8 +1,8 @@
 const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
 const { sidecarsFor } = require('../../../shared/sidecars.mjs')
-const { isShelfOfFilms } = require('./shelf')
-const { readCandidates, filmInDiscs, isDiscFolder } = require('./discs')
+const { isShelfOfFilms, isNamedForFilm } = require('./shelf')
+const { filmInside, readCandidates, filmInDiscs, isDiscFolder } = require('./discs')
 const { partsAmong, companionsOfParts, unaccountedParts } = require('./parts')
 const { EXTRAS_RE, DISC_RIP_RE, videoFiles, contentDirs, VIDEO_EXTENSIONS } = require('../video')
 
@@ -35,20 +35,23 @@ function fieldsFromName(name) {
 // A folder of nothing but video files is one film — in parts, or beside its
 // extras — unless the files are plainly different films (see `shelf.js`).
 //
-// The awkward case is a folder holding both video files and real subfolders —
-// a genre shelf with one loose film left in it. Calling that one movie would
-// hide everything underneath it, so the walk continues and the loose files are
-// reported as strays instead.
+// The awkward case is a folder holding both video files and real subfolders. It
+// may be a genre shelf with one loose film left in it, and calling that one
+// movie would hide everything underneath it. So it is a film only when it is
+// named for one and no folder in it, a soundtrack or scans, holds another;
+// otherwise the walk continues and the loose files are reported as strays.
 async function detectItem({ dir, entries, subdirs, readDir }) {
   const name = path.basename(dir)
   if (EXTRAS_RE.test(name)) return { kind: 'skip', reason: 'extras folder' }
 
   const fields = fieldsFromName(name)
-  const shelves = contentDirs(subdirs)
   const films = videoFiles(entries)
+  const discRip = (subdirs ?? []).some(d => DISC_RIP_RE.test(d.name))
+  const ownFilm = discRip || (films.length > 0 &&
+    (fields.year || fields.imdbId || fields.tmdbId || isNamedForFilm(name, films.map(e => e.name))))
+  const holdsNoOther = async () => (await filmInside(dir, subdirs, readDir)) === false
 
-  if (shelves.length === 0) {
-    const discRip = (subdirs ?? []).some(d => DISC_RIP_RE.test(d.name))
+  if (contentDirs(subdirs).length === 0 || (ownFilm && await holdsNoOther())) {
     if (films.length > 0) {
       if (!discRip && isShelfOfFilms(name, films.map(e => e.name))) return { kind: 'recurse' }
       return { kind: 'item', fields }
