@@ -139,6 +139,10 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       rejection. *Verified* with an injected throw.
 - [ ] **`relocate` leaves the stored sidecar names stale**, so a second move without a rescan
       leaves subtitles behind. *Verified.*
+- [ ] **A name that merely starts with `..` counts as outside the library.** `isInsideRoot`
+      (`src/main/paths.js`) and `relativeWithin` (`src/main/session.js`) test `startsWith('..')`, so
+      a top-level `...And Justice for All.mkv` can be neither moved nor undone. Test for the `..`
+      segment itself, and keep refusing real climbs.
 - [ ] **Cached Audible searches and misses ignore the region.** *Verified:* a US miss answered a UK
       library.
 
