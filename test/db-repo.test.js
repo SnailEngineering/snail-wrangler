@@ -472,7 +472,9 @@ test('items: bulk approve takes everything offerable under the current filter', 
     ],
   })
 
-  assert.deepEqual(items.actionCounts(db, scanId, { filter: 'all' }), { fixable: 4, safe: 2, unselectedSafe: 2 })
+  assert.deepEqual(items.actionCounts(db, scanId, { filter: 'all' }), {
+    fixable: 4, safe: 2, unselectedSafe: 2, unselected: 4, selected: 0,
+  })
 
   assert.equal(items.approveMatching(db, scanId, { filter: 'all', mode: 'safe' }), 2)
   assert.deepEqual(items.listApproved(db, scanId), ['A/One', 'A/Two'], 'only the near-certain structural fixes')
@@ -578,5 +580,30 @@ test('scans: a scan still running at startup was cut off, and is marked cancelle
   assert.equal(scans.get(db, lookingUp).status, 'cancelled')
   assert.equal(scans.get(db, lookingUp).finishedAt, '2026-01-04T00:00:00.000Z')
   assert.equal(scans.settleInterrupted(db), 0, 'and there is nothing left to settle')
+  db.close()
+})
+
+test('items: each bulk button counts what pressing it would change', () => {
+  const db = fresh()
+  const { library, scanId } = seed(db)
+  const special = { issues: [{ code: 'special', severity: 'info', label: 's' }] }
+  items.insertMany(db, {
+    libraryId: library.id,
+    scanId,
+    items: [
+      fixable('A/One'), fixable('A/Two'), fixable('A/Special', special), fixable('B/Stood Down'),
+      item('A/Clean', { pending: false }), fixable('C/Elsewhere'),
+    ],
+  })
+  // Approved one at a time, which no bulk approve would have done.
+  items.setApprovedOne(db, scanId, 'A/Special', true)
+  const view = { filter: 'all', query: '/', searchFields: [], exclude: ['B/Stood Down'], neverBulk: ['special'] }
+
+  const before = items.actionCounts(db, scanId, view)
+  assert.equal(items.approveMatching(db, scanId, { ...view, mode: 'fixable' }), before.unselected)
+  const after = items.actionCounts(db, scanId, view)
+  assert.equal(after.unselected, 0)
+  assert.equal(items.approveMatching(db, scanId, { ...view, mode: 'clear' }), after.selected)
+  assert.equal(after.selected, 4)
   db.close()
 })

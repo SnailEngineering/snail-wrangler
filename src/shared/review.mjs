@@ -26,3 +26,21 @@ export function openingFilter(counts = {}) {
   if (counts.issues > 0) return 'issues'
   return counts.no_match > 0 ? 'no_match' : 'all'
 }
+
+const items = n => `${n.toLocaleString('en-US')} item${n === 1 ? '' : 's'}`
+
+// The two buttons that act on everything the filter and the search match, most
+// of which is not on screen. `actions` is null while the counts are for a
+// filter that has just been left: a number must be what the click would do.
+export function bulkButtons(actions, { filterLabel = 'All', search = '' } = {}) {
+  const within = `in “${filterLabel}”${search ? ` matching “${search}”` : ''}, including any further down the list`
+  const button = (verb, does, n) => ({
+    label: n > 0 ? `${verb} all matching (${n.toLocaleString('en-US')})` : `${verb} all matching`,
+    title: n > 0 ? `${does} ${items(n)} ${within}` : `Nothing to ${verb.toLowerCase()} here`,
+    disabled: !(n > 0),
+  })
+  return {
+    approve: button('Approve', 'Approves', actions?.unselected ?? 0),
+    unapprove: button('Unapprove', 'Unapproves', actions?.selected ?? 0),
+  }
+}

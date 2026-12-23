@@ -351,13 +351,19 @@ function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchF
     SELECT
       SUM(CASE WHEN ${FIXABLE} AND ${bulk} THEN 1 ELSE 0 END) AS fixable,
       SUM(CASE WHEN ${SAFE} AND ${bulk} THEN 1 ELSE 0 END) AS safe,
-      SUM(CASE WHEN ${SAFE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselectedSafe
+      SUM(CASE WHEN ${SAFE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselectedSafe,
+      SUM(CASE WHEN ${FIXABLE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselected
     FROM item WHERE scan_id = ? AND ${sql}${ex.sql}
   `).get(scanId, ...params, ...ex.params)
+  const selected = db.prepare(`SELECT count(*) AS n FROM item WHERE scan_id = ? AND approved = 1 AND ${sql}`)
+    .get(scanId, ...params).n
   return {
     fixable: row?.fixable ?? 0,
     safe: row?.safe ?? 0,
     unselectedSafe: row?.unselectedSafe ?? 0,
+    unselected: row?.unselected ?? 0,
+    // Clearing takes in everything selected here, whatever put it there.
+    selected,
   }
 }
 
