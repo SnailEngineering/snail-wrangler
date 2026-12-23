@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 687 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 692 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -126,7 +126,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       *Verified.* Write library-relative paths; keep reading every older log format. Fixed with it:
       lines appended after a legacy JSON-array log made the whole file unreadable, and an append
       after a torn line lost the first new event.
-- [ ] **A folder of loose films with no subfolders is detected as one film**
+- [x] **A folder of loose films with no subfolders is detected as one film**
       (`src/main/media/movies/detect.js`). *Verified* with `Action/` holding Heat and Ronin. Real
       multi-part films (cd1/cd2, part 1/part 2) must stay one item.
 - [x] **A case-only change to a parent folder reports `moved` and does nothing** on a
@@ -143,6 +143,10 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       (`src/main/paths.js`) and `relativeWithin` (`src/main/session.js`) test `startsWith('..')`, so
       a top-level `...And Justice for All.mkv` can be neither moved nor undone. Test for the `..`
       segment itself, and keep refusing real climbs.
+- [ ] **The parts of one film are separate items once loose films are filed**
+      (`src/main/media/movies/detect.js`, `filesIn`). *Verified:* `Heat (1995) cd1.avi` and
+      `Heat (1995) cd2.avi` both propose `Heat (1995)/Heat (1995).avi`. Preflight refuses the pair,
+      but approving one alone files it without the other.
 - [ ] **Cached Audible searches and misses ignore the region.** *Verified:* a US miss answered a UK
       library.
 

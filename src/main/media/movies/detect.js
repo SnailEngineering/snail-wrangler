@@ -1,6 +1,7 @@
 const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
 const { sidecarsFor } = require('../../../shared/sidecars.mjs')
+const { isShelfOfFilms } = require('./shelf')
 const { EXTRAS_RE, DISC_RIP_RE, videoFiles, contentDirs, VIDEO_EXTENSIONS } = require('../video')
 
 // What makes a folder a movie. The shared scanner walks the tree, guards the
@@ -24,6 +25,9 @@ function fieldsFromName(name) {
 
 // One folder, one verdict.
 //
+// A folder of nothing but video files is one film — in parts, or beside its
+// extras — unless the files are plainly different films (see `shelf.js`).
+//
 // The awkward case is a folder holding both video files and real subfolders —
 // a genre shelf with one loose film left in it. Calling that one movie would
 // hide everything underneath it, so the walk continues and the loose files are
@@ -37,10 +41,14 @@ async function detectItem({ dir, entries, subdirs }) {
   const films = videoFiles(entries)
 
   if (shelves.length === 0) {
-    if (films.length > 0) return { kind: 'item', fields }
+    const discRip = (subdirs ?? []).some(d => DISC_RIP_RE.test(d.name))
+    if (films.length > 0) {
+      if (!discRip && isShelfOfFilms(name, films.map(e => e.name))) return { kind: 'recurse' }
+      return { kind: 'item', fields }
+    }
     // A ripped disc has no video file of its own — the stream is inside
     // VIDEO_TS or BDMV, and this folder is still the movie.
-    if ((subdirs ?? []).some(d => DISC_RIP_RE.test(d.name))) return { kind: 'item', fields: { ...fields, discRip: true } }
+    if (discRip) return { kind: 'item', fields: { ...fields, discRip: true } }
     return { kind: 'skip', reason: 'no video files' }
   }
 

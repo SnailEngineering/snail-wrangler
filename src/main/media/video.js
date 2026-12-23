@@ -28,10 +28,11 @@ function isVideo(name) {
   return VIDEO_EXTENSIONS.has(path.extname(name).toLowerCase())
 }
 
-// The video files in a directory that are the work itself.
+// The video files in a directory that are the work itself. `._Heat.mkv` is the
+// resource fork macOS leaves beside `Heat.mkv` on a NAS, not a second film.
 function videoFiles(entries) {
   return (entries ?? []).filter(
-    e => e.isFile() && isVideo(e.name) && !NOT_THE_WORK_RE.test(path.parse(e.name).name)
+    e => e.isFile() && isVideo(e.name) && !e.name.startsWith('._') && !NOT_THE_WORK_RE.test(path.parse(e.name).name)
   )
 }
 
