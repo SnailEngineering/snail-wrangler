@@ -105,6 +105,67 @@ quietly bring the bug back.
 
 ---
 
+## Second review (22 Dec 2026)
+
+Found after the pre-release review below was fully ticked. Items marked *verified* were reproduced
+against temp fixtures. Work top to bottom; every bug fix lands with a regression test.
+
+### Bugs, in order
+
+- [ ] **Sidecar matching is a bare name prefix** (`src/shared/sidecars.mjs`, `sidecarsFor` and the
+      `startsWith` in `fileMoves`). *Verified:* filing `Alien.mkv` also moved `Aliens.mkv`, as
+      `Alien (1979)s.mkv`. Same for `S01E1`/`S01E10` and `Track 1`/`Track 10`. A companion must
+      never be another primary media file, nor belong to a longer-named one beside it.
+- [ ] **A rescan inflates confidence** (`src/main/ipc.js`, `matchScore = cached ? 1 : 0`).
+      *Verified:* a 0.55 match came back as 0.95 and was counted by "Select safe fixes". Carry the
+      original score with the carried metadata.
+- [ ] **Scanning an unmounted or unreadable root stores an empty scan.** *Verified:* the library
+      reads "Clean" with 0 items and its approvals are gone. Refuse before anything is stored, and
+      treat a root that fails during the walk the same way.
+- [ ] **`moves.log` holds absolute paths**, so undo refuses everything once the mount path changes.
+      *Verified.* Write library-relative paths; keep reading every older log format.
+- [ ] **A folder of loose films with no subfolders is detected as one film**
+      (`src/main/media/movies/detect.js`). *Verified* with `Action/` holding Heat and Ronin. Real
+      multi-part films (cd1/cd2, part 1/part 2) must stay one item.
+- [ ] **A case-only change to a parent folder reports `moved` and does nothing** on a
+      case-insensitive volume. *Verified* on APFS with `brandon sanderson/Book`. Undo has to work too.
+- [ ] **`src/main/http.js`: a response dropped mid-body never settles, and a multi-byte character
+      split across chunks is corrupted.** Both *verified*.
+- [ ] **Enrichment and scan progress is not filtered by library** in `App.jsx`: another library's
+      progress and "stopped early" notice show on the open one. *Verified* by injecting events.
+- [ ] **An exception during enrichment leaves the library "Scanning…"** with an unhandled
+      rejection. *Verified* with an injected throw.
+- [ ] **`relocate` leaves the stored sidecar names stale**, so a second move without a rescan
+      leaves subtitles behind. *Verified.*
+- [ ] **Cached Audible searches and misses ignore the region.** *Verified:* a US miss answered a UK
+      library.
+
+### UX
+
+- [ ] "Approve all visible" / "Clear visible" act on the whole filter, not what is loaded. Say so,
+      with the count
+- [ ] The confirm dialog lists only the first 40 moves; make all of them reviewable
+- [ ] Undo, drawer search and apply do not catch errors and can stay busy for good
+- [ ] Show the library's name on the review screen; move Export and Clear out of the crowded header
+- [ ] An approved card's button says "Skip" in red; show it as approved, with a way to undo that
+- [ ] Let other libraries be used while one is being walked or having its tags read
+- [ ] Warn before quitting during a move or an undo
+
+### Engineering and longer term
+
+- [ ] CI: tests and a renderer build on macOS, Windows and Linux
+- [ ] Renderer/end-to-end coverage: scan, approve, move, undo, on temp fixtures
+- [ ] Reconcile moves left `planned` by a crash
+- [ ] Remember which duplicate copy was chosen; keep the "Edited" mark across a rescan
+- [ ] "Ignore this item", remembered across scans
+- [ ] Split `src/main/ipc.js` by concern, with no behaviour change
+- [ ] One TMDB key shared by movie and TV libraries
+
+Needs the owner, so not for an unattended session: signing and notarization, anything in Phase 10
+that needs another machine, media-server integration, update notices, dependency majors, releases.
+
+---
+
 ## Pre-release review (Dec 2026)
 
 A read of the whole app before signed installs: main process, IPC, every media type, the renderer,
