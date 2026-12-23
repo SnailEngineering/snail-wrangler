@@ -2501,3 +2501,14 @@ test('ipc: a partial scan carries nothing over from a system folder', async () =
   assert.deepEqual(items.map(i => i.relativePath), [path.join('New', 'Elantris [B002UZJGYY]')])
   db.close()
 })
+
+test('ipc: a dropped folder whose name starts with dots is scanned, not called hidden', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const rel = path.join('...And Justice', 'Elantris [B002UZJGYY]')
+  made.add(rel, book('B002UZJGYY', 'Elantris', 'Brandon Sanderson'))
+
+  const next = await invoke('library:scan-folder', made.library.id, path.join(made.root, '...And Justice'))
+  assert.ok((await settled(invoke, next.scanId)).some(i => i.relativePath === rel))
+  db.close()
+})

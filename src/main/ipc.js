@@ -14,7 +14,7 @@ const mediaTypes = require('./media')
 const templates = require('./templates')
 const { csvTable } = require('./csv')
 const { createDiskWork } = require('./disk-work')
-const { isSystemFolder, systemFolderIn } = require('./ignored')
+const { isHidden, isSystemFolder, systemFolderIn } = require('./ignored')
 const cacheRepo = require('./db/repo/cache')
 const scansRepo = require('./db/repo/scans')
 const itemsRepo = require('./db/repo/items')
@@ -275,8 +275,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     const handle = fs.opendirSync(dir)
     try {
       for (let e = handle.readSync(); e; e = handle.readSync()) {
-        const hidden = e.name.startsWith('.') && !e.name.startsWith('..')
-        if (!hidden && !(e.isDirectory() && isSystemFolder(e.name))) return true
+        if (!isHidden(e.name) && !(e.isDirectory() && isSystemFolder(e.name))) return true
       }
       return false
     } finally {
@@ -609,7 +608,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     }
 
     const top = rel.split(path.sep)[0]
-    if (top.startsWith('.')) throw new Error(`${top} is hidden, and a scan never looks inside hidden folders.`)
+    if (isHidden(top)) throw new Error(`${top} is hidden, and a scan never looks inside hidden folders.`)
     if (isSystemFolder(top)) throw new Error(`${top} belongs to the NAS or the operating system, and a scan never looks inside it.`)
     let stat = null
     try { stat = fs.statSync(path.join(root, top)) } catch {}

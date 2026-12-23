@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 774 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 777 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -168,9 +168,10 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       `@Recycle` or `$RECYCLE.BIN` was an item. `src/main/ignored.js` is now the one list, for the
       scan and preflight; the executor and undo still see everything. A harmless nested folder
       beside discs (`Scans/Covers/`) no longer splits a film either.
-- [ ] **A track whose name starts with dots is never scanned** (`src/main/media/music/detect.js`,
-      `audioFiles`). Every dot-leading file is skipped as hidden, so `...And Justice for All.flac`
-      is neither listed nor reported. *From reading the code.* Skip `._` files and real dot-files only.
+- [x] **Names that start with dots are never scanned**, folders as well as tracks
+      (`src/main/scanner.js`, `audioFiles`). Every dot-leading name was skipped as hidden, so
+      `...And Justice for All.flac`, and a whole album or film folder of that name, was neither listed
+      nor reported. One leading dot is hidden; two or more is a title. `._` files stay ignored.
 - [ ] **A film beside an ordinary subfolder is reported as loose**
       (`src/main/media/movies/detect.js`, `detectItem`). *Verified:* `Heat (1995)/heat.mkv` with
       `Heat (1995)/Soundtrack/01.mp3` gives no item. Any folder that is not an extras folder by name

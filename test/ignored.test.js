@@ -6,7 +6,7 @@ const path = require('node:path')
 
 const { scan } = require('../src/main/scanner')
 const mediaTypes = require('../src/main/media')
-const { isIgnoredFolder } = require('../src/main/ignored')
+const { isIgnoredFolder, isHidden } = require('../src/main/ignored')
 const { preflight } = require('../src/main/preflight')
 const { pruneEmptyAncestors } = require('../src/main/executor')
 
@@ -34,8 +34,9 @@ test('ignored: system folders by their whole name, and nothing that resembles on
   ]) assert.equal(isIgnoredFolder(name), true, name)
   for (const name of [
     'Recycle', 'recycle', '#recycled', '@eaDir 2', 'Lost+Found', 'Lost + Found', 'System Volume', '#1 Record',
-    '$ (1971)',
+    '...And Justice for All', '..', '$ (1971)',
   ]) assert.equal(isIgnoredFolder(name), false, name)
+  assert.equal(isHidden('._Heat.mkv'), true)
 })
 
 test('ignored: a Synology index beside or inside an item leaves it whole, for every type', async () => {
@@ -55,6 +56,13 @@ test('ignored: nothing in a recycle bin or a snapshot is an item, for any type',
     const tree = ['#recycle', '@Recycle', '$RECYCLE.BIN', '#snapshot'].map(bin => `${bin}/Some One/Thing/${name}`)
     assert.deepEqual(await found(id, [...tree, `Real/Thing/${name}`]).then(r => r.items.length), 1, id)
   }
+})
+
+test('ignored: an item in a folder whose name starts with several dots is found', async () => {
+  assert.deepEqual((await found('movies', ['...And Justice for All (1979)/x.mkv'])).items, ['...And Justice for All (1979)'])
+  assert.deepEqual((await found('music', ['Metallica/...And Justice for All/01 - Blackened.flac'])).items,
+    ['Metallica/...And Justice for All/01 - Blackened.flac'])
+  assert.deepEqual((await found('movies', ['.hidden/x.mkv'])).items, [])
 })
 
 test('ignored: preflight reads a folder as the scan does', () => {

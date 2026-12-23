@@ -18,7 +18,11 @@ const SYSTEM_FOLDERS = new Set([
 // `lost+found` is made in lower case, always; an album need not be.
 const isSystemFolder = name => name === 'lost+found' || SYSTEM_FOLDERS.has(name.toLowerCase())
 
-const isIgnoredFolder = name => name.startsWith('.') || isSystemFolder(name)
+// `.DS_Store`, `._Heat.mkv`, `.Trashes`. More than one dot is a title:
+// `...And Justice for All`.
+const isHidden = name => name.startsWith('.') && !name.startsWith('..')
+
+const isIgnoredFolder = name => isHidden(name) || isSystemFolder(name)
 
 // Whether a path relative to a library's root is, or is inside, a system folder.
 // Answers that folder's name. A scan stored before these were ignored may hold
@@ -30,4 +34,4 @@ const systemFolderIn = rel => rel.split(path.sep).find(isSystemFolder) ?? null
 // see what is really there before it calls a folder empty.
 const visible = entries => entries.filter(e => !(e.isDirectory() && isIgnoredFolder(e.name)))
 
-module.exports = { isSystemFolder, isIgnoredFolder, systemFolderIn, visible }
+module.exports = { isSystemFolder, isHidden, isIgnoredFolder, systemFolderIn, visible }
