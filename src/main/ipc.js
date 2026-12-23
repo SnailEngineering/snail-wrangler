@@ -1104,6 +1104,7 @@ function registerHandlers(windowFor, db) {
       // Whether this type may rename files at all. Preflight refuses one that
       // may not; the executor refuses it again.
       capabilities: type.capabilities ?? {},
+      leftBehind: type.leftBehind,
       isItem: p => !!itemsRepo.getByRelPath(db, scanId, path.relative(libraryPath, p)),
     })
     const passing = approved.filter((_, i) => checks[i].ok).map(asRecorded)

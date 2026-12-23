@@ -2,6 +2,7 @@
 // real library actually contains instead.
 //
 const { VIDEO_EXTENSION_RE, unseparate, stripNoise, tidy } = require('../release-noise')
+const { partOf } = require('../../../shared/sidecars.mjs')
 
 // Scene releases carry more punctuation than title —
 // `The.Matrix.1999.2160p.UHD.BluRay.x265-TERMINAL` — and the parts that matter
@@ -90,7 +91,16 @@ function stripReleaseGroup(s) {
 // from. Everything is optional: a folder with nothing but a title parses to a
 // title and nulls, which is a real arrangement rather than a failure.
 function parseMovieFolder(name) {
-  let rest = String(name ?? '').trim().replace(VIDEO_EXTENSION_RE, '')
+  const given = String(name ?? '').trim()
+  let rest = given.replace(VIDEO_EXTENSION_RE, '')
+
+  // Which disc a *file* is says nothing about the film. "Part 1" is left: it is
+  // in the titles of films.
+  if (rest !== given) {
+    const part = partOf(rest)
+    // Nor is a name that is only the marker left with no title at all.
+    if (part && part.word !== 'part' && part.base) rest = part.base
+  }
 
   const imdb = rest.match(IMDB_RE)
   const imdbId = imdb ? imdb[1].toLowerCase() : null

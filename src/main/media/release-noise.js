@@ -6,6 +6,8 @@
 // lives in one place. A type strips it after taking out whatever identifies
 // the work: a year for a film, a season and episode for a television one.
 
+const { VIDEO_EXTENSION_RE } = require('../../shared/sidecars.mjs')
+
 // Everything that describes the file rather than what is in it. Order does not
 // matter; each is removed wherever it appears.
 const NOISE = [
@@ -23,8 +25,6 @@ const NOISE = [
   /\b(?:amzn|nf|dsnp|hmax|atvp|hulu|pcok|stan|crav|iP)\b/,  // the service it came from
   /\b(?:yts(?:\.(?:mx|ag|lt))?|yify|rarbg|ettv|eztv|fgt|evo|sparks|amiable|geckos|ntb|cmrg|ntg|flux|successfulcrab)\b/i,
 ]
-
-const VIDEO_EXTENSION_RE = /\.(mkv|mp4|avi|m4v|mov|wmv|flv|webm|mpg|mpeg|m2ts|ts|iso|divx|vob)$/i
 
 // Scene names use dots or underscores where a title has spaces. Converting
 // unconditionally would take "S.W.A.T." apart, so it happens only when the

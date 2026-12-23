@@ -2,6 +2,7 @@ const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
 const { sidecarsFor } = require('../../../shared/sidecars.mjs')
 const { isShelfOfFilms } = require('./shelf')
+const { partsAmong, companionsOfParts, unaccountedParts } = require('./parts')
 const { EXTRAS_RE, DISC_RIP_RE, videoFiles, contentDirs, VIDEO_EXTENSIONS } = require('../video')
 
 // What makes a folder a movie. The shared scanner walks the tree, guards the
@@ -61,27 +62,34 @@ async function detectItem({ dir, entries, subdirs }) {
 // named after them — which is the one thing this app does not do unless asked.
 // So it is a per-library setting: off, a loose film is reported and left
 // alone; on, it becomes an item with a proposal like any other.
+//
+// A film in parts is one item, the first part, and the rest travel with it.
 function filesIn({ entries, options = {} }) {
   const films = videoFiles(entries)
   const names = films.map(e => e.name)
-  return films.map(e => (
-    options.foldFlatFiles
-      ? {
-          name: e.name,
-          kind: 'item',
-          // The subtitles, .nfo and artwork beside it, which have to travel
-          // with it: a media server matched them by name.
-          fields: { ...fieldsFromName(e.name), sidecars: sidecarsFor(e.name, entries, names) },
-        }
-      : {
-          name: e.name,
-          kind: 'skip',
-          reason: 'loose video file — not in a folder of its own',
-        }
-  ))
+  if (!options.foldFlatFiles) {
+    return names.map(name => ({ name, kind: 'skip', reason: 'loose video file — not in a folder of its own' }))
+  }
+
+  const parts = partsAmong(names)
+  return names.flatMap(name => {
+    const verdict = parts.get(name)
+    if (verdict?.reason) return [{ name, kind: 'skip', reason: verdict.reason }]
+    if (verdict && verdict.names[0] !== name) return []
+    // The subtitles, .nfo and artwork beside it, which have to travel with it:
+    // a media server matched them by name.
+    const sidecars = verdict ? companionsOfParts(verdict.names, entries, names) : sidecarsFor(name, entries, names)
+    return [{ name, kind: 'item', fields: { ...fieldsFromName(name), sidecars } }]
+  })
+}
+
+// Preflight's last look at a loose film: whether the disk holds a part of it
+// that would be left behind.
+function leftBehind({ name, sidecars, entries }) {
+  return unaccountedParts(name, sidecars ?? [], videoFiles(entries).map(e => e.name))
 }
 
 module.exports = {
-  detectItem, looksLikeItemFolder, filesIn, fieldsFromName,
+  detectItem, looksLikeItemFolder, filesIn, leftBehind, fieldsFromName,
   VIDEO_EXTENSIONS, EXTRAS_RE, DISC_RIP_RE,
 }

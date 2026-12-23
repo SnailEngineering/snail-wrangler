@@ -2213,3 +2213,95 @@ test('ipc: a write that fails once loses nothing that was held', async t => {
   assert.ok((await invoke('items:page', scanId, { filter: 'all' })).items.every(i => i.metadata && !i.pending))
   db.close()
 })
+
+// --- a film in parts ----------------------------------------------------------
+
+async function heatInParts(invoke, db) {
+  require('../src/main/db/repo/cache').forProvider(db, 'tmdb').setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', imdbId: null, title: 'Heat', originalTitle: 'Heat', year: '1995', directors: [], coverUrl: null, source: 'tmdb' },
+    matchScore: 1,
+  })
+  return movieLibrary(invoke, db, {
+    tree: ['Heat (1995) cd1.avi', 'Heat (1995) cd1.srt', 'Heat (1995) cd2.avi', 'Heat (1995) cd2.srt', 'Heat (1995).nfo'],
+    options: { foldFlatFiles: true },
+  })
+}
+
+test('ipc: a film in parts is filed, filed again and put back whole', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, items } = await heatInParts(invoke, db)
+  const before = fs.readdirSync(root).sort()
+  const only = async () => {
+    const all = (await invoke('items:page', scanId, { filter: 'all' })).items
+    assert.equal(all.length, 1)
+    return all[0]
+  }
+  const named = year => ['- cd1.avi', '- cd1.srt', '- cd2.avi', '- cd2.srt'].map(end => `Heat (${year}) ${end}`).concat(`Heat (${year}).nfo`)
+  assert.equal(items[0].proposedRelativePath, path.join('Heat (1995)', 'Heat (1995) - cd1.avi'))
+
+  const first = await moveOne(invoke, scanId, (await only()).path)
+  assert.deepEqual(first.results.map(r => r.status), ['moved'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Heat (1995)')).sort(), named('1995'))
+
+  await invoke('proposals:rebuild', { scanId, itemPath: (await only()).path, overrides: { year: '1996' } })
+  const second = await moveOne(invoke, scanId, (await only()).path)
+  assert.deepEqual(second.results.map(r => r.status), ['moved'], second.results[0].reason)
+  assert.deepEqual(fs.readdirSync(root).sort(), ['Heat (1996)', 'moves.log'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Heat (1996)')).sort(), named('1996'))
+
+  for (const { batchId } of [second, first]) {
+    assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  }
+  assert.deepEqual(fs.readdirSync(root).sort(), [...before, 'moves.log'])
+
+  db.close()
+})
+
+test('ipc: a filed film in parts is one correctly filed folder to the next scan', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await heatInParts(invoke, db)
+  await moveOne(invoke, scanId, items[0].path)
+  const again = await settled(invoke, (await invoke('library:scan', library.id)).scanId)
+  assert.deepEqual(again.map(i => [i.relativePath, i.kind, i.changed, i.issues]), [['Heat (1995)', 'folder', false, []]])
+  db.close()
+})
+
+test('ipc: a scan stored with each part as its own film cannot file one without the other', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, items } = await heatInParts(invoke, db)
+  db.prepare("UPDATE item SET extra = '{}', proposed_rel_path = ? WHERE scan_id = ?")
+    .run(path.join('Heat (1995)', 'Heat (1995).avi'), scanId)
+  const { results } = await moveOne(invoke, scanId, items[0].path)
+  assert.equal(results[0].status, 'error')
+  assert.match(results[0].reason, /cd2\.avi is another part of this film/)
+  assert.ok(fs.existsSync(path.join(root, 'Heat (1995) cd1.avi')))
+  db.close()
+})
+
+test('ipc: a part that arrives, or goes, after the scan stops the move', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, items } = await heatInParts(invoke, db)
+  const third = path.join(root, 'Heat (1995) cd3.avi')
+  fs.writeFileSync(third, 'video')
+  assert.match((await moveOne(invoke, scanId, items[0].path)).results[0].reason, /cd3\.avi is another part/)
+  fs.rmSync(third)
+  fs.rmSync(path.join(root, 'Heat (1995) cd2.avi'))
+  assert.match((await moveOne(invoke, scanId, items[0].path)).results[0].reason, /not all beside it/)
+  assert.ok(fs.existsSync(path.join(root, 'Heat (1995) cd1.avi')))
+  db.close()
+})
+
+test('ipc: two companions that would be renamed onto one name stop the move', async () => {
+  const { db, invoke } = harness()
+  require('../src/main/db/repo/cache').forProvider(db, 'tmdb').setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', title: 'Heat', year: '1995', directors: [], source: 'tmdb' },
+    matchScore: 1,
+  })
+  const tree = ['Heat.1995.cd1.avi', 'Heat 1995 cd2.avi', 'Heat.1995.nfo', 'Heat 1995.nfo']
+  const { scanId, root, items } = await movieLibrary(invoke, db, { tree, options: { foldFlatFiles: true } })
+  const [{ status, reason }] = (await moveOne(invoke, scanId, items[0].path)).results
+  assert.equal(status, 'error')
+  assert.match(reason, /two files would both be renamed to Heat \(1995\)\.nfo/)
+  assert.deepEqual(tree.filter(name => !fs.existsSync(path.join(root, name))), [])
+  db.close()
+})

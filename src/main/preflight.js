@@ -140,7 +140,7 @@ function checkFolder(from, to, { libraryPath, sources, isItemFolder }) {
 // an item. For a folder that would mean nesting a book inside a book; for a
 // file it is the entire point — a loose film is being filed into the folder
 // that becomes its item.
-function checkFile(proposal, from, to, { libraryPath, capabilities, isItem }) {
+function checkFile(proposal, from, to, { libraryPath, capabilities, isItem, leftBehind, entriesOf }) {
   // The first of the two places `capabilities.renamesFiles` is enforced. The
   // executor asserts it again, so neither a stale renderer nor a future caller
   // can rename a file for a type that has not declared it.
@@ -168,15 +168,31 @@ function checkFile(proposal, from, to, { libraryPath, capabilities, isItem }) {
   // lists the old ones. `fileMoves` would pass over them, and the film would
   // leave its subtitles behind.
   const stem = stemOf(path.basename(from))
-  const renamed = (proposal.sidecars ?? []).find(name => name && !name.startsWith(stem))
+  const moves = fileMoves({ from, to, sidecars: proposal.sidecars })
+  const moving = new Set(moves.map(move => path.basename(move.from)))
+  const renamed = (proposal.sidecars ?? []).find(name => name && !moving.has(name) && !name.startsWith(stem))
   if (renamed) {
     return { ok: false, reason: `${renamed} was renamed since the scan — re-scan before moving this` }
   }
 
+  // Something beside it that is part of the same item and not in the set. What
+  // that could be is the media type's answer; the scan may predate it.
+  const entries = leftBehind ? entriesOf(path.dirname(from)) : []
+  if (!entries) return { ok: false, reason: 'the folder it is in could not be read' }
+  const missed = leftBehind?.({ name: path.basename(from), sidecars: proposal.sidecars ?? [], entries })
+  if (missed) return { ok: false, reason: missed }
+
   // Every rename the set implies, not just the video's: a companion whose
   // destination is taken would fail halfway through and be rolled back, which
   // is a worse way to find out.
-  for (const move of fileMoves({ from, to, sidecars: proposal.sidecars })) {
+  const taken = new Set()
+  for (const move of moves) {
+    // "Heat.1995.nfo" and "Heat 1995.nfo" beside a film in parts would both be
+    // renamed to one name.
+    if (taken.has(fold(move.to))) {
+      return { ok: false, reason: `two files would both be renamed to ${path.basename(move.to)}` }
+    }
+    taken.add(fold(move.to))
     // A subtitle's name is the film's plus its language and flags, so it can
     // be the one that does not fit.
     const overlong = overlongName(move.to, libraryPath)
@@ -218,7 +234,7 @@ const tooLong = name => ({
   reason: `name is too long for the filesystem (${Buffer.byteLength(name, 'utf8')} bytes, the limit is ${MAX_NAME_BYTES}): ${name.slice(0, 60)}…`,
 })
 
-function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem } = {}) {
+function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind } = {}) {
   if (typeof looksLikeItemFolder !== 'function') {
     // Not a default: without it the nesting guard below would quietly pass
     // everything, which is the one failure mode that puts a book inside
@@ -229,6 +245,17 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     return approved.map(() => ({ ok: false, reason: 'no library path in session' }))
   }
   const isItemFolder = itemFolderTest(looksLikeItemFolder)
+  // Read once each: a flat library has every film in one folder. Nothing moves
+  // until the whole batch has been checked.
+  const listings = new Map()
+  const entriesOf = dir => {
+    if (!listings.has(dir)) {
+      let entries = null
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { /* refused by the caller */ }
+      listings.set(dir, entries)
+    }
+    return listings.get(dir)
+  }
   const byTrustedPath = new Map((trusted?.items ?? []).map(i => [i.path, i]))
   const destCounts = new Map()
   const sources = new Set()
@@ -259,7 +286,7 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     // What an item *is* decides which checks apply. The kind comes from the
     // scan, not from the caller's say-so about a path.
     return known.kind === 'file'
-      ? checkFile(known, from, to, { libraryPath, capabilities, isItem })
+      ? checkFile(known, from, to, { libraryPath, capabilities, isItem, leftBehind, entriesOf })
       : checkFolder(from, to, { libraryPath, sources, isItemFolder })
   })
 }
