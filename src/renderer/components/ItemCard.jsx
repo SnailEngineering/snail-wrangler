@@ -156,14 +156,16 @@ export default function ItemCard({
           </span>
         )}
         {state === 'unfixable' && <span className="no-fix-note">No fix found</span>}
-        {canFix && (
+        {/* An approval can outlive the offer — a second copy turns up behind it
+            — and it is still in the batch, so it must still be undoable. */}
+        {(canFix || approved) && (
           <>
+            {approved && <span className="approved-note">✓ Approved</span>}
             <button
-              className={`card-action-btn ${approved ? 'btn-skip' : 'btn-approve'}`}
+              className={`card-action-btn ${approved ? 'btn-unapprove' : 'btn-approve'}`}
               onClick={onToggle}
-              aria-pressed={approved}
             >
-              {approved ? 'Skip' : 'Approve'}
+              {approved ? 'Unapprove' : 'Approve'}
             </button>
             <span className="confidence-line" title="How certain the match was">
               {Math.round((confidence ?? 0) * 100)}% match

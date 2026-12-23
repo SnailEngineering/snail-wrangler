@@ -437,8 +437,9 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .card-action-btn.btn-approve { border: 1px solid var(--success); color: var(--success); background: transparent; }
 .card-action-btn.btn-approve:hover { background: var(--success); color: var(--on-success); }
-.card-action-btn.btn-skip    { border: 1px solid var(--danger); color: var(--danger); background: transparent; }
-.card-action-btn.btn-skip:hover    { background: var(--danger); color: var(--on-primary); }
+.card-action-btn.btn-unapprove { border: 1px solid var(--border); color: var(--text-muted); background: transparent; }
+.card-action-btn.btn-unapprove:hover { border-color: var(--text-muted); color: var(--text); }
+.approved-note { font-size: 0.8rem; color: var(--success); font-weight: 600; white-space: nowrap; }
 
 /* --- Edit drawer field validation --- */
 .drawer-grid label.field-error input { border-color: var(--danger); }

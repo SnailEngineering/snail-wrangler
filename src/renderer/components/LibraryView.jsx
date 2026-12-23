@@ -267,7 +267,7 @@ export default function LibraryView({
     onLoadMore: loadMore,
     onJumpToStart: jumpToStart,
     onJumpToEnd: jumpToEnd,
-    onApprove: item => { if (canFix(item)) toggle(item) },
+    onApprove: item => { if (canFix(item) || item.approved) toggle(item) },
     onEdit: item => { if (!item.pending) setEditingPath(item.path) },
     onSearchFocus: () => searchRef.current?.focus(),
     resetKey: `${activeFilter}|${search}|${scanId}`,

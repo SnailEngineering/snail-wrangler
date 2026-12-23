@@ -174,7 +174,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 - [x] The confirm dialog lists only the first 40 moves; make all of them reviewable
 - [x] Undo, drawer search and apply do not catch errors and can stay busy for good
 - [ ] Show the library's name on the review screen; move Export and Clear out of the crowded header
-- [ ] An approved card's button says "Skip" in red; show it as approved, with a way to undo that
+- [x] An approved card's button says "Skip" in red; show it as approved, with a way to undo that
 - [ ] Let other libraries be used while one is being walked or having its tags read
 - [x] Warn before quitting during a move or an undo
 
