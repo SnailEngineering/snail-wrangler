@@ -980,6 +980,11 @@ function registerHandlers(windowFor, db) {
     }
   }
 
+  // What a file item's companions are called once it has moved, from the
+  // renames that were actually made. Undefined for a folder, which has none.
+  const companionNames = (primary, paths) =>
+    paths?.filter(p => p !== primary).map(p => path.basename(p)).sort()
+
   // Which row an undo is about. moves.log spells a path as it was when the
   // move ran, and a folder above it may have been re-cased since, taking the
   // row with it. Only a row with nothing else at its path can be that one: on a
@@ -1071,7 +1076,11 @@ function registerHandlers(windowFor, db) {
           db, scanId,
           path.relative(libraryPath, result.from),
           path.relative(libraryPath, result.to),
-          { name: path.basename(result.to) }
+          {
+            name: path.basename(result.to),
+            // Only a file move reports the files it renamed.
+            sidecars: companionNames(result.to, result.files?.map(m => m.to)),
+          }
         )
       }
       recaseSiblings(scanId, libraryPath, results.filter(r => r.status === 'moved'))
@@ -1217,6 +1226,7 @@ function registerHandlers(windowFor, db) {
               // The book is back where it started, so whatever was wrong with
               // its location is wrong again. A rescan re-derives the detail.
               issues: [itemsRepo.STALE],
+              sidecars: companionNames(r.undoTo, r.entry.kind === 'file' ? r.files.map(f => f.undoTo) : undefined),
             }
           )
         }

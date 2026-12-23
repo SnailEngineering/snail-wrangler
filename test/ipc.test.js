@@ -1797,6 +1797,43 @@ async function moveOne(invoke, scanId, itemPath) {
   return invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
 }
 
+test('ipc: a film moved twice without a rescan keeps its subtitles, and so does the undo', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, byTitle } = await movieLibrary(invoke, db, {
+    tree: ['Inception.2010.mkv', 'Inception.2010.en.srt'], options: { foldFlatFiles: true },
+  })
+  const only = async () => (await invoke('items:page', scanId, { filter: 'all' })).items[0]
+  const first = await moveOne(invoke, scanId, byTitle('Inception').path)
+  assert.deepEqual((await only()).sidecars, ['Inception (2010).en.srt'])
+
+  await invoke('proposals:rebuild', { scanId, itemPath: (await only()).path, overrides: { year: '2011' } })
+  const second = await moveOne(invoke, scanId, (await only()).path)
+  assert.deepEqual(second.results.map(r => r.status), ['moved'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Inception (2011)')).sort(),
+    ['Inception (2011).en.srt', 'Inception (2011).mkv'])
+  assert.ok(!fs.existsSync(path.join(root, 'Inception (2010)')), 'nothing was left behind')
+
+  for (const { batchId } of [second, first]) {
+    assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  }
+  assert.deepEqual((await only()).sidecars, ['Inception.2010.en.srt'])
+  assert.deepEqual(fs.readdirSync(root).sort(), ['Inception.2010.en.srt', 'Inception.2010.mkv', 'moves.log'])
+  db.close()
+})
+
+test('ipc: a folder item is given no companion list by a move or its undo', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('Books', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+  ])
+  const only = async () => (await invoke('items:page', scanId, { filter: 'all' })).items[0]
+  const { batchId } = await moveOne(invoke, scanId, items[0].path)
+  assert.ok(!('sidecars' in await only()))
+  await invoke('history:undo', library.id, batchId)
+  assert.ok(!('sidecars' in await only()))
+  db.close()
+})
+
 test('ipc: a film whose name starts with dots can be moved and put back', async () => {
   const { db, invoke } = harness()
   require('../src/main/db/repo/cache').forProvider(db, 'tmdb').setBySearch('And Justice for All', '1979', {

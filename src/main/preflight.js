@@ -1,7 +1,7 @@
 const fs = require('fs')
 const path = require('path')
 const { isInsideRoot } = require('./paths')
-const { fileMoves } = require('../shared/sidecars.mjs')
+const { fileMoves, stemOf } = require('../shared/sidecars.mjs')
 
 // Validate a batch of proposed moves against the saved scan and disk state
 // before any fs op runs. Returns results parallel to the input: passing items
@@ -162,6 +162,15 @@ function checkFile(proposal, from, to, { libraryPath, capabilities, isItem }) {
     if (fs.existsSync(ancestor) && !fs.statSync(ancestor).isDirectory()) {
       return { ok: false, reason: 'a file blocks the destination path' }
     }
+  }
+
+  // A scan stored before relocated items kept their companions' new names still
+  // lists the old ones. `fileMoves` would pass over them, and the film would
+  // leave its subtitles behind.
+  const stem = stemOf(path.basename(from))
+  const renamed = (proposal.sidecars ?? []).find(name => name && !name.startsWith(stem))
+  if (renamed) {
+    return { ok: false, reason: `${renamed} was renamed since the scan — re-scan before moving this` }
   }
 
   // Every rename the set implies, not just the video's: a companion whose

@@ -419,3 +419,15 @@ test('preflight: a subtitle whose longer name would not fit refuses the whole se
   assert.equal(out[0].ok, false)
   assert.match(out[0].reason, /too long/)
 })
+
+test('preflight: companions stored under names they no longer have stop the move', () => {
+  const root = tmpRoot()
+  file(path.join(root, 'Inception (2010)', 'Inception (2010).mkv'))
+  file(path.join(root, 'Inception (2010)', 'Inception (2010).srt'))
+  const { approved, trusted } = fileMove(
+    root, 'Inception (2010)/Inception (2010).mkv', 'Inception/Inception.mkv', ['Inception.2010.srt']
+  )
+  const [out] = filePreflight(approved, trusted, root)
+  assert.equal(out.ok, false)
+  assert.match(out.reason, /re-scan/)
+})

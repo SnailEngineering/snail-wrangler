@@ -192,9 +192,13 @@ function applyEdit(db, scanId, relPath, patch) {
 // proposal, and whatever was wrong with its old location no longer applies.
 // `issues` lets the caller say what replaces them — an undo puts the book back
 // where it started, so its problems come back with it.
-function relocate(db, scanId, fromRel, toRel, { name, issues = [] } = {}) {
+//
+// `sidecars` is what a file item's companions are called now: they were
+// renamed with it, and a second move finds them by the names stored here.
+// Left out, as it is for a folder, the stored names stay as they are.
+function relocate(db, scanId, fromRel, toRel, { name, issues = [], sidecars } = {}) {
   return transaction(db, () => {
-    const found = db.prepare('SELECT id FROM item WHERE scan_id = ? AND rel_path = ?').get(scanId, fromRel)
+    const found = db.prepare('SELECT id, extra FROM item WHERE scan_id = ? AND rel_path = ?').get(scanId, fromRel)
     if (!found) return null
     // external_id is deliberately untouched: moving a folder changes where the
     // book is, not which book it is.
@@ -204,6 +208,10 @@ function relocate(db, scanId, fromRel, toRel, { name, issues = [] } = {}) {
         proposed_rel_path = NULL, diff = NULL, structural = 0, cosmetic = 0, approved = 0
       WHERE id = ?
     `).run(toRel, name, toRel.split(/[/\\]/).length - 1, found.id)
+    if (sidecars) {
+      db.prepare('UPDATE item SET extra = ? WHERE id = ?')
+        .run(json({ ...parseJson(found.extra, {}), sidecars: sidecars.length > 0 ? sidecars : undefined }), found.id)
+    }
     db.prepare('DELETE FROM issue WHERE item_id = ?').run(found.id)
     insertIssues(db, found.id, issues)
     return found.id

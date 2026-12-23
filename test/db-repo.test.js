@@ -320,6 +320,24 @@ test('items: relocating a moved folder clears its proposal and its problems', ()
   db.close()
 })
 
+test('items: relocating a file item renames its companions and keeps what else was stored', () => {
+  const db = fresh()
+  const { library, scanId } = seed(db)
+  const [from, to] = ['a.mkv', path.join('A', 'A.mkv')]
+  items.insertMany(db, {
+    libraryId: library.id, scanId, items: [item(from, { kind: 'file', extra: { season: 2, sidecars: ['a.srt'] } })],
+  })
+  const extra = rel => items.getByRelPath(db, scanId, rel).extra
+
+  items.relocate(db, scanId, from, to, { name: 'A.mkv', sidecars: ['A.srt'] })
+  assert.deepEqual(extra(to), { season: 2, sidecars: ['A.srt'] })
+  items.relocate(db, scanId, to, from, { name: 'a.mkv' })
+  assert.deepEqual(extra(from), { season: 2, sidecars: ['A.srt'] }, 'left alone when the caller does not say')
+  items.relocate(db, scanId, from, to, { name: 'A.mkv', sidecars: [] })
+  assert.deepEqual(extra(to), { season: 2 }, 'none left to list')
+  db.close()
+})
+
 test('items: an undo can put the problems back with the folder', () => {
   const db = fresh()
   const { library, scanId } = seed(db)
