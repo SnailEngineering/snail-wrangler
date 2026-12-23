@@ -135,11 +135,6 @@ export default function App() {
     }
   }
 
-  // Discarding the scan wipes carryOverFrom's memory, so every item is
-  // identified again rather than skipped as already-resolved — the fix for a
-  // match that carried a wrong answer forward across every rescan since. The
-  // provider cache is left alone: anything it already has still answers
-  // instantly, so this stays cheap even for a library that is mostly right.
   // Both resets below throw away what a scan needs before scanning, so the
   // folder is checked first. A NAS that is not mounted must cost nothing.
   async function rootAvailable(card) {
@@ -154,6 +149,11 @@ export default function App() {
     }
   }
 
+  // Discarding the scan wipes carryOverFrom's memory, so every item is
+  // identified again rather than skipped as already-resolved — the fix for a
+  // match that carried a wrong answer forward across every rescan since. The
+  // provider cache is left alone: anything it already has still answers
+  // instantly, so this stays cheap even for a library that is mostly right.
   async function runDiscardRescan(card) {
     if (!(await rootAvailable(card))) return
     await window.electron.clearScan(card.id)
