@@ -51,7 +51,10 @@ async function detectItem({ dir, entries, subdirs }) {
 function filesIn({ dir, entries, depth }) {
   const dirName = path.basename(dir)
 
-  return videoFiles(entries).map(e => {
+  const episodes = videoFiles(entries)
+  const names = episodes.map(e => e.name)
+
+  return episodes.map(e => {
     if (depth === 0) {
       return { name: e.name, kind: 'skip', reason: 'not inside a show folder' }
     }
@@ -63,7 +66,7 @@ function filesIn({ dir, entries, depth }) {
         season: seasonFor(e.name, dirName),
         // Subtitles, .nfo and artwork share the episode's name and have to be
         // renamed with it.
-        sidecars: sidecarsFor(e.name, entries),
+        sidecars: sidecarsFor(e.name, entries, names),
       },
     }
   })

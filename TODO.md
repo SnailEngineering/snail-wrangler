@@ -112,7 +112,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 
 ### Bugs, in order
 
-- [ ] **Sidecar matching is a bare name prefix** (`src/shared/sidecars.mjs`, `sidecarsFor` and the
+- [x] **Sidecar matching is a bare name prefix** (`src/shared/sidecars.mjs`, `sidecarsFor` and the
       `startsWith` in `fileMoves`). *Verified:* filing `Alien.mkv` also moved `Aliens.mkv`, as
       `Alien (1979)s.mkv`. Same for `S01E1`/`S01E10` and `Track 1`/`Track 10`. A companion must
       never be another primary media file, nor belong to a longer-named one beside it.

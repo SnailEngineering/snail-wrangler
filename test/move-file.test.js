@@ -51,7 +51,7 @@ test('sidecars: companions are found beside a file, by name', () => {
     'Interstellar.2014.mkv', 'poster.jpg',
   ])
   const entries = fs.readdirSync(root, { withFileTypes: true })
-  assert.deepEqual(sidecarsFor('Inception.2010.mkv', entries),
+  assert.deepEqual(sidecarsFor('Inception.2010.mkv', entries, ['Inception.2010.mkv', 'Interstellar.2014.mkv']),
     ['Inception.2010.en.srt', 'Inception.2010.nfo'])
 })
 
@@ -325,4 +325,44 @@ test('undo: a batch recorded before groups existed still reverses', async () => 
   const [result] = await history.executeUndo(root, 'old')
   assert.equal(result.status, 'undone')
   assert.ok(fs.existsSync(here(root, 'Old Name')))
+})
+
+// --- whose companion a file is ---------------------------------------------
+
+const beside = (names, primaries) => {
+  const entries = names.map(name => ({ name, isFile: () => true }))
+  return Object.fromEntries(primaries.map(p => [p, sidecarsFor(p, entries, primaries)]))
+}
+
+test('sidecars: a longer word or number is not the same name', () => {
+  assert.deepEqual(beside(
+    ['Alien.mkv', 'Alien.srt', 'Aliens.mkv', 'Aliens.srt', 'Track 1.flac', 'Track 1.lrc', 'Track 10.flac', 'Track 10.lrc'],
+    ['Alien.mkv', 'Aliens.mkv', 'Track 1.flac', 'Track 10.flac']
+  ), {
+    'Alien.mkv': ['Alien.srt'], 'Aliens.mkv': ['Aliens.srt'],
+    'Track 1.flac': ['Track 1.lrc'], 'Track 10.flac': ['Track 10.lrc'],
+  })
+})
+
+test('sidecars: a companion belongs to the longest-named primary it follows', () => {
+  assert.deepEqual(beside(
+    ['Alien.mkv', 'Alien-trailer.mkv', 'Alien.en.srt', 'Alien.Resurrection.mkv', 'Alien.Resurrection.en.srt'],
+    ['Alien.mkv', 'Alien.Resurrection.mkv']
+  ), {
+    'Alien.mkv': ['Alien-trailer.mkv', 'Alien.en.srt'],
+    'Alien.Resurrection.mkv': ['Alien.Resurrection.en.srt'],
+  })
+})
+
+test('sidecars: two primaries with one stem never claim the same companion', () => {
+  assert.deepEqual(beside(['Heat.mkv', 'Heat.mp4', 'Heat.srt'], ['Heat.mp4', 'Heat.mkv']),
+    { 'Heat.mkv': ['Heat.srt'], 'Heat.mp4': [] })
+})
+
+test('sidecars: a decomposed accent is part of the word before it', () => {
+  assert.deepEqual(beside(['Cafe.mkv', 'Cafe\u0301.srt'], ['Cafe.mkv']), { 'Cafe.mkv': [] })
+})
+
+test('sidecars: fileMoves refuses a longer name a stored scan still lists', () => {
+  assert.equal(fileMoves({ from: '/l/Alien.mkv', to: '/l/Alien (1979).mkv', sidecars: ['Aliens.mkv'] }).length, 1)
 })

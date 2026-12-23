@@ -140,7 +140,7 @@ function checkFolder(from, to, { libraryPath, sources, isItemFolder }) {
 // an item. For a folder that would mean nesting a book inside a book; for a
 // file it is the entire point — a loose film is being filed into the folder
 // that becomes its item.
-function checkFile(proposal, from, to, { libraryPath, capabilities }) {
+function checkFile(proposal, from, to, { libraryPath, capabilities, isItem }) {
   // The first of the two places `capabilities.renamesFiles` is enforced. The
   // executor asserts it again, so neither a stale renderer nor a future caller
   // can rename a file for a type that has not declared it.
@@ -172,6 +172,12 @@ function checkFile(proposal, from, to, { libraryPath, capabilities }) {
     // be the one that does not fit.
     const overlong = overlongName(move.to, libraryPath)
     if (overlong) return tooLong(overlong)
+    // A scan stored by an earlier version can list another item as a
+    // companion. Refused rather than dropped from the set: the review screen
+    // showed that rename, so what was approved is not what would happen.
+    if (move.from !== from && isItem?.(move.from)) {
+      return { ok: false, reason: `${path.basename(move.from)} is an item of its own — re-scan before moving this` }
+    }
     if (!fs.existsSync(move.from)) {
       return { ok: false, reason: `${path.basename(move.from)} is no longer there` }
     }
@@ -203,7 +209,7 @@ const tooLong = name => ({
   reason: `name is too long for the filesystem (${Buffer.byteLength(name, 'utf8')} bytes, the limit is ${MAX_NAME_BYTES}): ${name.slice(0, 60)}…`,
 })
 
-function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {} } = {}) {
+function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem } = {}) {
   if (typeof looksLikeItemFolder !== 'function') {
     // Not a default: without it the nesting guard below would quietly pass
     // everything, which is the one failure mode that puts a book inside
@@ -244,7 +250,7 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     // What an item *is* decides which checks apply. The kind comes from the
     // scan, not from the caller's say-so about a path.
     return known.kind === 'file'
-      ? checkFile(known, from, to, { libraryPath, capabilities })
+      ? checkFile(known, from, to, { libraryPath, capabilities, isItem })
       : checkFolder(from, to, { libraryPath, sources, isItemFolder })
   })
 }

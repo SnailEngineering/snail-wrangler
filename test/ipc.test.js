@@ -1688,3 +1688,38 @@ test('ipc: a plan export has the type\'s own columns, not an audiobook\'s', asyn
   assert.match(row, /,Inception,2010,,tt1375666,27205,/)
   db.close()
 })
+
+test('ipc: filing one film leaves the film whose name starts the same way', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  const film = (tmdbId, title, year) => ({ tmdbId, imdbId: null, title, originalTitle: title, year, directors: [], coverUrl: null, source: 'tmdb' })
+  cache.setBySearch('Alien', null, { metadata: film('348', 'Alien', '1979'), matchScore: 1 })
+  cache.setBySearch('Aliens', null, { metadata: film('679', 'Aliens', '1986'), matchScore: 1 })
+  const { scanId, root, byTitle } = await movieLibrary(invoke, db, {
+    tree: ['Alien.mkv', 'Alien.srt', 'Aliens.mkv', 'Aliens.srt'], options: { foldFlatFiles: true },
+  })
+  await invoke('items:approve', scanId, byTitle('Alien').path, true)
+  const { results } = await invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Alien (1979)')).sort(), ['Alien (1979).mkv', 'Alien (1979).srt'])
+  assert.ok(fs.existsSync(path.join(root, 'Aliens.mkv')))
+  assert.ok(fs.existsSync(path.join(root, 'Aliens.srt')))
+  db.close()
+})
+
+test('ipc: a scan stored with another item as a companion is refused, not acted on', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, byTitle } = await movieLibrary(invoke, db, {
+    tree: ['Inception.2010.mkv', 'Inception.2010.Extended.mkv'], options: { foldFlatFiles: true },
+  })
+  const film = byTitle('Inception')
+  db.prepare("UPDATE item SET extra = json_set(extra, '$.sidecars', json(?)) WHERE scan_id = ? AND rel_path = ?")
+    .run(JSON.stringify(['Inception.2010.Extended.mkv']), scanId, 'Inception.2010.mkv')
+  await invoke('items:approve', scanId, path.join(root, 'Inception.2010.mkv'), true)
+  const { results } = await invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+  assert.ok(film)
+  assert.equal(results[0].status, 'error')
+  assert.match(results[0].reason, /item of its own/)
+  assert.ok(fs.existsSync(path.join(root, 'Inception.2010.mkv')))
+  db.close()
+})

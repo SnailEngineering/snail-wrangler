@@ -54,14 +54,16 @@ async function detectItem({ dir, entries, subdirs }) {
 // So it is a per-library setting: off, a loose film is reported and left
 // alone; on, it becomes an item with a proposal like any other.
 function filesIn({ entries, options = {} }) {
-  return videoFiles(entries).map(e => (
+  const films = videoFiles(entries)
+  const names = films.map(e => e.name)
+  return films.map(e => (
     options.foldFlatFiles
       ? {
           name: e.name,
           kind: 'item',
           // The subtitles, .nfo and artwork beside it, which have to travel
           // with it: a media server matched them by name.
-          fields: { ...fieldsFromName(e.name), sidecars: sidecarsFor(e.name, entries) },
+          fields: { ...fieldsFromName(e.name), sidecars: sidecarsFor(e.name, entries, names) },
         }
       : {
           name: e.name,

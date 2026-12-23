@@ -55,7 +55,10 @@ function filesIn({ dir, entries, depth }) {
   // track is inside "CD2".
   const albumFolder = discFolder ? path.basename(path.dirname(dir)) : folder
 
-  return audioFiles(entries).map(e => {
+  const tracks = audioFiles(entries)
+  const names = tracks.map(e => e.name)
+
+  return tracks.map(e => {
     if (depth === 0) {
       return { name: e.name, kind: 'skip', reason: 'not inside an artist folder' }
     }
@@ -69,7 +72,7 @@ function filesIn({ dir, entries, depth }) {
         folderDisc: discFromFolder(discFolder),
         // Lyrics, a per-track cue sheet, a `.nfo` — anything sharing the
         // track's name has to be renamed with it.
-        sidecars: sidecarsFor(e.name, entries),
+        sidecars: sidecarsFor(e.name, entries, names),
       },
     }
   })

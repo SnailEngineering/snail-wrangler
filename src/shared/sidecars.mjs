@@ -37,12 +37,21 @@ export function stemOf(name) {
   return dot > 0 ? name.slice(0, dot) : String(name ?? '')
 }
 
+// Whether `name` is `stem` with something added after it, rather than a longer
+// word or number that merely starts the same way: "Alien.en.srt" follows
+// "Alien"; "Aliens.srt" does not, nor "Track 10.lrc" after "Track 1".
+export function followsStem(name, stem) {
+  return !!stem && name.startsWith(stem) && !/^[\p{L}\p{N}\p{M}]/u.test(name.slice(stem.length))
+}
+
 // Every rename one file item implies, the primary first.
 //
 // `sidecars` are file names — not paths — sitting in the same directory as the
-// primary, each beginning with its stem. One that does not is left alone
-// rather than guessed at: renaming a file we cannot account for is worse than
-// leaving it where it is.
+// primary, each following its stem (see `followsStem`). One that does not is
+// left alone rather than guessed at: renaming a file we cannot account for is
+// worse than leaving it where it is. The check is repeated here because a scan
+// stored by an earlier version may list a longer name that merely begins the
+// same way.
 export function fileMoves({ from, to, sidecars = [] }) {
   if (!from || !to) return from ? [{ from, to }] : []
 
@@ -53,7 +62,7 @@ export function fileMoves({ from, to, sidecars = [] }) {
 
   const moves = [{ from, to }]
   for (const name of sidecars) {
-    if (!name || !fromStem || !name.startsWith(fromStem)) continue
+    if (!name || !followsStem(name, fromStem)) continue
     moves.push({
       from: joinIn(fromDir, name, sepOf(from)),
       to: joinIn(toDir, `${toStem}${name.slice(fromStem.length)}`, sepOf(to)),
@@ -62,14 +71,27 @@ export function fileMoves({ from, to, sidecars = [] }) {
   return moves
 }
 
-// The files beside `primary` that belong to it: same directory, same stem, and
-// not the primary itself. Handed the directory entries the scanner already
-// read, so this costs no extra syscall.
-export function sidecarsFor(primaryName, entries) {
+// The files that belong to one primary, out of the directory entries the
+// scanner already read, so this costs no extra syscall. A companion:
+//
+//   - sits in the same directory, and follows the primary's stem
+//   - is never itself a primary — `primaries` names every media file in the
+//     directory, and is required: without it `Aliens.mkv` is a companion
+//   - belongs to one owner only: the primary with the longest stem it follows,
+//     and between equal stems (`Heat.mkv`, `Heat.mp4`) the alphabetically first
+export function sidecarsFor(primaryName, entries, primaries) {
+  if (!Array.isArray(primaries)) throw new Error('sidecarsFor needs the names of the primary files beside it')
   const stem = stemOf(primaryName)
-  if (!stem) return []
+  const isPrimary = new Set(primaries)
+  const hasBetterOwner = name => primaries.some(other => {
+    if (other === primaryName) return false
+    const otherStem = stemOf(other)
+    if (!followsStem(name, otherStem)) return false
+    return otherStem.length > stem.length || (otherStem === stem && other < primaryName)
+  })
   return entries
-    .filter(e => e.isFile() && e.name !== primaryName && e.name.startsWith(stem))
+    .filter(e => e.isFile() && e.name !== primaryName && !isPrimary.has(e.name))
     .map(e => e.name)
+    .filter(name => followsStem(name, stem) && !hasBetterOwner(name))
     .sort()
 }
