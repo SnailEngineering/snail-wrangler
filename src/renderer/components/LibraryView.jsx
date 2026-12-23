@@ -400,7 +400,10 @@ export default function LibraryView({
 
       {!enrichProgress && !scanInfo?.enriching && scanInfo?.cancelled && (
         <div className="notice notice-warning">
-          Metadata lookup stopped early — <strong>{scanInfo.analysed}</strong> of{' '}
+          {scanInfo.error
+            ? <>Metadata lookup stopped because something went wrong ({scanInfo.error})</>
+            : 'Metadata lookup stopped early'}{' '}
+          — <strong>{scanInfo.analysed}</strong> of{' '}
           <strong>{scanInfo.discovered}</strong> {(type?.unit ?? 'items').toLowerCase()} were looked up. The rest have not been
           checked yet.
           <button className="link-btn" onClick={() => onRescan('soft')} disabled={scanning}>Finish the lookups</button>

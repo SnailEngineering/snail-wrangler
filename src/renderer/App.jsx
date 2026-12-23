@@ -8,6 +8,7 @@ import LibraryView from './components/LibraryView'
 import SummaryView from './components/SummaryView'
 import HistoryView from './components/HistoryView'
 import ConfirmMoves from './components/ConfirmMoves'
+import { NO_PROGRESS, walked, walkStarted, lookedUp, lookupsDone, forgotten, progressFor } from '../shared/progress.mjs'
 
 // App owns which library is open and which of its scans is being reviewed.
 // It deliberately does not own the items: those are read a page at a time by
@@ -30,10 +31,10 @@ export default function App() {
 
   const [scan, setScan] = useState(null)
   const [scanningId, setScanningId] = useState(null)
-  const [scanProgress, setScanProgress] = useState(null)
-  const [enrichProgress, setEnrichProgress] = useState(null)
+  // Every library's, keyed: more than one can be looking things up at once,
+  // and what the open one shows is read out of this as it is rendered.
+  const [progress, setProgress] = useState(NO_PROGRESS)
   const [executeProgress, setExecuteProgress] = useState(null)
-  const [scanInfo, setScanInfo] = useState(null)
   const [results, setResults] = useState([])
   const [lastBatchId, setLastBatchId] = useState(null)
   const [error, setError] = useState(null)
@@ -44,6 +45,7 @@ export default function App() {
 
   const active = cards.find(card => card.id === activeId) ?? null
   const activeType = active?.type ?? null
+  const { scanProgress, enrichProgress, scanInfo } = progressFor(progress, activeId, scan)
 
   const refreshCards = useCallback(async () => {
     const next = await window.electron.getLibraryCards()
@@ -60,11 +62,12 @@ export default function App() {
     }
     boot()
 
-    const unScan = window.electron.onScanProgress(setScanProgress)
-    const unItem = window.electron.onMetadataItem(({ done, total }) => setEnrichProgress({ done, total }))
-    const unDone = window.electron.onMetadataDone(stats => {
-      setEnrichProgress(null)
-      setScanInfo(prev => ({ ...(prev ?? {}), ...stats }))
+    const unScan = window.electron.onScanProgress(event => setProgress(p => walked(p, event)))
+    const unItem = window.electron.onMetadataItem(event => setProgress(p => lookedUp(p, event)))
+    const unDone = window.electron.onMetadataDone(event => {
+      setProgress(p => lookupsDone(p, event))
+      // The home screen's pill says "Scanning…" until it is told otherwise.
+      refreshCards().catch(() => {})
     })
     const unExec = window.electron.onExecuteProgress(setExecuteProgress)
     return () => { unScan(); unItem(); unDone(); unExec() }
@@ -73,7 +76,6 @@ export default function App() {
   function openScan(current) {
     setPartial(current?.partial ?? null)
     setScan(current)
-    setScanInfo(current?.scan ?? null)
     setView('library')
   }
 
@@ -96,8 +98,7 @@ export default function App() {
     setActiveId(card.id)
     setScanningId(card.id)
     setError(null)
-    setScanProgress(null)
-    setEnrichProgress(null)
+    setProgress(p => walkStarted(p, card.id))
     setView('scanning')
     try {
       await window.electron.setActiveLibrary(card.id)
@@ -122,8 +123,7 @@ export default function App() {
   async function runFolderScan(card, folder) {
     setScanningId(card.id)
     setError(null)
-    setScanProgress(null)
-    setEnrichProgress(null)
+    setProgress(p => walkStarted(p, card.id))
     setView('scanning')
     try {
       openScan(await window.electron.scanFolder(card.id, folder))
@@ -149,6 +149,12 @@ export default function App() {
     }
   }
 
+  // What was heard about a scan goes with it: the next one can get its id.
+  async function clearScan(libraryId) {
+    await window.electron.clearScan(libraryId)
+    setProgress(p => forgotten(p, libraryId))
+  }
+
   // Discarding the scan wipes carryOverFrom's memory, so every item is
   // identified again rather than skipped as already-resolved — the fix for a
   // match that carried a wrong answer forward across every rescan since. The
@@ -156,7 +162,7 @@ export default function App() {
   // instantly, so this stays cheap even for a library that is mostly right.
   async function runDiscardRescan(card) {
     if (!(await rootAvailable(card))) return
-    await window.electron.clearScan(card.id)
+    await clearScan(card.id)
     await runScan(card)
   }
 
@@ -167,7 +173,7 @@ export default function App() {
   async function runHardRescan(card) {
     if (!(await rootAvailable(card))) return
     await window.electron.clearCache(card.id)
-    await window.electron.clearScan(card.id)
+    await clearScan(card.id)
     await runScan(card)
   }
 
@@ -189,6 +195,7 @@ export default function App() {
 
   async function handleRemove() {
     await window.electron.removeLibrary(activeId)
+    setProgress(p => forgotten(p, activeId))
     setActiveId(null)
     setScan(null)
     await goHome()
@@ -196,7 +203,7 @@ export default function App() {
 
   async function handleDiscardScan() {
     if (!activeId) return
-    await window.electron.clearScan(activeId)
+    await clearScan(activeId)
     setScan(null)
     await refreshCards()
   }
