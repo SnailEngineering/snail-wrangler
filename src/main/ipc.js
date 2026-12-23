@@ -375,6 +375,11 @@ function registerHandlers(windowFor, db) {
       }
     }
 
+    return unresolved(item, type, { metadata: layoutError ? metadata : null, matchScore, layoutError, lookupError })
+  }
+
+  // An item with nowhere to go, saying why.
+  function unresolved(item, type, { metadata = null, matchScore = 0, layoutError = null, lookupError = null } = {}) {
     const issues = type.computeIssues(item, null)
     if (layoutError) {
       issues.push({ code: 'layout_unfillable', label: layoutError, severity: 'warning' })
@@ -388,7 +393,7 @@ function registerHandlers(windowFor, db) {
       matchScore: layoutError ? matchScore : 0,
       item: {
         ...item,
-        metadata: layoutError ? metadata : null,
+        metadata,
         proposedPath: null,
         proposedRelativePath: null,
         confidence: 0,
@@ -404,14 +409,62 @@ function registerHandlers(windowFor, db) {
     }
   }
 
+  const messageOf = err => String(err?.message ?? err)
+
+  // One item that cannot be worked out is that item's problem. Let through, it
+  // would end the run there, and every rescan would end at the same item.
+  async function enrichOrReport(item, run, carriedOver) {
+    try {
+      return await enrichItem(item, run, carriedOver)
+    } catch (err) {
+      console.error(`[scan] ${item.relativePath}:`, err)
+      return unresolved(item, run.type, { lookupError: messageOf(err) })
+    }
+  }
+
   function flush(run) {
     if (!run || run.pending.length === 0) return
-    const records = run.pending
-    run.pending = []
     transaction(db, () => {
-      itemsRepo.enrichMany(db, run.scanId, records)
+      itemsRepo.enrichMany(db, run.scanId, run.pending)
       scansRepo.update(db, run.scanId, run.stats())
     })
+    // Only once they are written: a write that fails leaves them to be counted.
+    run.pending = []
+  }
+
+  // The run itself failed: the database would not take a write, say. Whatever
+  // state that leaves, the library must stop reading "Scanning…" and the review
+  // screen must be told, so nothing in here may throw.
+  function failEnrichment(run, err) {
+    console.error(`[scan] library ${run.libraryId}: lookups stopped:`, err)
+    if (enrichments.get(run.libraryId) === run) enrichments.delete(run.libraryId)
+    unfinished.delete(run)
+    if (run.discarded) return
+    run.cancelled = true
+
+    try {
+      flush(run)
+    } catch (flushErr) {
+      console.error(`[scan] library ${run.libraryId}: what was held could not be written:`, flushErr)
+    }
+    const { status, ...counts } = run.stats()
+    counts.analysed -= run.pending.length
+    run.pending = []
+    try {
+      scansRepo.update(db, run.scanId, { ...counts, status, finishedAt: new Date().toISOString() })
+    } catch (updateErr) {
+      // Left reading "enriching", and settled as interrupted at the next launch.
+      console.error(`[scan] library ${run.libraryId}: the scan could not be marked stopped:`, updateErr)
+    }
+
+    try {
+      send('metadata:done', {
+        libraryId: run.libraryId, scanId: run.scanId, ...counts,
+        cancelled: true, enriching: false, error: messageOf(err),
+      })
+    } catch (sendErr) {
+      console.error(`[scan] library ${run.libraryId}: the window could not be told:`, sendErr)
+    }
   }
 
   // Refresh entries that were served stale, quietly, after the visible pass is
@@ -461,9 +514,8 @@ function registerHandlers(windowFor, db) {
       if (run.cancelled) break
 
       const { item: enriched, usedApi, lookupError, stale, refresh, matchScore } =
-        await enrichItem(item, run, carriedOver)
+        await enrichOrReport(item, run, carriedOver)
       if (run.discarded) return
-      done++
       if (usedApi) apiCalls++
       if (lookupError) apiErrors++
       // What was served stale, the way the type's `refreshById` takes it. A
@@ -482,6 +534,7 @@ function registerHandlers(windowFor, db) {
         record.approved = false
       }
       run.pending.push(record)
+      done++
       if (run.pending.length >= WRITE_BATCH) flush(run)
 
       send('metadata:item', { libraryId, scanId, item: enriched, done, total: items.length })
@@ -773,7 +826,7 @@ function registerHandlers(windowFor, db) {
 
     // Deliberately not awaited: the renderer gets the library now and the
     // lookups arrive behind it.
-    runEnrichment(run, classified, carriedOver)
+    runEnrichment(run, classified, carriedOver).catch(err => failEnrichment(run, err))
 
     const described = session.describeScan(db, library.id)
     return scope ? { ...described, partial: { folder: scope, found: folders.length, added } } : described

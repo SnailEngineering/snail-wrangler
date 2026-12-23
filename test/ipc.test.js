@@ -2134,3 +2134,82 @@ test('ipc: removing a library discards its lookups, whose ids the next one gets'
   assert.equal(win.sent.filter(([channel]) => channel === 'metadata:done').length, 1)
   db.close()
 })
+
+// --- lookups that throw -------------------------------------------------------
+
+const doneEvent = (win, libraryId) =>
+  until(() => win.sent.find(([channel, d]) => channel === 'metadata:done' && d.libraryId === libraryId)?.[1])
+
+test('ipc: an item whose lookup throws is reported, and the rest are still looked up', async t => {
+  t.mock.method(console, 'error', () => {})
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const audiobooks = require('../src/main/media').get('audiobooks')
+  const identify = audiobooks.identify
+  t.mock.method(audiobooks, 'identify', async (item, ...rest) => {
+    if (item.asin === 'B000000002') throw new Error('unexpected shape')
+    return identify(item, ...rest)
+  })
+
+  const { scanId } = await invoke('library:scan', library.id)
+  const done = await doneEvent(win, library.id)
+  assert.equal(done?.cancelled, false)
+  assert.equal(done.analysed, 3)
+  assert.equal(done.apiErrors, 1)
+
+  const items = (await invoke('items:page', scanId, { filter: 'all' })).items
+  assert.deepEqual(items.filter(i => i.metadata).map(i => i.metadata.title).sort(), ['One', 'Three'])
+  const failed = items.find(i => !i.metadata)
+  assert.equal(failed.pending, false)
+  assert.match(failed.lookupError, /unexpected shape/)
+  assert.ok(failed.issues.some(i => i.code === 'lookup_error'))
+  db.close()
+})
+
+test('ipc: lookups that cannot be written stop, say so, and leave nothing "scanning"', async t => {
+  t.mock.method(console, 'error', () => {})
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const itemsRepo = require('../src/main/db/repo/items')
+  const write = t.mock.method(itemsRepo, 'enrichMany', () => { throw new Error('disk is full') })
+
+  await invoke('library:scan', library.id)
+  const done = await doneEvent(win, library.id)
+  assert.equal(done?.cancelled, true)
+  assert.equal(done.enriching, false)
+  assert.match(done.error, /disk is full/)
+  assert.equal(done.analysed, 0, 'what was not written was not looked up')
+
+  const { scan } = await invoke('scan:current', library.id)
+  assert.equal(scan.cancelled, true)
+  assert.equal(scan.analysed, 0)
+  const card = (await invoke('libraries:cards')).find(c => c.id === library.id)
+  assert.notEqual(card.state.id, 'scanning')
+
+  // And it can be finished once whatever it was has passed.
+  write.mock.restore()
+  const { scanId } = await invoke('library:scan', library.id)
+  assert.ok((await settled(invoke, scanId)).every(i => i.metadata))
+  db.close()
+})
+
+test('ipc: a write that fails once loses nothing that was held', async t => {
+  t.mock.method(console, 'error', () => {})
+  const { db, invoke, win } = harness()
+  const library = await threeBooks(invoke, db)
+  const itemsRepo = require('../src/main/db/repo/items')
+  const enrichMany = itemsRepo.enrichMany
+  let failed = false
+  t.mock.method(itemsRepo, 'enrichMany', (...args) => {
+    if (!failed) { failed = true; throw new Error('database is locked') }
+    return enrichMany(...args)
+  })
+
+  const { scanId } = await invoke('library:scan', library.id)
+  const done = await doneEvent(win, library.id)
+  assert.match(done.error, /database is locked/)
+  assert.equal(done.analysed, 3)
+  assert.equal((await invoke('scan:current', library.id)).scan.analysed, 3)
+  assert.ok((await invoke('items:page', scanId, { filter: 'all' })).items.every(i => i.metadata && !i.pending))
+  db.close()
+})
