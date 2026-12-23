@@ -2323,3 +2323,66 @@ test('ipc: a library where nothing was found does not read as clean, and says wh
   assert.deepEqual(listed.map(i => i.relativePath), ['Home Video (1990)', 'Home Video (1991)'])
   db.close()
 })
+
+// --- a film with a folder per disc ------------------------------------------------
+
+// What a disc folder would be searched as, answered here: a lookup that gets as
+// far as the network is a test that depends on it.
+const seedDiscMisses = cache => {
+  for (const title of ['CD1', 'CD2']) cache.setBySearch(title, null, { metadata: null, notFound: true, matchScore: 0 })
+}
+
+const heatInDiscs = (invoke, db) => {
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  seedDiscMisses(cache)
+  cache.setBySearch('Heat', '1995', {
+    metadata: { tmdbId: '949', title: 'Heat', year: '1995', directors: [], source: 'tmdb' },
+    matchScore: 1,
+  })
+  return movieLibrary(invoke, db, {
+    tree: ['Heat.1995.dvdrip/CD1/heat.avi', 'Heat.1995.dvdrip/CD1/heat.srt', 'Heat.1995.dvdrip/CD2/heat.avi'],
+  })
+}
+
+test('ipc: a film with a folder per disc moves as one folder, with nothing inside it touched', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, items } = await heatInDiscs(invoke, db)
+  assert.deepEqual(items.map(i => [i.relativePath, i.proposedRelativePath, i.kind, i.discCount]), [
+    ['Heat.1995.dvdrip', 'Heat (1995)', 'folder', 2],
+  ])
+  const inside = dir => fs.readdirSync(path.join(root, dir), { recursive: true }).sort()
+  const before = inside('Heat.1995.dvdrip')
+  const { results, batchId } = await moveOne(invoke, scanId, items[0].path)
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+  assert.deepEqual(inside('Heat (1995)'), before)
+
+  const again = await settled(invoke, (await invoke('library:scan', library.id)).scanId)
+  assert.deepEqual(again.map(i => [i.relativePath, i.changed, i.issues]), [['Heat (1995)', false, []]])
+  await invoke('history:undo', library.id, batchId)
+  assert.deepEqual(inside('Heat.1995.dvdrip'), before)
+  db.close()
+})
+
+test('ipc: a scan stored with each disc as its own film cannot move one away from the other', async () => {
+  const { db, invoke } = harness()
+  const { scanId, root, items } = await heatInDiscs(invoke, db)
+  const disc = path.join('Heat.1995.dvdrip', 'CD1')
+  db.prepare("UPDATE item SET rel_path = ?, name = 'CD1', depth = 1 WHERE scan_id = ?").run(disc, scanId)
+  const { results } = await moveOne(invoke, scanId, path.join(root, disc))
+  assert.equal(results[0].status, 'error')
+  assert.match(results[0].reason, /CD1 is one disc of the film in Heat\.1995\.dvdrip — re-scan/)
+  assert.ok(fs.existsSync(path.join(root, disc, 'heat.avi')) && items.length === 1)
+  db.close()
+})
+
+test('ipc: a film on a shelf of folders called CD1 can still be moved', async () => {
+  const { db, invoke } = harness()
+  seedDiscMisses(require('../src/main/db/repo/cache').forProvider(db, 'tmdb'))
+  const { scanId, root, items } = await movieLibrary(invoke, db, { tree: ['Action/CD1/Heat.avi', 'Action/CD2/Ronin.avi'] })
+  assert.equal(items.length, 2)
+  const itemPath = path.join(root, 'Action', 'CD1')
+  await invoke('proposals:rebuild', { scanId, itemPath, overrides: { title: 'Heat', year: '1995' } })
+  assert.equal((await moveOne(invoke, scanId, itemPath)).results[0].status, 'moved')
+  assert.deepEqual(fs.readdirSync(path.join(root, 'Heat (1995)')), ['Heat.avi'])
+  db.close()
+})

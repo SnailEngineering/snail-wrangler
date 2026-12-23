@@ -16,7 +16,7 @@ const { fileMoves, stemOf } = require('../shared/sidecars.mjs')
 function itemFolderTest(looksLikeItemFolder) {
   return dir => {
     try {
-      return !!looksLikeItemFolder(fs.readdirSync(dir, { withFileTypes: true }))
+      return !!looksLikeItemFolder(fs.readdirSync(dir, { withFileTypes: true }), path.basename(dir))
     } catch {
       return false
     }
@@ -98,7 +98,7 @@ function crossesDevice(from, to) {
 
 // A folder move: the item is a directory and everything above its destination
 // has to be a directory too, and not another item.
-function checkFolder(from, to, { libraryPath, sources, isItemFolder }) {
+function checkFolder(from, to, { libraryPath, sources, isItemFolder, discOf, entriesOf }) {
   let stat
   try { stat = fs.lstatSync(from) } catch { return { ok: false, reason: 'source no longer exists' } }
   if (!stat.isDirectory()) return { ok: false, reason: 'source is not a directory' }
@@ -107,6 +107,11 @@ function checkFolder(from, to, { libraryPath, sources, isItemFolder }) {
   if (isInsideRoot(to, from) && !sameEntry(from, to)) {
     return { ok: false, reason: 'destination is inside the source folder' }
   }
+
+  // One disc of an item kept in several folders is not an item. The library
+  // root is never one, whatever is in it.
+  const partial = path.resolve(path.dirname(from)) !== path.resolve(libraryPath) && discOf?.({ from, entriesOf })
+  if (partial) return { ok: false, reason: partial }
 
   // The executor creates the destination's parent chain with mkdir -p, which
   // happily succeeds when one of those directories already exists as a book
@@ -234,7 +239,7 @@ const tooLong = name => ({
   reason: `name is too long for the filesystem (${Buffer.byteLength(name, 'utf8')} bytes, the limit is ${MAX_NAME_BYTES}): ${name.slice(0, 60)}…`,
 })
 
-function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind } = {}) {
+function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind, discOf } = {}) {
   if (typeof looksLikeItemFolder !== 'function') {
     // Not a default: without it the nesting guard below would quietly pass
     // everything, which is the one failure mode that puts a book inside
@@ -287,7 +292,7 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     // scan, not from the caller's say-so about a path.
     return known.kind === 'file'
       ? checkFile(known, from, to, { libraryPath, capabilities, isItem, leftBehind, entriesOf })
-      : checkFolder(from, to, { libraryPath, sources, isItemFolder })
+      : checkFolder(from, to, { libraryPath, sources, isItemFolder, discOf, entriesOf })
   })
 }
 

@@ -2,6 +2,7 @@ const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
 const { sidecarsFor } = require('../../../shared/sidecars.mjs')
 const { isShelfOfFilms } = require('./shelf')
+const { discCandidates, filmInDiscs, isDiscFolder } = require('./discs')
 const { partsAmong, companionsOfParts, unaccountedParts } = require('./parts')
 const { EXTRAS_RE, DISC_RIP_RE, videoFiles, contentDirs, VIDEO_EXTENSIONS } = require('../video')
 
@@ -13,8 +14,13 @@ const { EXTRAS_RE, DISC_RIP_RE, videoFiles, contentDirs, VIDEO_EXTENSIONS } = re
 // True when a folder holds the film itself — the same question preflight asks
 // of a destination's ancestors, to be sure a movie is not about to be moved
 // inside another movie.
-function looksLikeItemFolder(entries) {
-  return videoFiles(entries).length > 0
+//
+// A film can also be all in folders: a ripped disc, or one folder per disc.
+// `folderName` is the folder's own, which "Heat CD1" needs to be read against.
+function looksLikeItemFolder(entries, folderName = '') {
+  const film = parseMovieFolder(folderName)
+  return videoFiles(entries).length > 0 ||
+    entries.some(e => e.isDirectory() && (/^(?:video_ts|bdmv)$/i.test(e.name) || isDiscFolder(e.name, film)))
 }
 
 // The fields this type reads off a folder name, so an item rebuilt from its
@@ -33,7 +39,7 @@ function fieldsFromName(name) {
 // a genre shelf with one loose film left in it. Calling that one movie would
 // hide everything underneath it, so the walk continues and the loose files are
 // reported as strays instead.
-async function detectItem({ dir, entries, subdirs }) {
+async function detectItem({ dir, entries, subdirs, readDir }) {
   const name = path.basename(dir)
   if (EXTRAS_RE.test(name)) return { kind: 'skip', reason: 'extras folder' }
 
@@ -53,7 +59,33 @@ async function detectItem({ dir, entries, subdirs }) {
     return { kind: 'skip', reason: 'no video files' }
   }
 
+  const inside = new Map()
+  for (const child of discCandidates(dir, entries)) inside.set(child, await readDir(path.join(dir, child)))
+  const inDiscs = filmInDiscs(dir, entries, child => inside.get(child))
+  if (inDiscs?.kind === 'skip') return inDiscs
+  if (inDiscs) {
+    return {
+      kind: 'item',
+      fields: { ...fields, multiDisc: true, discCount: inDiscs.discs, ...(inDiscs.ripped ? { discRip: true } : {}) },
+    }
+  }
+
   return { kind: 'recurse' }
+}
+
+// Preflight's last look at a folder: whether it is one disc of a film, which a
+// scan stored before discs were kept together lists as a film of its own.
+// `entriesOf` reads a directory, and answers null when it cannot.
+function discOf({ from, entriesOf }) {
+  const name = path.basename(from)
+  const dir = path.dirname(from)
+  const film = path.basename(dir)
+  if (!isDiscFolder(name, parseMovieFolder(film))) return null
+  const entries = entriesOf(dir)
+  if (!entries) return 'the folder it is in could not be read'
+  return filmInDiscs(dir, entries, child => entriesOf(path.join(dir, child)))
+    ? `${name} is one disc of the film in ${film} — re-scan before moving this`
+    : null
 }
 
 // Video files that are not inside a folder of their own.
@@ -90,6 +122,6 @@ function leftBehind({ name, sidecars, entries }) {
 }
 
 module.exports = {
-  detectItem, looksLikeItemFolder, filesIn, leftBehind, fieldsFromName,
+  detectItem, looksLikeItemFolder, filesIn, leftBehind, discOf, fieldsFromName,
   VIDEO_EXTENSIONS, EXTRAS_RE, DISC_RIP_RE,
 }

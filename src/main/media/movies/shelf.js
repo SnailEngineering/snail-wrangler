@@ -58,6 +58,14 @@ function sameWork(folder, film) {
   return a.includes(b) || b.startsWith(a) || (compact(a) !== '' && compact(a) === compact(b))
 }
 
+// Whether a file in the folder is named for the film the folder is.
+function isNamedForFilm(folderName, fileNames) {
+  const { title } = parseMovieFolder(folderName)
+  return compact(title) !== '' && fileNames.map(filmIn).some(f => f && sameWork(title, f.title))
+}
+
+const isCollection = folderName => COLLECTION_RE.test(parseMovieFolder(folderName).title)
+
 function isShelfOfFilms(folderName, fileNames) {
   const films = fileNames.map(filmIn).filter(Boolean)
   const distinct = key => new Set(films.map(key).filter(Boolean)).size
@@ -78,4 +86,4 @@ function isShelfOfFilms(folderName, fileNames) {
   return dated > 1 || !named
 }
 
-module.exports = { isShelfOfFilms }
+module.exports = { isShelfOfFilms, isNamedForFilm, isCollection }

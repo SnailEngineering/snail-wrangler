@@ -102,6 +102,7 @@ const movies = {
   looksLikeItemFolder: detect.looksLikeItemFolder,
   filesIn: detect.filesIn,
   leftBehind: detect.leftBehind,
+  discOf: detect.discOf,
   fieldsFromName: detect.fieldsFromName,
 
   identityOf: item => item.tmdbId ?? item.imdbId ?? null,
@@ -110,6 +111,7 @@ const movies = {
   extraFor: item => ({
     ...(item.shelved ? { shelved: true } : {}),
     ...(item.discRip ? { discRip: true } : {}),
+    ...(item.multiDisc ? { multiDisc: true, discCount: item.discCount } : {}),
     // The files that travel with a loose film. Kept so an item rebuilt from
     // its row moves the same set the scan found beside it.
     ...(item.sidecars?.length ? { sidecars: item.sidecars } : {}),

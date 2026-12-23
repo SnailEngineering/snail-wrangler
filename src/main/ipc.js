@@ -1105,6 +1105,7 @@ function registerHandlers(windowFor, db) {
       // may not; the executor refuses it again.
       capabilities: type.capabilities ?? {},
       leftBehind: type.leftBehind,
+      discOf: type.discOf,
       isItem: p => !!itemsRepo.getByRelPath(db, scanId, path.relative(libraryPath, p)),
     })
     const passing = approved.filter((_, i) => checks[i].ok).map(asRecorded)

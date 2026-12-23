@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 738 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 746 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -147,7 +147,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       (`src/main/media/movies/detect.js`, `filesIn`). *Verified:* `Heat (1995) cd1.avi` and
       `Heat (1995) cd2.avi` both propose `Heat (1995)/Heat (1995).avi`. Preflight refuses the pair,
       but approving one alone files it without the other.
-- [ ] **Parts kept in `CD1` / `CD2` subfolders are two films** (`src/main/media/movies/detect.js`,
+- [x] **Parts kept in `CD1` / `CD2` subfolders are two films** (`src/main/media/movies/detect.js`,
       `detectItem`). *Verified:* `Heat (1995)/CD1/heat.avi` beside `Heat (1995)/CD2/heat.avi` scans
       as two folder items named `CD1` and `CD2`.
 - [x] **Cached Audible searches and misses ignore the region.** *Verified:* a US miss answered a UK
@@ -161,6 +161,11 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       issue, so `ItemCard.jsx` gives it the "Correctly filed" tick. (The "No match found" tab did
       list them, but nothing pointed there.) Say it was not identified, make those items findable,
       and do not bury a tidy library in warnings.
+- [ ] **A Synology `@eaDir` folder inside a film's folder stops it being one film**
+      (`src/main/media/movies/detect.js`, `detectItem`; `src/main/media/video.js`, `contentDirs`).
+      *Verified:* `Heat (1995)/heat.mkv` beside `Heat (1995)/@eaDir/heat.mkv/` gives no item, with
+      the film reported as loose. Inside one disc folder it is worse: with `CD1/@eaDir/heat.avi/`,
+      `CD2` alone is offered as a film and can be moved away from `CD1`.
 
 ### UX
 
