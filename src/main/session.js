@@ -233,7 +233,7 @@ function libraryCards(db, { isScanning = () => false } = {}) {
   return librariesRepo.list(db).map(row => {
     const library = describeLibrary(row)
     const type = mediaTypes.get(library.mediaType)
-    const { scan, items, issues } = librariesRepo.overview(db, library.id)
+    const { scan, items, issues, unidentified, pending } = librariesRepo.overview(db, library.id)
     return {
       ...library,
       type: describeType(type),
@@ -245,7 +245,9 @@ function libraryCards(db, { isScanning = () => false } = {}) {
         extra: extraMetric(db, type),
       },
       missingCredentials: mediaTypes.missingCredentials(type, library).map(c => c.id),
-      state: mediaTypes.libraryState({ type, library, scan, issues, scanning: isScanning(library.id) }),
+      state: mediaTypes.libraryState({
+        type, library, scan, issues, unidentified, pending, scanning: isScanning(library.id),
+      }),
     }
   })
 }

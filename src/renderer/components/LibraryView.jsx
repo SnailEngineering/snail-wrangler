@@ -5,6 +5,7 @@ import RescanDialog from './RescanDialog'
 import useListNavigation from './useListNavigation'
 import FilterBar from './FilterBar'
 import { duplicateInfoFor } from '../../shared/duplicates.mjs'
+import { openingFilter } from '../../shared/review.mjs'
 
 // The review list.
 //
@@ -101,7 +102,7 @@ export default function LibraryView({
       setFilters(list)
       setType(mediaType)
       setCounts(c)
-      setActiveFilter(prev => prev ?? (c.issues > 0 ? 'issues' : 'all'))
+      setActiveFilter(prev => prev ?? openingFilter(c))
       loadDuplicates()
     }
     boot()
@@ -265,6 +266,7 @@ export default function LibraryView({
 
   const editingItem = window_.items.find(b => b.path === editingPath) ?? null
   const issueCount = counts.issues ?? 0
+  const unidentified = counts.no_match ?? 0
   const visible = filters.filter(f => (counts[f.id] ?? 0) > 0 || f.id === activeFilter || f.id === 'all')
 
   const unit = (type?.unit ?? 'items').toLowerCase()
@@ -327,7 +329,14 @@ export default function LibraryView({
           <div>
             <div className="library-stats">{(total ?? 0).toLocaleString()} {(type?.unit ?? 'items').toLowerCase()}</div>
             <div className="library-sub-stats">
-              {issueCount > 0 ? `${issueCount} need attention · ` : 'Nothing needs attention · '}
+              {issueCount > 0 && `${issueCount} need attention · `}
+              {unidentified > 0 && <>
+                <button className="link-btn" onClick={() => setActiveFilter('no_match')}>
+                  {unidentified.toLocaleString()} not identified
+                </button>
+                {' · '}
+              </>}
+              {issueCount === 0 && unidentified === 0 && 'Nothing needs attention · '}
               {actions.approved} selected
               {skipped?.length > 0 && <>
                 {' · '}

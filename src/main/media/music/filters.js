@@ -1,7 +1,7 @@
 // The music review screen's filters, as SQL fragments over the `item` table
 // and its `issue` rows.
 
-const { diffFlag, anyIssue } = require('../../filters')
+const { diffFlag, anyIssue, NOT_IDENTIFIED } = require('../../filters')
 
 const FILTERS = [
   {
@@ -60,9 +60,9 @@ const FILTERS = [
   },
   {
     id: 'no_match',
-    label: 'No match found',
+    label: 'Not identified',
     help: 'Nothing on MusicBrainz matched and the tags said too little. Use Edit to search by hand.',
-    where: 'item.pending = 0 AND item.metadata IS NULL',
+    where: NOT_IDENTIFIED,
   },
   {
     id: 'title_differs',

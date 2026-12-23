@@ -357,11 +357,29 @@ test('session: a scan in flight is asked for, not read back out of the row', () 
   // A crash mid-scan leaves the row saying `enriching` forever; the truthful
   // answer lives in the main process, so the card takes it as an argument.
   const db = fresh()
-  const { library } = seeded(db, [item('Author/Book')])
+  const { library } = seeded(db, [item('Author/Book', { metadata: { title: 'Book' } })])
 
   assert.equal(session.libraryCards(db)[0].state.id, 'clean')
   assert.equal(session.libraryCards(db, { isScanning: id => id === library.id })[0].state.id, 'scanning')
   db.close()
+})
+
+test('session: a library is only clean once every item has been looked up and found', () => {
+  const found = { metadata: { title: 'Book' } }
+  const stateOf = items => {
+    const db = fresh()
+    seeded(db, items)
+    const [{ state }] = session.libraryCards(db)
+    db.close()
+    return state
+  }
+  assert.deepEqual(stateOf([item('A/1', found), item('A/2'), item('A/3')]),
+    { id: 'unidentified', label: '2 not identified', tone: 'muted' })
+  assert.equal(stateOf([item('A/1', found), item('A/2'), item('A/3', { pending: true })]).label, '1 not looked up')
+  assert.equal(stateOf([item('A/1', found), item('A/2', { lookupError: 'timed out' })]).id, 'clean',
+    'a failed lookup is counted by the issue it carries, not as a miss')
+  assert.equal(stateOf([item('A/1'), item('A/2', { issues: [{ code: 'x', severity: 'info', label: 'x' }] })]).id, 'needs_attention')
+  assert.equal(stateOf([item('A/1', found)]).id, 'clean')
 })
 
 test('session: the fourth metric is the type-specific one, and only when it can be answered', () => {

@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 731 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 738 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -156,10 +156,11 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       a deleted scan's id is handed out again, and a run left alive after "Discard current scan" or
       removing a library wrote into the new scan and marked it cancelled. *Verified.* Every
       unfinished run is discarded with its rows, one a rescan had already replaced included.
-- [ ] **An item nobody could identify reads as correct.** *Verified* in the running app: a library
+- [x] **An item nobody could identify reads as correct.** *Verified* in the running app: a library
       where all 12 lookups found nothing says "Clean" on the home screen. An unmatched item gets no
-      issue, so `ItemCard.jsx` gives it the "Correctly filed" tick and no filter finds it. Say it
-      was not identified, make those items findable, and do not bury a tidy library in warnings.
+      issue, so `ItemCard.jsx` gives it the "Correctly filed" tick. (The "No match found" tab did
+      list them, but nothing pointed there.) Say it was not identified, make those items findable,
+      and do not bury a tidy library in warnings.
 
 ### UX
 

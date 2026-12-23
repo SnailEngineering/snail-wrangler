@@ -10,7 +10,7 @@
 // The fragments run against the `item` table and its `issue` rows, which are
 // media-agnostic; what the codes mean is not, which is why the list lives here.
 
-const { diffFlag, anyIssue } = require('../../filters')
+const { diffFlag, anyIssue, NOT_IDENTIFIED } = require('../../filters')
 
 // Names whose word boundaries are gone, books outside any author folder, old
 // exports, and folders nested past the walk limit. Grouped because they are
@@ -89,9 +89,9 @@ const FILTERS = [
   },
   {
     id: 'no_match',
-    label: 'No match found',
+    label: 'Not identified',
     help: 'Nothing on Audible matched confidently, so there is no proposal. Use Edit to search by hand.',
-    where: 'item.pending = 0 AND item.metadata IS NULL',
+    where: NOT_IDENTIFIED,
   },
   {
     // Split from `number_style` because they are different decisions. Changing

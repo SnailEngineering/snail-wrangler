@@ -2305,3 +2305,21 @@ test('ipc: two companions that would be renamed onto one name stop the move', as
   assert.deepEqual(tree.filter(name => !fs.existsSync(path.join(root, name))), [])
   db.close()
 })
+
+// --- items nobody could identify ------------------------------------------------
+
+test('ipc: a library where nothing was found does not read as clean, and says which', async () => {
+  const { db, invoke } = harness()
+  const cache = require('../src/main/db/repo/cache').forProvider(db, 'tmdb')
+  for (const year of ['1990', '1991']) cache.setBySearch('Home Video', year, { metadata: null, notFound: true, matchScore: 0 })
+  const { scanId } = await movieLibrary(invoke, db, {
+    tree: ['Home Video (1990)/a.mkv', 'Home Video (1991)/b.mkv', 'Inception (2010)/c.mkv'],
+  })
+  await until(async () => (await invoke('libraries:cards'))[0].state.id !== 'scanning')
+  const [card] = await invoke('libraries:cards')
+  assert.deepEqual(card.state, { id: 'unidentified', label: '2 not identified', tone: 'muted' })
+  assert.equal(card.metrics.issues, 0, 'and it is not counted as something wrong')
+  const listed = (await invoke('items:page', scanId, { filter: 'no_match' })).items
+  assert.deepEqual(listed.map(i => i.relativePath), ['Home Video (1990)', 'Home Video (1991)'])
+  db.close()
+})

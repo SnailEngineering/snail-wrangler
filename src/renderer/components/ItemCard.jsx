@@ -2,6 +2,7 @@ import React from 'react'
 import PathDiff from './PathDiff'
 import { valueAt } from '../../shared/fields.mjs'
 import { fileMoves } from '../../shared/sidecars.mjs'
+import { standing } from '../../shared/review.mjs'
 
 const SEVERITY_CLASS = { error: 'sev-error', warning: 'sev-warning', info: 'sev-info' }
 
@@ -44,7 +45,8 @@ export default function ItemCard({
     : []
   const hasIssues = issues?.length > 0
   const canFix = fixable ?? (item.changed && !!item.proposedPath)
-  const standDown = duplicate && !duplicate.isKeeper
+  const standDown = !!duplicate && !duplicate.isKeeper
+  const state = standing(item, { canFix, standDown })
 
   let cardClass = 'item-card'
   if (focused) cardClass += ' focused'
@@ -52,7 +54,7 @@ export default function ItemCard({
   if (item.pending) cardClass += ' pending'
   else if (canFix && approved) cardClass += ' has-issues approved'
   else if (hasIssues) cardClass += ' has-issues'
-  else cardClass += ' clean'
+  else if (state !== 'unidentified') cardClass += ' clean'
 
   return (
     <div className={cardClass} data-index={index} onMouseDown={onFocus}>
@@ -145,10 +147,15 @@ export default function ItemCard({
       </div>
 
       <div className="card-right">
-        {item.pending && <span className="pending-note">Looking up…</span>}
-        {!item.pending && !hasIssues && !canFix && <span className="clean-badge" title="Correctly filed">✓</span>}
-        {standDown && <span className="no-fix-note">Duplicate — standing by</span>}
-        {!item.pending && !standDown && hasIssues && !canFix && <span className="no-fix-note">No fix found</span>}
+        {state === 'pending' && <span className="pending-note">Looking up…</span>}
+        {state === 'correct' && <span className="clean-badge" title="Correctly filed">✓</span>}
+        {state === 'duplicate' && <span className="no-fix-note">Duplicate — standing by</span>}
+        {state === 'unidentified' && (
+          <span className="no-fix-note" title="The lookup found no match, so nothing is proposed. Use Edit to search by hand.">
+            Not identified
+          </span>
+        )}
+        {state === 'unfixable' && <span className="no-fix-note">No fix found</span>}
         {canFix && (
           <>
             <button

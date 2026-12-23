@@ -325,3 +325,12 @@ test('media types: every ready type says what its search box looks through', () 
     assert.equal(typeof type.searchHint, 'string', type.id)
   }
 })
+
+test('media types: every ready type can list what it could not identify', () => {
+  const { NOT_IDENTIFIED } = require('../src/main/filters')
+  for (const type of mediaTypes.list().filter(t => t.status === 'ready')) {
+    const tab = type.filters.find(f => f.id === 'no_match')
+    assert.equal(tab?.where, NOT_IDENTIFIED, type.id)
+    assert.equal(tab.label, 'Not identified', type.id)
+  }
+})

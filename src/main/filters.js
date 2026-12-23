@@ -12,6 +12,11 @@ const quote = code => `'${String(code).replace(/'/g, "''")}'`
 const anyIssue = codes =>
   `EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id AND issue.code IN (${codes.map(quote).join(', ')}))`
 
+// Looked up, and nothing was found. Not one still waiting, and not one whose
+// lookup failed: that says nothing about whether the provider knows it, and
+// carries an issue of its own.
+const NOT_IDENTIFIED = 'item.pending = 0 AND item.metadata IS NULL AND item.lookup_error IS NULL'
+
 // Every type needs an "everything" tab, and the repo needs something safe to
 // fall back on when asked for a filter that is not in the list.
 const ALL = { id: 'all', label: 'All', help: 'Everything found, including what is already filed correctly.', where: '1' }
@@ -56,4 +61,4 @@ function describe(filters) {
   return (filters ?? []).map(({ id, label, help }) => ({ id, label, help }))
 }
 
-module.exports = { whereFor, describe, diffFlag, anyIssue, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }
+module.exports = { NOT_IDENTIFIED, whereFor, describe, diffFlag, anyIssue, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }
