@@ -350,6 +350,8 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // the order they happen in is the app's.
   async function enrichItem(item, run, carriedOver) {
     const { type, cache, libraryPath, options, pattern } = run
+    const edit = editFor(item, run, carriedOver)
+    if (edit) return enrichEdited(item, run, edit)
     const identity = type.identityOf?.(item) ?? null
     // The relPath fallback exists for an item with no identity of its own —
     // one only ever resolved by title search, which has nothing else to key
@@ -359,7 +361,8 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     // that disagrees with whatever the last scan matched it to by path. That
     // is exactly the shape of a bad title-search match calcifying across
     // every rescan forever — the fix has to re-identify, not carry it over.
-    const carried = (identity && carriedOver.get(identity)) || (identity == null && carriedOver.get(item.relativePath)) || null
+    const byId = identity && carriedOver.get(identity)
+    const carried = (byId && !byId.editedAt && byId) || (identity == null && carriedOver.get(item.relativePath)) || null
 
     let metadata = carried?.metadata ?? null
     let lookupError = null
@@ -415,6 +418,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
           issues: type.computeIssues(item, metadata, diff),
           lookupError: null,
           pending: false,
+          edited: false,
         },
         usedApi,
         lookupError: null,
@@ -424,8 +428,51 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     return unresolved(item, type, { metadata: layoutError ? metadata : null, matchScore, layoutError, lookupError })
   }
 
+  // The hand edit this item carries, if it has one. An edit belongs to the item
+  // it was made on, which is the one at that path; not to every copy with the
+  // same id. It follows an item somebody moved outside the app only where the
+  // name it has now states the edit's own id, and nothing else has it: not an
+  // unedited item before, and no second folder now.
+  function editFor(item, run, carriedOver) {
+    const here = carriedOver.edits.get(item.relativePath)
+    if (here) return here
+    const identity = run.type.identityOf?.(item) ?? null
+    const known = identity && carriedOver.get(identity)
+    return known?.editedAt && !run.present.has(known.editedAt) && run.claims.get(identity) === 1 ? known : null
+  }
+
+  // What a scan found, as `editFor` asks about it.
+  function sightings(type, items) {
+    const claims = new Map()
+    for (const item of items) {
+      const identity = type.identityOf?.(item) ?? null
+      if (identity) claims.set(identity, (claims.get(identity) ?? 0) + 1)
+    }
+    return { present: new Set(items.map(item => item.relativePath)), claims }
+  }
+
+  // Proposed the way the edit drawer proposed it. `propose` would keep a title
+  // or an edition the folder already has, which is what was edited away.
+  function enrichEdited(item, run, { metadata }) {
+    try {
+      const { proposal, proposedRelativePath, diff } = run.type.rebuild(item, metadata, run.libraryPath, { pattern: run.pattern })
+      return {
+        stale: false, refresh: null, matchScore: 0, usedApi: false, lookupError: null,
+        item: {
+          ...proposal, proposedRelativePath, diff,
+          changed: diff.changed, structural: diff.structural, cosmetic: false,
+          issues: run.type.computeIssues(item, metadata, diff),
+          lookupError: null, pending: false, edited: true,
+        },
+      }
+    } catch (err) {
+      if (!(err instanceof templates.TemplateError)) throw err
+      return unresolved(item, run.type, { metadata, layoutError: err.message, edited: true })
+    }
+  }
+
   // An item with nowhere to go, saying why.
-  function unresolved(item, type, { metadata = null, matchScore = 0, layoutError = null, lookupError = null } = {}) {
+  function unresolved(item, type, { metadata = null, matchScore = 0, layoutError = null, lookupError = null, edited = false } = {}) {
     const issues = type.computeIssues(item, null)
     if (layoutError) {
       issues.push({ code: 'layout_unfillable', label: layoutError, severity: 'warning' })
@@ -449,6 +496,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
         issues,
         lookupError,
         pending: false,
+        edited,
       },
       usedApi: false,
       lookupError,
@@ -464,7 +512,8 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       return await enrichItem(item, run, carriedOver)
     } catch (err) {
       console.error(`[scan] ${item.relativePath}:`, err)
-      return unresolved(item, run.type, { lookupError: messageOf(err) })
+      const edit = editFor(item, run, carriedOver)
+      return unresolved(item, run.type, { metadata: edit?.metadata ?? null, edited: !!edit, lookupError: messageOf(err) })
     }
   }
 
@@ -608,14 +657,23 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   function carryOverFrom(libraryId) {
     const previous = scansRepo.latest(db, libraryId)
     const carried = new Map()
+    // Hand edits, by path: see editFor.
+    carried.edits = new Map()
     if (!previous) return carried
-    for (const item of itemsRepo.listForScan(db, previous.id)) {
-      if (!item.metadata) continue
+    const items = itemsRepo.listForScan(db, previous.id).filter(item => item.metadata)
+    // Edited ones first, so that what a provider said about an id is what
+    // anything else with that id gets.
+    for (const item of [...items.filter(i => i.edited), ...items.filter(i => !i.edited)]) {
+      if (item.edited) {
+        const edit = { metadata: item.metadata, matchScore: null, editedAt: item.relPath }
+        carried.edits.set(item.relPath, edit)
+        if (item.externalId) carried.set(item.externalId, edit)
+        continue
+      }
       const known = {
         metadata: item.metadata,
-        // A hand edit replaced the match, so the old score is not about it.
         // Null rather than 0: "unscored" is what lets a type judge for itself.
-        matchScore: !item.edited && item.matchScore > 0 ? item.matchScore : null,
+        matchScore: item.matchScore > 0 ? item.matchScore : null,
       }
       if (item.metadata.asin) carried.set(item.metadata.asin, known)
       if (item.externalId) carried.set(item.externalId, known)
@@ -810,10 +868,13 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       ? folders.filter(f => !itemsRepo.getByRelPath(db, previous.id, f.relativePath)).length
       : null
 
+    const seen = sightings(type, [...folders, ...rebuilt])
     // Every item starts as a placeholder so the library is browsable at once.
-    const items = classified.map(item => ({
+    // One edited by hand has its edit from the start: a scan stopped before it
+    // gets that far is the only thing the next one carries over from.
+    const items = classified.map(item => ({ item, edit: editFor(item, { type, ...seen }, carriedOver) })).map(({ item, edit }) => ({
       ...item,
-      metadata: null,
+      metadata: edit?.metadata ?? null,
       proposedPath: null,
       proposedRelativePath: null,
       confidence: 0,
@@ -823,9 +884,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       issues: type.computeIssues(item, null),
       lookupError: null,
       pending: true,
-      // An item rebuilt from its row for a partial scan is being proposed
-      // again, exactly as a full scan would propose it.
-      edited: false,
+      edited: !!edit,
     }))
 
     const startedAt = new Date().toISOString()
@@ -878,6 +937,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       // What each carried approval was for, so one whose proposal changes can
       // be revoked as the new proposal lands.
       approvedBefore: previous ? itemsRepo.approvedProposals(db, previous.id) : new Map(),
+      ...seen,
       cancelled: false, pending: [], stats: () => ({}),
     }
     enrichments.set(library.id, run)

@@ -2787,3 +2787,83 @@ test('ipc: a folder re-cased by a batch that was cut short takes the rows beside
   assert.deepEqual(rows, ['Brandon Sanderson', 'Brandon Sanderson'])
   db.close()
 })
+
+// --- what the user decided -------------------------------------------------------
+
+test('ipc: a hand edit survives rescans as an edit, whatever the folder already says', async () => {
+  const { db, invoke } = harness()
+  const w = book('B003EZYDBO', 'The Lion: Son of the Forest', 'Mike Brooks')
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('Mike Brooks', 'The Lion [B003EZYDBO]'), w], [path.join('Old', 'The Lion [B003EZYDBO]'), w],
+  ])
+  const edited = await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'THE LION', asin: 'B00AAAAAAA' } })
+  await invoke('items:approve', scanId, edited.path, true)
+  for (const n of [1, 2]) {
+    const { scanId: next } = await invoke('library:scan', library.id)
+    const [first, other] = await settled(invoke, next)
+    assert.deepEqual([first.edited, first.metadata.title, first.metadata.asin, first.proposedRelativePath, first.cosmetic, first.approved],
+      [true, 'THE LION', 'B00AAAAAAA', edited.proposedRelativePath, false, true], `rescan ${n}`)
+    assert.deepEqual([other.edited, other.metadata.title], [false, w.title], 'and the other copy has not caught it')
+  }
+  db.close()
+})
+
+test('ipc: a hand edit outlives a scan stopped before reaching it', async t => {
+  const { db, invoke } = harness()
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')], [path.join('B', 'Two [B00OINDP7O]'), book('B00OINDP7O', 'Two', 'B')],
+  ])
+  await invoke('proposals:rebuild', { scanId, itemPath: items[1].path, overrides: { title: 'Deux' } })
+  const type = require('../src/main/media').get('audiobooks')
+  const propose = type.propose
+  t.mock.method(type, 'propose', (...a) => { invoke('library:cancel', library.id); return propose(...a) })
+  const { scanId: stopped } = await invoke('library:scan', library.id)
+  await until(async () => (await invoke('scan:current', library.id)).scan.cancelled)
+  const row = (await invoke('items:page', stopped, { filter: 'all' })).items[1]
+  assert.deepEqual([row.pending, row.edited, row.metadata?.title], [true, true, 'Deux'])
+  t.mock.restoreAll()
+  const { scanId: next } = await invoke('library:scan', library.id)
+  assert.deepEqual((await settled(invoke, next)).map(i => [i.edited, i.metadata.title]), [[false, 'One'], [true, 'Deux']])
+  db.close()
+})
+
+test('ipc: an edit follows a folder renamed outside the app only by the id it was given', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items, root } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')],
+  ])
+  await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Uno', asin: 'B00AAAAAAA' } })
+  fs.renameSync(path.join(root, 'A', 'One [B003EZYDBO]'), path.join(root, 'A', 'Something [B00AAAAAAA]'))
+  const { scanId: next } = await invoke('library:scan', library.id)
+  const [found] = await settled(invoke, next)
+  assert.deepEqual([found.edited, found.metadata.title], [true, 'Uno'])
+  db.close()
+})
+
+test('ipc: an edit that borrowed an id does not spread to the folder that has it', async () => {
+  const { db, invoke } = harness()
+  const two = book('B00OINDP7O', 'Two', 'B')
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')], [path.join('B', 'Two [B00OINDP7O]'), two],
+  ])
+  // The second book is looked up again rather than carried, so only the edit has its id.
+  db.prepare('UPDATE item SET metadata = NULL, external_id = NULL WHERE scan_id = ? AND rel_path = ?').run(scanId, path.join('B', 'Two [B00OINDP7O]'))
+  await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Uno', asin: 'B00OINDP7O' } })
+  const { scanId: next } = await invoke('library:scan', library.id)
+  assert.deepEqual((await settled(invoke, next)).map(i => [i.edited, i.metadata.title]), [[true, 'Uno'], [false, 'Two']])
+  db.close()
+})
+
+test('ipc: an edit follows its id to neither of two folders that both state it', async () => {
+  const { db, invoke } = harness()
+  const { library, scanId, items, root } = await audiobookLibrary(invoke, db, [
+    [path.join('A', 'One [B003EZYDBO]'), book('B003EZYDBO', 'One', 'A')],
+  ])
+  await invoke('proposals:rebuild', { scanId, itemPath: items[0].path, overrides: { title: 'Uno' } })
+  const old = path.join(root, 'A', 'One [B003EZYDBO]')
+  fs.cpSync(old, path.join(root, 'A', 'First [B003EZYDBO]'), { recursive: true })
+  fs.renameSync(old, path.join(root, 'A', 'Second [B003EZYDBO]'))
+  const { scanId: next } = await invoke('library:scan', library.id)
+  assert.deepEqual((await settled(invoke, next)).map(i => [i.edited, i.metadata.title]), [[false, 'One'], [false, 'One']])
+  db.close()
+})
