@@ -446,6 +446,37 @@ test('moves: an undo settles moves it never planned', () => {
   db.close()
 })
 
+test('moves: settling a batch finds each move by where it came from', () => {
+  const db = fresh()
+  const { library: { id: libraryId } } = seed(db)
+  const rows = () => moves.listForBatch(db, 'b').map(m => [m.fromRel, m.toRel, m.kind, m.status, m.reason])
+  moves.plan(db, { batchId: 'b', libraryId, moves: [{ fromRel: 'A', toRel: 'X' }, { fromRel: 'B', toRel: 'Y', kind: 'file' }, { fromRel: 'A', toRel: 'Z' }] })
+  moves.settle(db, 'b', [
+    { fromRel: 'A', toRel: 'X', status: 'moved' },
+    { fromRel: 'C', toRel: 'W', kind: 'file', status: 'moved' },
+    { fromRel: 'C', toRel: 'W', status: 'undone', reason: 'later' },
+  ])
+  assert.deepEqual(rows(), [
+    ['A', 'X', 'folder', 'moved', null], ['B', 'Y', 'file', 'planned', null],
+    ['A', 'X', 'folder', 'moved', null], ['C', 'W', 'file', 'undone', 'later'],
+  ])
+  db.close()
+})
+
+test('moves: settling a very large batch does not search the whole of it for each move', () => {
+  const db = fresh()
+  const { library: { id: libraryId } } = seed(db)
+  const all = Array.from({ length: 20000 }, (_, i) => ({ fromRel: `In/${i}`, toRel: `Out/${i}` }))
+  moves.plan(db, { batchId: 'big', libraryId, moves: all })
+  const started = performance.now()
+  moves.settle(db, 'big', all.map(m => ({ ...m, status: 'moved' })))
+  const took = performance.now() - started
+  assert.equal(moves.unsettled(db, libraryId).size, 0)
+  // A fraction of a second; searched for one at a time it is a quarter of a minute.
+  assert.ok(took < 5000, `${Math.round(took)} ms`)
+  db.close()
+})
+
 // --- bulk selection, retention and carry-over ----------------------------
 
 const fixable = (relPath, extra = {}) => item(relPath, {

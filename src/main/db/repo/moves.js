@@ -36,22 +36,27 @@ function plan(db, { batchId, libraryId = null, reverses = null, moves }) {
   })
 }
 
+// Finds its rows by reading the batch once. Nothing indexes `from_rel`, so an
+// UPDATE that looked for one searched the whole batch for every move in it.
 function settle(db, batchId, results) {
   const now = new Date().toISOString()
   return transaction(db, () => {
-    const update = db.prepare(`
-      UPDATE move SET status = ?, to_rel = ?, reason = ?, updated_at = ?
-      WHERE batch_id = ? AND from_rel = ?
-    `)
+    const rows = new Map()
+    for (const { id, from_rel: from } of db.prepare('SELECT id, from_rel FROM move WHERE batch_id = ?').all(batchId)) {
+      rows.set(from, [...(rows.get(from) ?? []), id])
+    }
+    const update = db.prepare('UPDATE move SET status = ?, to_rel = ?, reason = ?, updated_at = ? WHERE id = ?')
     const insert = db.prepare(`
       INSERT INTO move (batch_id, from_rel, to_rel, kind, status, reason, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, ?)
     `)
     for (const r of results) {
-      const info = update.run(r.status, nullable(r.toRel), nullable(r.reason ?? null), now, batchId, r.fromRel)
+      const known = rows.get(r.fromRel) ?? []
+      for (const id of known) update.run(r.status, nullable(r.toRel), nullable(r.reason ?? null), now, id)
       // An undo settles moves that were never planned under its own batch id.
-      if (info.changes === 0) {
-        insert.run(batchId, r.fromRel, nullable(r.toRel), r.kind ?? 'folder', r.status, nullable(r.reason ?? null), now)
+      if (known.length === 0) {
+        const info = insert.run(batchId, r.fromRel, nullable(r.toRel), r.kind ?? 'folder', r.status, nullable(r.reason ?? null), now)
+        rows.set(r.fromRel, [info.lastInsertRowid])
       }
     }
   })

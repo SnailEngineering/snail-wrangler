@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 874 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 876 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -236,6 +236,9 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       could pause the app. On a local temp disk a whole check took 0.16 s for 1,000 moved files,
       0.7 s for 3,000 and 1.5 s for 5,000; a share was not measured. Yielding between entries would
       let a move or a second check start halfway, so it needs the check to hold the library first
+- [x] Settling a batch in the database searched the whole batch for every move in it, at the end of
+      every move and undo as well as in reconciliation. *Verified:* it was two thirds of the 1.5 s
+      above, and 18,000 moves took 18.7 s to check; without it, 1.9 s
 - [x] Remember which duplicate copy was chosen. *Done:* the choice is on the kept row, is carried by
       path across rescans, moves and undo, and lapses if that copy goes or stops being the same item
 - [x] Keep hand edits and the "Edited" mark across a rescan. *Done:* an edit belongs to the item at

@@ -324,13 +324,20 @@ function followUndos(db, library, { entries, undos }, running) {
       })))
     transaction(db, () => {
       followMoves(db, library, backwards, { back: true })
+      // Settled a batch at a time, not a move at a time.
+      const results = new Map()
+      const settle = (batchId, result) => {
+        if (!results.has(batchId)) results.set(batchId, [])
+        results.get(batchId).push(result)
+      }
       for (const m of behind) {
         const undone = m.entry.status === 'undone'
         const status = undone ? 'undone' : m.entry.reason === UNDO_REASONS[UNKNOWN] ? UNKNOWN : NOT_MOVED
-        movesRepo.settle(db, m.batchId, [{ ...m, status, reason: undone ? null : m.entry.reason }])
-        if (undone && movesRepo.batchExists(db, m.reverses)) {
-          movesRepo.settle(db, m.reverses, [{ fromRel: m.toRel, toRel: m.fromRel, kind: m.kind, status: 'undone' }])
-        }
+        settle(m.batchId, { ...m, status, reason: undone ? null : m.entry.reason })
+        if (undone) settle(m.reverses, { fromRel: m.toRel, toRel: m.fromRel, kind: m.kind, status: 'undone' })
+      }
+      for (const [batchId, rows] of results) {
+        if (movesRepo.batchExists(db, batchId)) movesRepo.settle(db, batchId, rows)
       }
     })
   }
