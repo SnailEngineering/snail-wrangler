@@ -234,6 +234,53 @@ function tryAppend(libraryPath, events) {
 // to know that rather than find out when they look for it.
 const withJournal = (result, journalError) => (journalError ? { ...result, journalError } : result)
 
+// On a case-insensitive volume `brandon sanderson/` already answers to
+// `Brandon Sanderson/`, so creating the destination's parents does nothing and
+// renaming the item leaves them spelled as they were. This renames each folder
+// the two paths share that differs only in case, from the top down, and
+// returns those renames for `restoreCase` to reverse.
+//
+// Only folders on *both* paths: the item is already inside them, so a move
+// back restores them the same way. Where case makes two different folders,
+// `sameEntry` says so and nothing happens here.
+function matchCase(from, to, libraryPath) {
+  const renamed = []
+  if (!libraryPath || !isInsideRoot(from, libraryPath) || !isInsideRoot(to, libraryPath)) return renamed
+  const parents = p => path.relative(libraryPath, path.dirname(p)).split(path.sep)
+  const [have, want] = [parents(from), parents(to)]
+  const fold = name => name.normalize('NFC').toLowerCase()
+  let dir = libraryPath
+  try {
+    for (let i = 0; i < Math.min(have.length, want.length); i++) {
+      const wanted = path.join(dir, want[i])
+      if (have[i] !== want[i]) {
+        if (!sameEntry(path.join(dir, have[i]), wanted)) break
+        // What the disk says, which need not be what `from` says: an item
+        // moved before this one may have re-cased the folder already. Calling
+        // that a rename of ours would let a failure here put the old spelling
+        // back under the item that did move.
+        const names = fs.readdirSync(dir)
+        if (!names.includes(want[i])) {
+          const current = path.join(dir, names.find(n => fold(n) === fold(want[i])) ?? have[i])
+          fs.renameSync(current, wanted)
+          renamed.push({ from: current, to: wanted })
+        }
+      }
+      dir = wanted
+    }
+  } catch (err) {
+    restoreCase(renamed)
+    throw err
+  }
+  return renamed
+}
+
+function restoreCase(renamed) {
+  for (const r of [...renamed].reverse()) {
+    try { fs.renameSync(r.to, r.from) } catch { /* best effort */ }
+  }
+}
+
 async function moveFolder(proposal, libraryPath, batchId) {
   const { path: from, proposedPath: to } = proposal
 
@@ -242,6 +289,7 @@ async function moveFolder(proposal, libraryPath, batchId) {
     return { from, to, status: 'skipped', reason: 'no change' }
   }
 
+  let recased = []
   try {
     fs.mkdirSync(path.dirname(to), { recursive: true })
 
@@ -253,8 +301,10 @@ async function moveFolder(proposal, libraryPath, batchId) {
       return { from, to, status: 'error', reason: 'destination already exists' }
     }
 
+    recased = matchCase(from, to, libraryPath)
     fs.renameSync(from, to)
   } catch (err) {
+    restoreCase(recased)
     record(libraryPath, batchId, { event: 'failed', from, to, kind: 'folder', reason: err.message })
     return { from, to, status: 'error', reason: err.message }
   }
@@ -263,7 +313,7 @@ async function moveFolder(proposal, libraryPath, batchId) {
   // goes wrong can make that a failure.
   pruneEmptyAncestors(path.dirname(from), libraryPath)
   const journalError = record(libraryPath, batchId, { event: 'moved', from, to, kind: 'folder' })
-  return withJournal({ from, to, status: 'moved', timestamp: new Date().toISOString() }, journalError)
+  return withJournal({ from, to, status: 'moved', timestamp: new Date().toISOString(), recased }, journalError)
 }
 
 // Files an OS leaves in a folder on its own account: Finder's view settings
@@ -321,9 +371,11 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
 
   const moves = fileMoves({ from, to, sidecars: proposal.sidecars })
   const done = []
+  let recased = []
 
   try {
     fs.mkdirSync(path.dirname(to), { recursive: true })
+    recased = matchCase(from, to, libraryPath)
     for (const move of moves) {
       // Checked again here rather than trusted from preflight: a sidecar's
       // destination can be taken by the file moved a line earlier. Excludes
@@ -340,6 +392,7 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
     for (const move of done.reverse()) {
       try { fs.renameSync(move.to, move.from) } catch { /* best effort */ }
     }
+    restoreCase(recased)
     record(libraryPath, batchId, { event: 'failed', from, to, kind: 'file', group: from, reason: err.message })
     return { from, to, status: 'error', reason: err.message }
   }
@@ -350,7 +403,7 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
   })))
   pruneEmptyAncestors(path.dirname(from), libraryPath)
 
-  return withJournal({ from, to, status: 'moved', timestamp, files: moves }, journalError)
+  return withJournal({ from, to, status: 'moved', timestamp, files: moves, recased }, journalError)
 }
 
 // One entry point, so the caller does not choose which guard applies.
@@ -362,5 +415,5 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 
 module.exports = {
   move, moveFolder, moveFile, planBatch, readLog, readRaw, appendEvents, moveLogPath,
-  pruneEmptyAncestors, noteFormerRoot, REFUSED,
+  pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED,
 }

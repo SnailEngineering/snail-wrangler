@@ -1669,6 +1669,70 @@ test('ipc: history says what moved where, in the library\'s own terms', async ()
   db.close()
 })
 
+test('ipc: re-casing an author folder for one book keeps the scan in step for the rest', async () => {
+  const { db, dir, invoke } = harness()
+  fs.mkdirSync(path.join(dir, 'probe'))
+  const ignoresCase = fs.existsSync(path.join(dir, 'PROBE'))
+  const { library, root, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('brandon sanderson', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+    [path.join('brandon sanderson', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson')],
+  ])
+  const chosen = items.find(b => b.metadata.title === 'Warbreaker')
+  await invoke('items:approve', scanId, chosen.path, true)
+  const { results, batchId } = await invoke('proposals:execute', {
+    scanId, approved: await invoke('items:approved', scanId),
+  })
+  assert.deepEqual(results.map(r => r.status), ['moved'])
+
+  // Elantris was not approved. Where case is ignored it is under the new
+  // spelling anyway; where it is not, it has not moved.
+  const other = ignoresCase ? 'Brandon Sanderson' : 'brandon sanderson'
+  const paths = async id => (await settled(invoke, id)).map(b => b.relativePath).sort()
+  const expected = [path.join('Brandon Sanderson', 'Warbreaker [B003EZYDBO]'), path.join(other, 'Elantris [B002UZJGYY]')].sort()
+  assert.deepEqual(await paths(scanId), expected)
+
+  // A partial scan copies what is outside the folder by exact path, so a row
+  // left under the old spelling would come back as a second copy.
+  const partial = await invoke('library:scan-folder', library.id, path.join(root, 'Brandon Sanderson'))
+  assert.deepEqual(await paths(partial.scanId), expected)
+
+  const undone = await invoke('history:undo', library.id, batchId)
+  assert.deepEqual(undone.map(r => r.status), ['undone'])
+  assert.deepEqual(await paths(partial.scanId),
+    ['Elantris [B002UZJGYY]', 'Warbreaker [B003EZYDBO]'].map(n => path.join('brandon sanderson', n)))
+  db.close()
+})
+
+test('ipc: undoing out of order still finds an item whose folder was re-cased since', async () => {
+  const { db, dir, invoke } = harness()
+  fs.mkdirSync(path.join(dir, 'probe'))
+  const ignoresCase = fs.existsSync(path.join(dir, 'PROBE'))
+  const shelved = path.join('Books', 'Warbreaker [B003EZYDBO]')
+  const { library, scanId, items } = await audiobookLibrary(invoke, db, [
+    [path.join('brandon sanderson', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson')],
+    [shelved, book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+  ])
+  const run = async title => {
+    await invoke('items:approve', scanId, items.find(b => b.metadata.title === title).path, true)
+    const { results, batchId } = await invoke('proposals:execute', {
+      scanId, approved: await invoke('items:approved', scanId),
+    })
+    assert.deepEqual(results.map(r => r.status), ['moved'])
+    return batchId
+  }
+  const first = await run('Elantris')
+  const second = await run('Warbreaker')
+
+  // Undoing the first re-cases the folder the second moved its book into.
+  for (const batchId of [first, second]) {
+    assert.deepEqual((await invoke('history:undo', library.id, batchId)).map(r => r.status), ['undone'])
+  }
+  assert.deepEqual((await settled(invoke, scanId)).map(b => b.relativePath).sort(),
+    [shelved, path.join('brandon sanderson', 'Elantris [B002UZJGYY]')].sort(),
+    ignoresCase ? 'the row is found under its new spelling' : 'the folders were never one')
+  db.close()
+})
+
 test('ipc: pointing a library at its new mount keeps moves logged with absolute paths undoable', async () => {
   const { db, invoke } = harness()
   const root = tempDir('oldmount')

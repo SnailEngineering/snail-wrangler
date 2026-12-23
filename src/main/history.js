@@ -1,6 +1,6 @@
 const fs = require('fs')
 const path = require('path')
-const { readLog, appendEvents, pruneEmptyAncestors } = require('./executor')
+const { readLog, appendEvents, pruneEmptyAncestors, matchCase, restoreCase } = require('./executor')
 const { isInsideRoot } = require('./paths')
 const { sameEntry } = require('./preflight')
 
@@ -158,7 +158,11 @@ function undoOne(item, libraryPath) {
   if (!item.ok) return item
 
   const done = []
+  let recased = []
   try {
+    // A move that corrected a parent folder's capitalisation goes back to the
+    // spelling it had. One operation's files share a folder, so once is enough.
+    recased = matchCase(item.undoFrom, item.undoTo, libraryPath)
     for (const f of item.files) {
       fs.mkdirSync(path.dirname(f.undoTo), { recursive: true })
       fs.renameSync(f.undoFrom, f.undoTo)
@@ -170,13 +174,14 @@ function undoOne(item, libraryPath) {
     for (const f of done.reverse()) {
       try { fs.renameSync(f.undoTo, f.undoFrom) } catch { /* best effort */ }
     }
+    restoreCase(recased)
     return { ...item, ok: false, reason: err.message }
   }
   // Filing a loose film created a folder for it. Undoing that has to take
   // the folder with it, or the library keeps an empty one the next scan has
   // to report as holding nothing.
   for (const f of done) pruneEmptyAncestors(path.dirname(f.undoFrom), libraryPath)
-  return { ...item, status: 'undone' }
+  return { ...item, status: 'undone', recased }
 }
 
 module.exports = { listBatches, planUndo, executeUndo }

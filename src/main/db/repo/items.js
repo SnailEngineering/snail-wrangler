@@ -1,3 +1,4 @@
+const path = require('path')
 const { transaction, bool, nullable, json, parseJson } = require('../index')
 const { whereFor, searchText, likePattern, anyIssue, ALL } = require('../../filters')
 
@@ -207,6 +208,53 @@ function relocate(db, scanId, fromRel, toRel, { name, issues = [] } = {}) {
     insertIssues(db, found.id, issues)
     return found.id
   })
+}
+
+// What is put on an item an undo sent back: whatever was wrong with its
+// location is wrong again, and only a re-scan re-derives the detail.
+const STALE = { code: 'stale', label: 'Re-scan to re-check', severity: 'info' }
+
+// A folder above some items was renamed by case alone, because one item under
+// it was moved. The others were not approved, but they are under the new
+// spelling now, and a partial scan compares these paths exactly.
+//
+// One that is now where it was proposed to go has nothing left to fix. One
+// that was in place and no longer is — an undo — is marked for a re-scan,
+// keeping whatever else was wrong with it.
+function recaseFolder(db, scanId, fromRel, toRel) {
+  const start = `${fromRel}${path.sep}`
+  const under = 'scan_id = ? AND substr(rel_path, 1, length(?)) = ?'
+  return transaction(db, () => {
+    const rows = db.prepare(`SELECT id, rel_path, proposed_rel_path FROM item WHERE ${under}`)
+      .all(scanId, start, start)
+    const rename = db.prepare('UPDATE OR IGNORE item SET rel_path = ? WHERE id = ?')
+    const settle = db.prepare('UPDATE item SET diff = NULL, structural = 0, cosmetic = 0, approved = 0 WHERE id = ?')
+    const clearIssues = db.prepare('DELETE FROM issue WHERE item_id = ?')
+    const unplace = db.prepare(`
+      UPDATE item SET proposed_rel_path = NULL, diff = NULL, structural = 0, cosmetic = 0, approved = 0 WHERE id = ?
+    `)
+    for (const row of rows) {
+      const relPath = toRel + row.rel_path.slice(fromRel.length)
+      if (rename.run(relPath, row.id).changes === 0) continue
+      if (row.proposed_rel_path === relPath) {
+        settle.run(row.id)
+        clearIssues.run(row.id)
+      } else if (row.proposed_rel_path === row.rel_path) {
+        unplace.run(row.id)
+        insertIssues(db, row.id, [STALE])
+      }
+    }
+    db.prepare(`UPDATE skipped SET rel_path = ? || substr(rel_path, length(?) + 1) WHERE ${under}`)
+      .run(toRel, fromRel, scanId, start, start)
+    return rows.length
+  })
+}
+
+// The rows whose path differs from this one by capitalisation alone.
+function relPathsByCase(db, scanId, relPath) {
+  const fold = p => p.normalize('NFC').toLowerCase()
+  return db.prepare('SELECT rel_path FROM item WHERE scan_id = ?').all(scanId)
+    .map(r => r.rel_path).filter(p => p !== relPath && fold(p) === fold(relPath))
 }
 
 function countForScan(db, scanId) {
@@ -420,7 +468,7 @@ function carryApprovals(db, fromScanId, toScanId) {
 
 module.exports = {
   insertMany, enrichMany, listForScan, getByRelPath, listApproved,
-  setApproved, applyEdit, relocate, countForScan,
+  setApproved, applyEdit, relocate, recaseFolder, relPathsByCase, STALE, countForScan,
   counts, page, actionCounts, approveMatching, setApprovedOne,
   approvedCount, listApprovedItems, listForGrouping, spread, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,

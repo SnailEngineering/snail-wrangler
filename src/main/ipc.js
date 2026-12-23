@@ -5,7 +5,7 @@ const scanner = require('./scanner')
 const executor = require('./executor')
 const session = require('./session')
 const filters = require('./filters')
-const { preflight } = require('./preflight')
+const { preflight, sameEntry } = require('./preflight')
 const history = require('./history')
 const { findDuplicates } = require('../shared/duplicates.mjs')
 const { backgroundFor } = require('../shared/theme.mjs')
@@ -971,6 +971,26 @@ function registerHandlers(windowFor, db) {
 
   // --- executing ----------------------------------------------------------
 
+  // Items that were not part of the batch but sit under a folder it re-cased.
+  // Run after every relocation, which finds its rows by the paths they had.
+  const recaseSiblings = (scanId, root, results) => {
+    for (const r of results.flatMap(result => result.recased ?? [])) {
+      itemsRepo.recaseFolder(db, scanId, path.relative(root, r.from), path.relative(root, r.to))
+    }
+  }
+
+  // Which row an undo is about. moves.log spells a path as it was when the
+  // move ran, and a folder above it may have been re-cased since, taking the
+  // row with it. Only a row with nothing else at its path can be that one: on a
+  // volume where case matters, a differently cased path is another item.
+  const rowPath = (scanId, root, relPath, restored) => {
+    if (itemsRepo.getByRelPath(db, scanId, relPath)) return relPath
+    return itemsRepo.relPathsByCase(db, scanId, relPath).find(candidate => {
+      const absolute = path.join(root, candidate)
+      return !fs.existsSync(absolute) || sameEntry(absolute, restored)
+    }) ?? relPath
+  }
+
   ipcMain.handle('proposals:execute', async (_, { scanId, approved }) => {
     const library = scanLibrary(scanId)
     const type = typeFor(library)
@@ -1053,6 +1073,7 @@ function registerHandlers(windowFor, db) {
           { name: path.basename(result.to) }
         )
       }
+      recaseSiblings(scanId, libraryPath, results.filter(r => r.status === 'moved'))
       itemsRepo.setApproved(db, scanId, [])
     })
 
@@ -1188,16 +1209,17 @@ function registerHandlers(windowFor, db) {
         for (const r of undone) {
           itemsRepo.relocate(
             db, current.scan.id,
-            path.relative(libraryPath, r.undoFrom),
+            rowPath(current.scan.id, libraryPath, path.relative(libraryPath, r.undoFrom), r.undoTo),
             path.relative(libraryPath, r.undoTo),
             {
               name: path.basename(r.undoTo),
               // The book is back where it started, so whatever was wrong with
               // its location is wrong again. A rescan re-derives the detail.
-              issues: [{ code: 'stale', label: 'Re-scan to re-check', severity: 'info' }],
+              issues: [itemsRepo.STALE],
             }
           )
         }
+        recaseSiblings(current.scan.id, libraryPath, undone)
       })
 
       // The log settles the original move as `undone` so it stops counting as

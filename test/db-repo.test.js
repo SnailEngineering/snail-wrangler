@@ -337,6 +337,45 @@ test('items: an undo can put the problems back with the folder', () => {
   db.close()
 })
 
+test('items: re-casing a folder carries every item and skipped entry under it', () => {
+  const db = fresh()
+  const { library, scanId } = seed(db)
+  const issues = [{ code: 'wrong_author', severity: 'warning', label: 'Wrong author folder' }]
+  const p = (...parts) => path.join(...parts)
+  items.insertMany(db, {
+    libraryId: library.id,
+    scanId,
+    items: [
+      item(p('brandon sanderson', 'A'), { proposedRelPath: p('Brandon Sanderson', 'A'), structural: true, issues }),
+      item(p('brandon sanderson', 'B'), { proposedRelPath: p('Brandon Sanderson', '1 - B'), structural: true, issues }),
+      item(p('brandon sanderson 2', 'C'), { proposedRelPath: p('X', 'C'), issues }),
+      item(p('brandon sanderson', 'D'), {
+        proposedRelPath: p('brandon sanderson', 'D'), issues: [{ code: 'missing_asin', severity: 'info', label: 'No ASIN' }],
+      }),
+    ],
+  })
+  scans.addSkipped(db, scanId, [{ relativePath: p('brandon sanderson', 'empty'), reason: 'no audio files' }])
+
+  items.recaseFolder(db, scanId, 'brandon sanderson', 'Brandon Sanderson')
+
+  assert.deepEqual(items.getByRelPath(db, scanId, p('Brandon Sanderson', 'D')).issues.map(i => i.code).sort(),
+    ['missing_asin', 'stale'])
+  const a = items.getByRelPath(db, scanId, p('Brandon Sanderson', 'A'))
+  assert.equal(a.structural, false, 'already where it was going')
+  assert.deepEqual(a.issues, [])
+  const b = items.getByRelPath(db, scanId, p('Brandon Sanderson', 'B'))
+  assert.equal(b.proposedRelPath, p('Brandon Sanderson', '1 - B'), 'still has its own fix to make')
+  assert.deepEqual(b.issues, issues)
+  assert.ok(items.getByRelPath(db, scanId, p('brandon sanderson 2', 'C')), 'a longer name is another folder')
+  assert.deepEqual(scans.listSkipped(db, scanId).map(s => s.relativePath), [p('Brandon Sanderson', 'empty')])
+
+  // An undo: A is out of place again, and says so.
+  items.recaseFolder(db, scanId, 'Brandon Sanderson', 'brandon sanderson')
+  assert.deepEqual(items.getByRelPath(db, scanId, p('brandon sanderson', 'A')).issues, [items.STALE])
+  assert.deepEqual(items.getByRelPath(db, scanId, p('brandon sanderson', 'B')).issues, issues)
+  db.close()
+})
+
 // --- moves ---------------------------------------------------------------
 
 test('moves: a planned batch is settled in place', () => {

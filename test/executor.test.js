@@ -428,3 +428,93 @@ test('moves.log: appending after a torn line loses only the torn line', () => {
   appendEvents(root, [{ event: 'moved', batchId: 'b', from: path.join(root, 'A'), to: path.join(root, 'B') }])
   assert.deepEqual(readLog(root).map(e => e.batchId), ['b'])
 })
+
+// --- capitalisation of the folders above ------------------------------------
+
+// Whether this volume treats two spellings as one folder. On one that does
+// not, `Brandon Sanderson` is a new folder, and the emptied `brandon
+// sanderson` is pruned: the listing comes out the same either way.
+const ignoresCase = root => {
+  fs.mkdirSync(path.join(root, 'probe'))
+  try { return fs.existsSync(path.join(root, 'PROBE')) } finally { fs.rmdirSync(path.join(root, 'probe')) }
+}
+const names = dir => fs.readdirSync(dir).filter(n => n !== 'moves.log').sort()
+
+test('moveFolder: a case-only change to the parent folders lands on disk, and undo reverses it', async () => {
+  const root = tmpLib()
+  const from = mkBook(root, path.join('brandon sanderson', 'mistborn', 'Book'))
+  const to = path.join(root, 'Brandon Sanderson', 'Mistborn', 'Book')
+  const batchId = planBatch(root, [{ path: from, proposedPath: to }])
+
+  const result = await moveFolder({ path: from, proposedPath: to }, root, batchId)
+  assert.equal(result.status, 'moved', result.reason)
+  assert.deepEqual(names(root), ['Brandon Sanderson'])
+  assert.deepEqual(names(path.join(root, 'Brandon Sanderson')), ['Mistborn'])
+  assert.deepEqual(names(to), ['a.m4b'])
+
+  const [undone] = await executeUndo(root, batchId)
+  assert.equal(undone.status, 'undone', undone.reason)
+  assert.deepEqual(names(root), ['brandon sanderson'])
+  assert.deepEqual(names(path.join(root, 'brandon sanderson')), ['mistborn'])
+})
+
+test('moveFolder: two items under one re-cased folder both move, and both go back', async () => {
+  const root = tmpLib()
+  const proposals = ['A', 'B'].map(n => ({
+    path: mkBook(root, path.join('brandon sanderson', n)), proposedPath: path.join(root, 'Brandon Sanderson', n),
+  }))
+  const batchId = planBatch(root, proposals)
+  for (const p of proposals) assert.equal((await moveFolder(p, root, batchId)).status, 'moved')
+  assert.deepEqual(names(root), ['Brandon Sanderson'])
+  assert.deepEqual(names(path.join(root, 'Brandon Sanderson')), ['A', 'B'])
+
+  assert.deepEqual((await executeUndo(root, batchId)).map(r => r.status), ['undone', 'undone'])
+  assert.deepEqual(names(root), ['brandon sanderson'])
+  assert.deepEqual(names(path.join(root, 'brandon sanderson')), ['A', 'B'])
+})
+
+test('moveFolder: a move that fails leaves the parent folder spelled as it was', async t => {
+  const root = tmpLib()
+  if (!ignoresCase(root)) return t.skip('case-sensitive volume')
+  const from = mkBook(root, path.join('brandon sanderson', 'Book'))
+  const to = path.join(root, 'Brandon Sanderson', 'Renamed')
+  const batchId = planBatch(root, [{ path: from, proposedPath: to }])
+  const real = fs.renameSync
+  t.mock.method(fs, 'renameSync', (a, b) => {
+    if (a === from) throw new Error('EIO')
+    return real(a, b)
+  })
+
+  assert.equal((await moveFolder({ path: from, proposedPath: to }, root, batchId)).status, 'error')
+  assert.deepEqual(names(root), ['brandon sanderson'])
+})
+
+test('moveFolder: two folders that differ only in case stay two folders', async t => {
+  const root = tmpLib()
+  if (ignoresCase(root)) return t.skip('case-insensitive volume')
+  const from = mkBook(root, path.join('brandon sanderson', 'A'))
+  mkBook(root, path.join('brandon sanderson', 'B'))
+  mkBook(root, path.join('Brandon Sanderson', 'C'))
+  const to = path.join(root, 'Brandon Sanderson', 'A')
+  await moveFolder({ path: from, proposedPath: to }, root, planBatch(root, [{ path: from, proposedPath: to }]))
+  assert.deepEqual(names(path.join(root, 'brandon sanderson')), ['B'])
+  assert.deepEqual(names(path.join(root, 'Brandon Sanderson')), ['A', 'C'])
+})
+
+test('moveFolder: a second item failing does not undo the capitalisation the first one fixed', async t => {
+  const root = tmpLib()
+  const [a, b] = ['A', 'B'].map(n => ({
+    path: mkBook(root, path.join('brandon sanderson', n)), proposedPath: path.join(root, 'Brandon Sanderson', n),
+  }))
+  const batchId = planBatch(root, [a, b])
+  assert.equal((await moveFolder(a, root, batchId)).status, 'moved')
+  const real = fs.renameSync
+  t.mock.method(fs, 'renameSync', (from, to) => {
+    if (from === b.path) throw new Error('EIO')
+    return real(from, to)
+  })
+
+  assert.equal((await moveFolder(b, root, batchId)).status, 'error')
+  assert.ok(names(root).includes('Brandon Sanderson'))
+  assert.ok(names(path.join(root, 'Brandon Sanderson')).includes('A'))
+})

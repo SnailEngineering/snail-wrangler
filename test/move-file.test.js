@@ -367,6 +367,31 @@ test('sidecars: fileMoves refuses a longer name a stored scan still lists', () =
   assert.equal(fileMoves({ from: '/l/Alien.mkv', to: '/l/Alien (1979).mkv', sidecars: ['Aliens.mkv'] }).length, 1)
 })
 
+test('move file: a case-only change to the show and season folders lands on disk, and undo reverses it', async () => {
+  // The same listing on a case-sensitive volume, where the emptied folders are
+  // pruned instead of renamed.
+  const root = fixture(['the wire/season 01/e1.mkv', 'the wire/season 01/e1.srt'])
+  const proposal = {
+    kind: 'file', path: here(root, 'the wire', 'season 01', 'e1.mkv'),
+    proposedPath: here(root, 'The Wire', 'Season 01', 'The Wire - S01E01.mkv'), sidecars: ['e1.srt'],
+  }
+  const batchId = executor.planBatch(root, [proposal])
+  const moved = await executor.moveFile(proposal, root, batchId, ALLOWED)
+  assert.equal(moved.status, 'moved', moved.reason)
+
+  const listing = () => fs.readdirSync(root, { recursive: true }).filter(n => n !== 'moves.log').sort()
+  assert.deepEqual(listing(), [
+    'The Wire', 'The Wire/Season 01',
+    'The Wire/Season 01/The Wire - S01E01.mkv', 'The Wire/Season 01/The Wire - S01E01.srt',
+  ].map(path.normalize))
+
+  const [undone] = await history.executeUndo(root, batchId)
+  assert.equal(undone.status, 'undone', undone.reason)
+  assert.deepEqual(listing(), [
+    'the wire', 'the wire/season 01', 'the wire/season 01/e1.mkv', 'the wire/season 01/e1.srt',
+  ].map(path.normalize))
+})
+
 test('undo: a film and its companions stay one operation once the library is mounted elsewhere', async () => {
   const root = filmFixture()
   const { batchId } = await movedFilm(root)
