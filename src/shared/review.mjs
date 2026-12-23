@@ -45,6 +45,9 @@ export function bulkButtons(actions, { filterLabel = 'All', search = '' } = {}) 
   }
 }
 
+// The one button on the review screen that leads to files being moved.
+export const fixButton = approved => ({ label: `Fix ${items(approved ?? 0)}`, disabled: !(approved > 0) })
+
 export const MOVES_PER_PAGE = 100
 
 // Windows paths are found by typing either slash.

@@ -77,3 +77,10 @@ test('review: a failed undo says that some of it may have happened', () => {
   assert.equal(undoFailed('disk full.'),
     'The undo did not finish (disk full). Anything already put back stays put back, and Move history shows what is left.')
 })
+
+test('review: the button that moves files says how many', () => {
+  const { fixButton } = require('../src/shared/review.mjs')
+  assert.deepEqual(fixButton(1812), { label: 'Fix 1,812 items', disabled: false })
+  assert.deepEqual(fixButton(1), { label: 'Fix 1 item', disabled: false })
+  assert.deepEqual(fixButton(0), { label: 'Fix 0 items', disabled: true })
+})

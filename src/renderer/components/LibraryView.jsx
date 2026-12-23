@@ -5,7 +5,7 @@ import RescanDialog from './RescanDialog'
 import useListNavigation from './useListNavigation'
 import FilterBar from './FilterBar'
 import { duplicateInfoFor } from '../../shared/duplicates.mjs'
-import { openingFilter, bulkButtons } from '../../shared/review.mjs'
+import { openingFilter, bulkButtons, fixButton } from '../../shared/review.mjs'
 
 // The review list.
 //
@@ -20,7 +20,7 @@ const PAGE_SIZE = 60
 const REFRESH_DEBOUNCE_MS = 400
 
 export default function LibraryView({
-  libraryId, scanId, total, skipped, scanInfo, scanning, error,
+  libraryId, name, rootPath, scanId, total, skipped, scanInfo, scanning, error,
   enrichProgress, onRescan, onBack, onExecute, onStopEnriching,
   onScanFolder, partial, onDismissPartial,
 }) {
@@ -285,6 +285,8 @@ export default function LibraryView({
     filterLabel: filters.find(f => f.id === activeFilter)?.label, search,
   })
 
+  const fix = fixButton(actions.approved)
+
   const unit = (type?.unit ?? 'items').toLowerCase()
   const one = unit.replace(/s$/, '')
   const carriesFiles = e => Array.from(e.dataTransfer?.types ?? []).includes('Files')
@@ -342,10 +344,12 @@ export default function LibraryView({
       <div className="library-header">
         <div className="library-title-row">
           <button className="back-btn" onClick={onBack} title="Back to all libraries" aria-label="Back to all libraries">←</button>
-          <div>
-            <div className="library-stats">{(total ?? 0).toLocaleString()} {(type?.unit ?? 'items').toLowerCase()}</div>
+          <div className="library-heading">
+            <h1 className="library-name" title={rootPath}>{name}</h1>
             <div className="library-sub-stats">
-              {issueCount > 0 && `${issueCount} need attention · `}
+              {(total ?? 0).toLocaleString()} {unit}
+              {' · '}
+              {issueCount > 0 && `${issueCount.toLocaleString()} need attention · `}
               {unidentified > 0 && <>
                 <button className="link-btn" onClick={() => setActiveFilter('no_match')}>
                   {unidentified.toLocaleString()} not identified
@@ -353,7 +357,7 @@ export default function LibraryView({
                 {' · '}
               </>}
               {issueCount === 0 && unidentified === 0 && 'Nothing needs attention · '}
-              {actions.approved} selected
+              {actions.approved.toLocaleString()} approved
               {skipped?.length > 0 && <>
                 {' · '}
                 <button className="link-btn" onClick={() => setShowSkipped(s => !s)} aria-expanded={showSkipped}>
@@ -376,19 +380,7 @@ export default function LibraryView({
           <button onClick={() => setRescanning(true)} disabled={scanning}>
             {scanning ? 'Scanning…' : 'Re-scan'}
           </button>
-          <button onClick={() => bulk('safe')} disabled={!counted?.unselectedSafe}>
-            Select safe fixes{counted?.unselectedSafe > 0 ? ` (${counted.unselectedSafe.toLocaleString()})` : ''}
-          </button>
-          <button onClick={() => bulk('fixable')} disabled={buttons.approve.disabled} title={buttons.approve.title}>
-            {buttons.approve.label}
-          </button>
-          <button onClick={() => bulk('clear')} disabled={buttons.unapprove.disabled} title={buttons.unapprove.title}>
-            {buttons.unapprove.label}
-          </button>
-          <button onClick={exportPlan} disabled={actions.fixable === 0}>Export plan</button>
-          <button className="primary" onClick={onExecute} disabled={actions.approved === 0}>
-            Fix {actions.approved} item{actions.approved !== 1 ? 's' : ''}
-          </button>
+          <button className="primary" onClick={onExecute} disabled={fix.disabled}>{fix.label}</button>
         </div>
       </div>
 
@@ -469,6 +461,21 @@ export default function LibraryView({
         active={activeFilter}
         onChange={setActiveFilter}
       />
+
+      {/* What acts on everything the filter and the search match, under the
+          filters it depends on. Only the button that moves files is above. */}
+      <div className="bulk-bar" role="group" aria-label="Everything in this filter">
+        <button onClick={() => bulk('safe')} disabled={!counted?.unselectedSafe}>
+          Select safe fixes{counted?.unselectedSafe > 0 ? ` (${counted.unselectedSafe.toLocaleString()})` : ''}
+        </button>
+        <button onClick={() => bulk('fixable')} disabled={buttons.approve.disabled} title={buttons.approve.title}>
+          {buttons.approve.label}
+        </button>
+        <button onClick={() => bulk('clear')} disabled={buttons.unapprove.disabled} title={buttons.unapprove.title}>
+          {buttons.unapprove.label}
+        </button>
+        <button className="bulk-export" onClick={exportPlan} disabled={actions.fixable === 0}>Export plan</button>
+      </div>
 
       <div className="item-list" ref={containerRef}>
         {window_.total === 0 && (

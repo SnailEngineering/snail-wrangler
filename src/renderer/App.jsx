@@ -275,6 +275,8 @@ export default function App() {
       {view === 'library' && scan && (
         <LibraryView
           libraryId={activeId}
+          name={active?.name}
+          rootPath={active?.rootPath}
           scanId={scan.scanId}
           total={scan.total}
           skipped={scan.skipped}
