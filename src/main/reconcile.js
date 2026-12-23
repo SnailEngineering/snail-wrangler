@@ -3,6 +3,7 @@ const path = require('path')
 const { readEvents, foldEvents, appendEvents, moveLogPath } = require('./executor')
 const { isInsideRoot } = require('./paths')
 const { sameEntry } = require('./preflight')
+const { undoEvents } = require('./history')
 const { transaction } = require('./db')
 const itemsRepo = require('./db/repo/items')
 const movesRepo = require('./db/repo/moves')
@@ -75,9 +76,8 @@ function listings() {
 
 // What the rest of the log did after this batch was planned. The disk as it is
 // now says nothing about a path something else has used since.
-function usedSince(events, batchId) {
-  const start = events.findIndex(e => e.batchId === batchId)
-  const later = events.slice(start + 1).filter(e => e.batchId !== batchId)
+function usedSince(events, own, start = events.findIndex(e => e.batchId === own[0])) {
+  const later = events.slice(start + 1).filter(e => !own.includes(e.batchId))
   const exact = new Set()
   const above = new Set()
   for (const p of later.flatMap(e => [e.from, e.to]).filter(Boolean)) {
@@ -126,9 +126,52 @@ function verdict(entry, libraryPath, since, list) {
   return unknown('neither')
 }
 
+// Why a move reads as it does after an undo of it was cut short.
+const UNDO_REASONS = {
+  [NOT_MOVED]: 'an undo was cut short before this was put back',
+  [UNKNOWN]: 'an undo was cut short, and it is not known whether this was put back',
+}
+
+// Undos that were begun and never finished: the move read backwards, and what
+// became of it. `unfinished` says which moves this database saw an undo start on
+// and never saw the end of, whether or not the log could be told. Any other is
+// somebody else's, known only by what it announced.
+function openUndos(events, entries, libraryPath, { unfinished, isRunning, now }, list) {
+  const open = entries.filter(e =>
+    e.status === MOVED && e.batchId && !isRunning(`undo-${e.batchId}`) &&
+    // A time that is missing or cannot be read is NaN: not over.
+    (unfinished(e) || now - Date.parse(e.undoingAt) > QUIET_FOR))
+
+  // Once for each batch, not for each file: an undo can be thousands of them.
+  const since = new Map()
+  for (const batchId of new Set(open.map(e => e.batchId))) {
+    const own = [batchId, `undo-${batchId}`]
+    const ours = new Set(open.filter(e => e.batchId === batchId).map(e => e.from))
+    const announced = new Map()
+    events.forEach((e, i) => {
+      if (e.event === 'undoing' && e.batchId === batchId && ours.has(e.from)) announced.set(e.from, i)
+    })
+    const start = announced.size > 0
+      ? [...announced.values()].reduce((a, b) => Math.min(a, b))
+      : events.findLastIndex(e => own.includes(e.batchId))
+    since.set(batchId, usedSince(events, own, start))
+  }
+
+  return open.flatMap(e => {
+    const back = { from: e.to, to: e.from, kind: e.kind }
+    const result = verdict(back, libraryPath, since.get(e.batchId), list)
+    return result ? [{ entry: e, status: result.status }] : []
+  })
+}
+
+const undoResult = ({ entry, status }) => ({
+  ok: status === MOVED, announced: true, cutShort: true, unknown: status === UNKNOWN,
+  reason: UNDO_REASONS[status], files: [{ entry, undoFrom: entry.to, undoTo: entry.from }],
+})
+
 // Settles what it can in moves.log. Answers the log's entries as they now stand
 // and the batches that had something open, or null when there was nothing to do.
-function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false, now = Date.now() } = {}) {
+function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false, unfinished = () => false, now = Date.now() } = {}) {
   const log = moveLogPath(libraryPath)
   const sizeOf = () => { try { return fs.statSync(log).size } catch { return null } }
   const size = sizeOf()
@@ -142,14 +185,15 @@ function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false,
   const isOver = id => !isRunning(id) && (isOurs(id) || now - newest.get(id) > QUIET_FOR)
 
   const open = entries.filter(e => e.status === 'planned' && e.batchId && !e.reason && isOver(e.batchId))
-  if (open.length === 0) return { entries, cut: new Set() }
+  const list = listings()
+  const undos = openUndos(events, entries, libraryPath, { unfinished, isRunning, now }, list)
+  if (open.length === 0 && undos.length === 0) return { entries, cut: new Set(), undos }
 
   const byKey = new Map(entries.map(e => [`${e.batchId} ${e.from}`, e]))
   const since = new Map()
-  const list = listings()
   const cut = new Set()
   const found = open.flatMap(e => {
-    if (!since.has(e.batchId)) since.set(e.batchId, usedSince(events, e.batchId))
+    if (!since.has(e.batchId)) since.set(e.batchId, usedSince(events, [e.batchId]))
     let result = verdict(e, libraryPath, since.get(e.batchId), list)
     if (!result) return []
     // Logs from before a failed file move settled its companions too: the batch
@@ -165,10 +209,10 @@ function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false,
   // missing, or somebody else wrote to the log. Either way, another time.
   if (sizeOf() !== size) return null
   const timestamp = new Date(now).toISOString()
-  appendEvents(libraryPath, found.map(e => ({
+  appendEvents(libraryPath, [...found.map(e => ({
     event: e.status, batchId: e.batchId, from: e.from, to: e.to, kind: e.kind, group: e.group, timestamp, reason: e.reason,
-  })))
-  return { entries: foldEvents(readEvents(libraryPath)), cut }
+  })), ...undoEvents(undos.map(undoResult))])
+  return { entries: foldEvents(readEvents(libraryPath)), cut, undos }
 }
 
 const isPrimary = e => !e.group || e.group === e.from
@@ -207,7 +251,7 @@ function recasedFolders(entry, root, list) {
 
 // Walks the current scan forward over the moves that landed, as a batch that
 // ends normally does for itself. Answers the batches it had anything to do for.
-function followMoves(db, library, entries) {
+function followMoves(db, library, entries, { back = false } = {}) {
   const followed = new Set()
   const scan = scansRepo.latest(db, library.id)
   if (!scan) return followed
@@ -224,7 +268,8 @@ function followMoves(db, library, entries) {
     const companions = sets.get(`${e.batchId} ${e.from}`) ?? []
     itemsRepo.relocate(db, scan.id, rel(e.from), rel(e.to), {
       name: path.basename(e.to),
-      issues: companions.every(o => o.status === MOVED) ? [] : [itemsRepo.STALE],
+      // Put back, so whatever was wrong with where it was is wrong again.
+      issues: !back && companions.every(o => o.status === MOVED) ? [] : [itemsRepo.STALE],
       sidecars: e.kind === 'file'
         ? companions.filter(o => o.status === MOVED).map(o => path.basename(o.to)).sort()
         : undefined,
@@ -243,15 +288,72 @@ function followMoves(db, library, entries) {
   return followed
 }
 
+// Brings the database up to date with the undos that were cut short, as an undo
+// that ends normally does for itself, and counts what became of their items.
+function followUndos(db, library, { entries, undos }, running) {
+  const rel = p => path.relative(library.rootPath, p)
+  const groupKey = e => `${e.batchId} ${e.group ?? e.from}`
+  const files = new Map()
+  for (const e of entries) files.set(groupKey(e), [...(files.get(groupKey(e)) ?? []), e])
+  const byMove = new Map(entries.map(e => [`${e.batchId} ${rel(e.from)}`, e]))
+
+  // What the log now answers for. One whose paths could not be asked about waits.
+  const answered = e => e.status === 'undone' || Object.values(UNDO_REASONS).includes(e.reason)
+  const behind = movesRepo.unsettledUndos(db)
+    .filter(m => m.libraryId === library.id && !running.has(m.batchId))
+    .map(m => ({ ...m, entry: byMove.get(`${m.reverses} ${m.toRel}`) }))
+    .filter(m => m.entry && answered(m.entry))
+
+  const touched = new Set(behind.map(m => groupKey(m.entry)))
+  for (const { entry } of undos) {
+    if ([null, library.id].includes(movesRepo.libraryOf(db, entry.batchId))) touched.add(groupKey(entry))
+  }
+
+  if (behind.length > 0) {
+    // The moves read backwards. A file its move never took is home already.
+    const backwards = behind.filter(m => m.entry.status === 'undone').flatMap(({ batchId, entry }) =>
+      files.get(groupKey(entry)).map(e => ({
+        batchId, from: e.to, to: e.from, kind: e.kind, group: e === entry ? undefined : entry.to,
+        status: e.status === MOVED ? NOT_MOVED : MOVED,
+      })))
+    transaction(db, () => {
+      followMoves(db, library, backwards, { back: true })
+      for (const m of behind) {
+        const undone = m.entry.status === 'undone'
+        const status = undone ? 'undone' : m.entry.reason === UNDO_REASONS[UNKNOWN] ? UNKNOWN : NOT_MOVED
+        movesRepo.settle(db, m.batchId, [{ ...m, status, reason: undone ? null : m.entry.reason }])
+        if (undone && movesRepo.batchExists(db, m.reverses)) {
+          movesRepo.settle(db, m.reverses, [{ fromRel: m.toRel, toRel: m.fromRel, kind: m.kind, status: 'undone' }])
+        }
+      }
+    })
+  }
+
+  if (touched.size === 0) return null
+  const count = { undone: 0, split: 0, kept: 0, unknown: 0 }
+  for (const key of touched) {
+    const all = files.get(key)
+    const primary = all.find(isPrimary) ?? all[0]
+    if (all.some(e => e.status === MOVED && e.reason === UNDO_REASONS[UNKNOWN])) count.unknown++
+    else if (primary.status !== 'undone') count.kept++
+    else count[all.some(e => e.status === MOVED) ? 'split' : 'undone']++
+  }
+  return count
+}
+
 // The caller has made sure nothing is moving or walking in this library.
 // `running` holds the batches under way anywhere: another library may share this
 // one's folder, and so its log. Answers what there is to tell the user, or null,
 // and answers it once.
 function reconcile(db, library, { running = new Set(), ...options } = {}) {
+  const begun = new Set(movesRepo.unsettledUndos(db).map(m => `${m.reverses} ${m.toRel}`))
+  const named = (e, p) => !!p && begun.has(`${e.batchId} ${path.relative(library.rootPath, p)}`)
   const settled = settleLog(library.rootPath, {
-    isOurs: id => movesRepo.batchExists(db, id), isRunning: id => running.has(id), ...options,
+    isOurs: id => movesRepo.batchExists(db, id), isRunning: id => running.has(id),
+    unfinished: e => named(e, e.from) || named(e, e.group), ...options,
   })
   if (!settled) return null
+  const undo = followUndos(db, library, settled, running)
 
   // The log can be complete and the database still behind: it follows a batch
   // only once the whole of it has run. Another library's batches in a shared
@@ -277,6 +379,7 @@ function reconcile(db, library, { running = new Set(), ...options } = {}) {
   const cut = [...settled.cut].filter(id => [null, library.id].includes(movesRepo.libraryOf(db, id)))
   const told = new Set([...cut, ...caughtUp, ...followed])
   const count = tally(settled.entries.filter(e => told.has(e.batchId)))
+  if (undo) return { ...count, undo }
   return Object.values(count).some(Boolean) ? count : null
 }
 

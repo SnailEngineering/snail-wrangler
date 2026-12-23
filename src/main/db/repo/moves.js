@@ -101,9 +101,22 @@ function listBatches(db, libraryId) {
 function unsettled(db, libraryId) {
   const rows = db.prepare(`
     SELECT m.batch_id AS id, count(*) AS n FROM move m JOIN move_batch b ON b.id = m.batch_id
-    WHERE b.library_id = ? AND m.status = 'planned' AND m.reason IS NULL GROUP BY m.batch_id
+    WHERE b.library_id = ? AND b.reverses IS NULL AND m.status = 'planned' AND m.reason IS NULL GROUP BY m.batch_id
   `).all(libraryId)
   return new Map(rows.map(r => [r.id, r.n]))
+}
+
+// The same for undos, a row at a time and in every library: what each was
+// putting back, and where.
+function unsettledUndos(db) {
+  return db.prepare(`
+    SELECT m.batch_id, b.library_id, b.reverses, m.from_rel, m.to_rel, m.kind
+    FROM move m JOIN move_batch b ON b.id = m.batch_id
+    WHERE b.reverses IS NOT NULL AND m.status = 'planned' AND m.reason IS NULL
+  `).all().map(r => ({
+    batchId: r.batch_id, libraryId: r.library_id, reverses: r.reverses,
+    fromRel: r.from_rel, toRel: r.to_rel, kind: r.kind,
+  }))
 }
 
 // The library a batch was run in; null when this database does not know.
@@ -111,4 +124,4 @@ function libraryOf(db, batchId) {
   return db.prepare('SELECT library_id FROM move_batch WHERE id = ?').get(batchId)?.library_id ?? null
 }
 
-module.exports = { recordBatch, batchExists, libraryOf, unsettled, plan, settle, listForBatch, listBatches }
+module.exports = { recordBatch, batchExists, libraryOf, unsettled, unsettledUndos, plan, settle, listForBatch, listBatches }

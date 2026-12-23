@@ -8,6 +8,11 @@ const { sameEntry } = require('./preflight')
 //   { event: 'planned'|'moved'|'failed'|'skipped'|'undone',
 //     batchId, from, to, timestamp, kind?, group?, reason?, reverses? }
 //
+// An undo says `undoing` of the original move, under its own batch, just before
+// it renames anything, and then `undone`, or `kept` when it was not put back.
+// `undoing` and `kept` are not outcomes a move can have: a build that does not
+// know them passes over both, and reads the move as still `moved`.
+//
 // `from`, `to` and `group` are stored relative to the library, separated by
 // `/`, so the log still means the same thing once the library is mounted
 // somewhere else. Entries written before that hold absolute paths, and both
@@ -126,6 +131,13 @@ function foldEvents(events) {
     const key = `${e.batchId ?? ''} ${e.from}`
     const prev = byKey.get(key)
     const status = e.event ?? e.status ?? 'planned'
+    // Said of a move that landed, and of nothing else.
+    if (status === 'undoing' || status === 'kept') {
+      if (prev?.status !== 'moved') continue
+      const open = status === 'undoing'
+      byKey.set(key, { ...prev, undoingAt: open ? e.timestamp : undefined, reason: open ? prev.reason : e.reason })
+      continue
+    }
     if (prev && TERMINAL.has(prev.status) && !TERMINAL.has(status)) continue
     byKey.set(key, {
       batchId: e.batchId,

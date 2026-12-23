@@ -102,3 +102,11 @@ test('review: a move with no outcome is unfinished until it has been checked', (
 test('review: a kept copy with another in its way is never called correctly filed', () => {
   assert.equal(standing({ metadata: {}, issues: [] }, { blocked: true }), 'unfixable')
 })
+
+test('review: an undo cut short says what was put back and what was not', () => {
+  const none = { moved: 0, notMoved: 0, split: 0, unknown: 0 }
+  assert.equal(interruptedNotice({ ...none, undo: { undone: 2, split: 0, kept: 1, unknown: 0 } }),
+    'An undo in this library was cut short: 2 items had been put back; 1 item had not. What was not put back can still be undone in Move history.')
+  assert.match(interruptedNotice({ ...none, moved: 1, undo: { undone: 1, split: 0, kept: 0, unknown: 0 } }), /^A batch of moves.*An undo in this library.*put back\.$/)
+  assert.match(interruptedNotice({ ...none, undo: { undone: 0, split: 1, kept: 0, unknown: 0 } }), /put back without some of its companion files\./)
+})

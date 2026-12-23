@@ -1244,7 +1244,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     return whileChanging(library, 'move', job => {
       // What was confirmed was read from rows an earlier batch had left behind.
       if (checkInterrupted(library)) {
-        throw new Error('Nothing was moved. An earlier batch of moves had been cut short, and this list has just been brought up to date with it. Look it over, then try again.')
+        throw new Error('Nothing was moved. An earlier batch of moves, or an undo, had been cut short, and this list has just been brought up to date with it. Look it over, then try again.')
       }
       return execute(library, scanId, approved, job)
     })
@@ -1484,12 +1484,36 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   ipcMain.handle('history:undo', async (_, libraryId, batchId) => {
     const library = session.libraryOr(db, libraryId)
     if (!library) return []
-    return whileChanging(library, 'undo', job => undo(library, batchId, job))
+    return whileChanging(library, 'undo', job => {
+      // What was confirmed was counted from a log that has just changed.
+      if (checkInterrupted(library)) {
+        throw new Error('nothing was put back, because something in this library had been cut short and Move history has just been brought up to date with it')
+      }
+      return undo(library, batchId, job)
+    })
   })
 
   async function undo(library, batchId, job) {
     const libraryPath = library.rootPath
+    const undoBatch = `undo-${batchId}`
+    const mirror = r => ({
+      fromRel: path.relative(libraryPath, r.undoFrom), toRel: path.relative(libraryPath, r.undoTo), kind: r.entry.kind,
+    })
+    const planned = new Set()
+    // So that nothing takes it for an undo that was cut short.
+    job.batchId = undoBatch
     const results = await history.executeUndo(libraryPath, batchId, {
+      // In the database before anything is renamed, so that an undo the app
+      // dies in is known to be this computer's.
+      onPlanned: plan => {
+        const able = plan.filter(p => p.ok)
+        if (able.length === 0) return
+        for (const p of able) planned.add(p.entry)
+        transaction(db, () => {
+          movesRepo.recordBatch(db, { batchId: undoBatch, libraryId: library.id, reverses: batchId })
+          movesRepo.settle(db, undoBatch, able.map(p => ({ ...mirror(p), status: 'planned' })))
+        })
+      },
       onProgress: ({ current, total, entry }) => {
         Object.assign(job, { current, total })
         send('undo:progress', { libraryId: library.id, batchId, current, total, from: entry.to, to: entry.from })
@@ -1501,9 +1525,11 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     // of a large library is expensive, and throwing one away as the price of
     // undo made undo something to avoid.
     const current = session.currentScan(db, library.id)
-    const undone = results.filter(r => r.status === 'undone')
-    if (current && undone.length > 0) {
-      transaction(db, () => {
+    // One that failed with its item unable to go back again has been put back
+    // all the same, and the scan follows the disk.
+    const undone = results.filter(r => r.status === 'undone' || r.stranded?.some(f => f.entry === r.entry))
+    transaction(db, () => {
+      if (current) {
         for (const r of undone) {
           itemsRepo.relocate(
             db, current.scan.id,
@@ -1514,31 +1540,29 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
               // The book is back where it started, so whatever was wrong with
               // its location is wrong again. A rescan re-derives the detail.
               issues: [itemsRepo.STALE],
-              sidecars: companionNames(r.undoTo, r.entry.kind === 'file' ? r.files.map(f => f.undoTo) : undefined),
+              sidecars: companionNames(r.undoTo, r.entry.kind === 'file' ? (r.stranded ?? r.files).map(f => f.undoTo) : undefined),
             }
           )
         }
         recaseSiblings(current.scan.id, libraryPath, undone)
-      })
+      }
 
       // The log settles the original move as `undone` so it stops counting as
       // reversible, then records the reversal under its own batch. The mirror
-      // follows both halves.
-      // A batch made on another computer is in the log and not in here.
+      // follows both halves. A batch made on another computer is in the log and
+      // not in here.
       if (movesRepo.batchExists(db, batchId)) movesRepo.settle(db, batchId, undone.map(r => ({
         fromRel: path.relative(libraryPath, r.entry.from),
         toRel: path.relative(libraryPath, r.entry.to),
         status: 'undone',
       })))
 
-      const undoBatch = `undo-${batchId}`
-      movesRepo.recordBatch(db, { batchId: undoBatch, libraryId: library.id, reverses: batchId })
-      movesRepo.settle(db, undoBatch, undone.map(r => ({
-        fromRel: path.relative(libraryPath, r.undoFrom),
-        toRel: path.relative(libraryPath, r.undoTo),
-        status: 'undone',
+      movesRepo.settle(db, undoBatch, results.filter(r => planned.has(r.entry)).map(r => ({
+        ...mirror(r),
+        status: undone.includes(r) ? 'undone' : r.reason === executor.STOPPED ? 'skipped' : 'failed',
+        reason: undone.includes(r) ? null : r.reason,
       })))
-    }
+    })
 
     // Which way each one was going, in the library's own terms, so a partial
     // undo can say which moves stayed put and why.

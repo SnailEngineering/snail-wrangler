@@ -72,6 +72,24 @@ export function movesPage(moves, { query = '', page = 0, size = MOVES_PER_PAGE }
 // asked. Counted in items. Null when there is nothing to say.
 export function interruptedNotice(found) {
   if (!found) return null
+  return [movesNotice(found), undoNotice(found.undo)].filter(Boolean).join(' ') || null
+}
+
+function undoNotice(undo) {
+  if (!undo) return null
+  const say = (n, one, many) => (n > 0 ? [`${items(n)} ${n === 1 ? one : many}`] : [])
+  const parts = [
+    ...say(undo.undone, 'had been put back', 'had been put back'),
+    ...say(undo.split, 'was put back without some of its companion files', 'were put back without some of their companion files'),
+    ...say(undo.kept, 'had not', 'had not'),
+    ...say(undo.unknown, 'could not be told either way', 'could not be told either way'),
+  ]
+  if (parts.length === 0) return null
+  const rest = undo.kept + (undo.split ?? 0) > 0 ? ' What was not put back can still be undone in Move history.' : ''
+  return `An undo in this library was cut short: ${parts.join('; ')}.${rest}`
+}
+
+function movesNotice(found) {
   const say = (n, one, many) => (n > 0 ? [`${items(n)} ${n === 1 ? one : many}`] : [])
   const parts = [
     ...say(found.moved, 'had been moved', 'had been moved'),
