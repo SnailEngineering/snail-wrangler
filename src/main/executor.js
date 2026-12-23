@@ -370,14 +370,21 @@ const REFUSED = 'this media type does not rename files'
 
 async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false } = {}) {
   const { path: from, proposedPath: to } = proposal
+  // Every rename that was announced is settled, not only the primary's: a
+  // companion left `planned` reads as a batch that was cut short.
+  const settleAll = (event, reason, stranded = []) =>
+    tryAppend(libraryPath, batchId
+      ? eventsFor([{ ...proposal, kind: 'file' }], { event, batchId, reason })
+        .map(e => (stranded.includes(e.from) ? { ...e, event: 'moved' } : e))
+      : [])
 
   if (!renamesFiles) {
-    record(libraryPath, batchId, { event: 'failed', from, to, kind: 'file', reason: REFUSED })
+    settleAll('failed', REFUSED)
     return { from, to, status: 'error', reason: REFUSED }
   }
 
   if (!to || from === to) {
-    record(libraryPath, batchId, { event: 'skipped', from, to, kind: 'file', reason: 'no change' })
+    settleAll('skipped', 'no change')
     return { from, to, status: 'skipped', reason: 'no change' }
   }
 
@@ -401,11 +408,14 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
   } catch (err) {
     // Put back whatever landed. A film renamed without its subtitles is worse
     // than one left alone: the server matched them by name and no longer can.
+    // One that will not go back is where it was moved to, and is logged as
+    // moved, so that undo can still reach it.
+    const stranded = []
     for (const move of done.reverse()) {
-      try { fs.renameSync(move.to, move.from) } catch { /* best effort */ }
+      try { fs.renameSync(move.to, move.from) } catch { stranded.push(move.from) }
     }
     restoreCase(recased)
-    record(libraryPath, batchId, { event: 'failed', from, to, kind: 'file', group: from, reason: err.message })
+    settleAll('failed', err.message, stranded)
     return { from, to, status: 'error', reason: err.message }
   }
 

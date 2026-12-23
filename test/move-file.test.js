@@ -403,3 +403,27 @@ test('undo: a film and its companions stay one operation once the library is mou
   assert.equal(path.basename(results[0].entry.from), 'Inception.2010.mkv')
   assert.ok(fs.existsSync(here(next, 'Inception.2010.srt')))
 })
+
+test('move file: a failure settles every rename that was announced', async () => {
+  const root = fixture(['h.mkv', 'h.srt', 'H/H.srt'])
+  const p = { kind: 'file', path: here(root, 'h.mkv'), proposedPath: here(root, 'H', 'H.mkv'), sidecars: ['h.srt'] }
+  const batchId = executor.planBatch(root, [p])
+  assert.equal((await executor.moveFile(p, root, batchId, ALLOWED)).status, 'error')
+  assert.deepEqual(executor.readLog(root).map(e => e.status), ['failed', 'failed'])
+})
+
+test('move file: one that cannot be put back after a failure is logged as moved', async t => {
+  const root = fixture(['h.mkv', 'h.srt'])
+  const p = { kind: 'file', path: here(root, 'h.mkv'), proposedPath: here(root, 'H', 'H.mkv'), sidecars: ['h.srt'] }
+  const batchId = executor.planBatch(root, [p])
+  const real = fs.renameSync
+  let renames = 0
+  t.mock.method(fs, 'renameSync', (a, b) => {
+    if (++renames > 1) throw new Error('the share went away')
+    real(a, b)
+  })
+  assert.equal((await executor.moveFile(p, root, batchId, ALLOWED)).status, 'error')
+  t.mock.restoreAll()
+  assert.deepEqual(executor.readLog(root).map(e => [path.basename(e.from), e.status]),
+    [['h.mkv', 'moved'], ['h.srt', 'failed']])
+})
