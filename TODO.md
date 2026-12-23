@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 794 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 799 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -184,11 +184,16 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       (`src/main/media/audiobooks/detect.js`, `hasAudioFile`). *Verified:* `Author/._x.m4b` beside
       `Author/Book One/` and `Author/Book Two/` scans as one item, `Author`, and both books are lost
       from the list. Skip `._` files.
-- [ ] **A title that starts with dots is offered a new name without them** (`src/main/paths.js`,
+- [x] **A title that starts with dots is offered a new name without them** (`src/main/paths.js`,
       `sanitizeSegment`). A correct album folder `1988 - ...And Justice for All` is safe, but a name
       that opens with the title loses its dots, and an untouched folder reads as needing a rename.
       Newly reachable, because such items are now scanned. Check where the dots go for each type
       before choosing a fix; a name made only of dots must stay impossible.
+      *Fixed:* dots are stripped from the assembled segment only, never from each value, so no name
+      starts with a dot and a dots-only name is still impossible. The claim above that
+      `1988 - ...And Justice for All` was safe was wrong: the value lost its dots wherever it sat. A
+      TV or music file already named without them is not renamed; a film or folder name that opens
+      with them still is, and says why.
 
 ### UX
 

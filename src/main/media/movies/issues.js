@@ -73,7 +73,11 @@ function computeIssues(item, metadata, diff = null) {
     // unreadable name are both renames with a reason already given, and saying
     // it twice tells the user nothing new.
     if (diff.name && !has('edition_in_title') && !has('anomaly') && !has('no_folder')) {
-      issues.push({ code: 'release_noise', label: 'Release junk in the folder name', severity: 'warning' })
+      // The one name that is right and still has to change: see sanitizeSegment.
+      // With anything else wrong with it too, it is the junk that is named.
+      const onlyDots = item.folderName.startsWith('.') && diff.proposed.folderName === item.folderName.replace(/^[. ]+/, '')
+      const label = onlyDots ? 'Name starts with dots, which hides it from media servers' : 'Release junk in the folder name'
+      issues.push({ code: 'release_noise', label, severity: 'warning' })
     }
   }
 

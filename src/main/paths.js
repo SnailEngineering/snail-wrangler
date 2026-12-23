@@ -19,13 +19,16 @@ const RESERVED_WIN_NAMES = new Set([
   'LPT1', 'LPT2', 'LPT3', 'LPT4', 'LPT5', 'LPT6', 'LPT7', 'LPT8', 'LPT9',
 ])
 
-function sanitizeSegment(input) {
+// `opens` is false for a value that is only part of a name. Dots at the front of
+// a whole name hide it, from Finder and from the media servers; inside one, as
+// in "1988 - ...And Justice for All", they are the title's own.
+function sanitizeSegment(input, { opens = true } = {}) {
   if (input == null) return ''
   let s = String(input)
   for (const [re, sub] of ILLEGAL_REPLACEMENTS) s = s.replace(re, sub)
   s = s.replace(/\s+/g, ' ').trim()
   s = s.replace(/[. ]+$/, '')           // trailing dots/spaces break Windows
-  s = s.replace(/^\.+/, '')             // leading dots create hidden dirs on unix
+  if (opens) s = s.replace(/^[. ]+/, '') // leading dots create hidden dirs on unix
   const upper = s.toUpperCase().replace(/\.[^.]*$/, '')
   if (RESERVED_WIN_NAMES.has(upper)) s = `_${s}`
   return s

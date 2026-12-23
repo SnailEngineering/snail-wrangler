@@ -43,11 +43,12 @@ const BOX_SET_RE = /\b(?:box\s*-?\s*set|complete\s+(?:works|recordings|collectio
 // holds part of one record; it is not a record of its own.
 const DISC_FOLDER_RE = /^(?:cd|disc|disk|vol(?:ume)?)[\s._-]*(\d{1,2})\b/i
 
+// The dots of "...And Justice for All" are the title's, not left-over punctuation.
 function tidy(s) {
   return String(s ?? '')
     .replace(/[([{]\s*[)\]}]/g, ' ')
     .replace(/\s+/g, ' ')
-    .replace(/^[\s.\-_,:;]+/, '')
+    .replace(/^(?:(?!\.{3}[\p{L}\p{N}])[\s.\-_,:;])+/u, '')
     .replace(/[\s.\-_,:;]+$/, '')
     .trim()
 }

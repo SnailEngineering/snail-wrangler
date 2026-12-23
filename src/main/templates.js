@@ -86,9 +86,9 @@ function parse(pattern) {
 // A value on its way into a folder name. Sanitized here, *before* assembly, as
 // well as after: a title ending in "..." loses its dots as a name in its own
 // right, which it would not if it were only checked once it had an ASIN
-// suffix behind it.
+// suffix behind it. Dots it opens with are judged after, with the whole name.
 function formatValue(raw, { pad, fallback }) {
-  let s = sanitizeSegment(raw == null ? '' : String(raw))
+  let s = sanitizeSegment(raw == null ? '' : String(raw), { opens: false })
   if (!s && fallback) s = sanitizeSegment(fallback)
   if (!s) return ''
   // Only whole numbers pad. A position of 2.5 is written as it is, never
