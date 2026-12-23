@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { standing, openingFilter, bulkButtons, movesPage } = require('../src/shared/review.mjs')
+const { standing, openingFilter, bulkButtons, movesPage, undoFailed } = require('../src/shared/review.mjs')
 
 const item = (over = {}) => ({ pending: false, metadata: { title: 'Heat' }, issues: [], lookupError: null, ...over })
 const issue = { code: 'shelved', severity: 'info', label: 'On a shelf' }
@@ -71,4 +71,9 @@ test('review: a Windows path is found with either slash', () => {
   const moves = [{ relativePath: 'Old\\heat', proposedRelativePath: 'Heat (1995)' }]
   assert.equal(movesPage(moves, { query: 'old/heat' }).total, 1)
   assert.equal(movesPage(moves, { query: 'old\\heat' }).total, 1)
+})
+
+test('review: a failed undo says that some of it may have happened', () => {
+  assert.equal(undoFailed('disk full.'),
+    'The undo did not finish (disk full). Anything already put back stays put back, and Move history shows what is left.')
 })

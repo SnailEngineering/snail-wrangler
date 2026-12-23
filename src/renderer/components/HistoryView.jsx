@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import ConfirmButton from './ConfirmButton'
 import useUndoProgress from './useUndoProgress'
+import { undoFailed } from '../../shared/review.mjs'
 
 function formatTimestamp(iso) {
   if (!iso) return ''
@@ -46,13 +47,18 @@ export default function HistoryView({ libraryId, onBack }) {
   const [busy, setBusy] = useState(null) // batchId currently being undone
   const [open, setOpen] = useState(() => new Set())
   const [result, setResult] = useState(null)
+  const [error, setError] = useState(null)
   const undoProgress = useUndoProgress(busy)
 
   useEffect(() => { reload() }, [])
 
   async function reload() {
-    const b = await window.electron.listHistory(libraryId)
-    setBatches(b)
+    try {
+      setBatches(await window.electron.listHistory(libraryId))
+    } catch (err) {
+      // An undo that just failed is the more useful thing to keep saying.
+      setError(prev => prev ?? `Move history could not be read: ${err.message}`)
+    }
   }
 
   function toggle(batchId) {
@@ -66,16 +72,24 @@ export default function HistoryView({ libraryId, onBack }) {
 
   async function handleUndo(batchId) {
     setBusy(batchId)
+    setError(null)
+    setResult(null)
     undoProgress.reset()
-    const out = await window.electron.undoBatch(libraryId, batchId)
-    setBusy(null)
-    setResult({
-      batchId,
-      undone: out.filter(r => r.status === 'undone').length,
-      total: out.length,
-      failed: out.filter(r => r.status !== 'undone'),
-      unjournalled: out.filter(r => r.journalError).length,
-    })
+    try {
+      const out = await window.electron.undoBatch(libraryId, batchId)
+      setResult({
+        batchId,
+        undone: out.filter(r => r.status === 'undone').length,
+        total: out.length,
+        failed: out.filter(r => r.status !== 'undone'),
+        unjournalled: out.filter(r => r.journalError).length,
+      })
+    } catch (err) {
+      setError(undoFailed(err.message))
+    } finally {
+      setBusy(null)
+    }
+    // Whatever happened: an undo that failed part-way still put some back.
     await reload()
   }
 
@@ -87,11 +101,13 @@ export default function HistoryView({ libraryId, onBack }) {
           <div>
             <div className="library-stats">Move history</div>
             <div className="library-sub-stats">
-              {batches ? `${batches.length} batch${batches.length === 1 ? '' : 'es'}` : 'Loading…'}
+              {batches ? `${batches.length} batch${batches.length === 1 ? '' : 'es'}` : error ? '' : 'Loading…'}
             </div>
           </div>
         </div>
       </div>
+
+      {error && <p className="error-msg library-error" role="alert">{error}</p>}
 
       {result && (
         <div className="undo-result" role="status">
@@ -143,6 +159,7 @@ export default function HistoryView({ libraryId, onBack }) {
                     <ConfirmButton
                       onConfirm={() => handleUndo(b.batchId)}
                       busy={busy === b.batchId}
+                      disabled={!!busy}
                       busyLabel={undoProgress.label}
                       confirmLabel={`Confirm revert of ${b.counts.moved}`}
                     >

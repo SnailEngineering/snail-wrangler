@@ -62,3 +62,7 @@ export function movesPage(moves, { query = '', page = 0, size = MOVES_PER_PAGE }
   const rows = found.slice(at * size, (at + 1) * size)
   return { rows, total: found.length, page: at, pages, from: rows.length ? at * size + 1 : 0, to: at * size + rows.length }
 }
+
+// An undo that threw may have put some of the batch back before it did.
+export const undoFailed = message =>
+  `The undo did not finish (${String(message).replace(/\.$/, '')}). Anything already put back stays put back, and Move history shows what is left.`

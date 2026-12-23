@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import ConfirmButton from './ConfirmButton'
 import useUndoProgress from './useUndoProgress'
+import { undoFailed } from '../../shared/review.mjs'
 
 export default function SummaryView({ results, batchId, libraryId, remainingIssues, onContinue, onBack }) {
   const moved   = results.filter(r => r.status === 'moved')
@@ -11,14 +12,20 @@ export default function SummaryView({ results, batchId, libraryId, remainingIssu
 
   const [undoing, setUndoing] = useState(false)
   const [undoResults, setUndoResults] = useState(null)
+  const [undoError, setUndoError] = useState(null)
   const undoProgress = useUndoProgress(batchId)
 
   async function handleUndo() {
     setUndoing(true)
+    setUndoError(null)
     undoProgress.reset()
-    const out = await window.electron.undoBatch(libraryId, batchId)
-    setUndoResults(out)
-    setUndoing(false)
+    try {
+      setUndoResults(await window.electron.undoBatch(libraryId, batchId))
+    } catch (err) {
+      setUndoError(err.message)
+    } finally {
+      setUndoing(false)
+    }
   }
 
   const remainingToUndo = undoResults
@@ -77,6 +84,8 @@ export default function SummaryView({ results, batchId, libraryId, remainingIssu
       {moved.length > unjournalled.length && (
         <p className="log-note">Move log appended to moves.log in your library folder.</p>
       )}
+
+      {undoError && <p className="error-msg" role="alert">{undoFailed(undoError)}</p>}
 
       {undoResults && (
         <div className="undo-result">
