@@ -14,6 +14,7 @@ const mediaTypes = require('./media')
 const templates = require('./templates')
 const { csvTable } = require('./csv')
 const { createDiskWork } = require('./disk-work')
+const { isSystemFolder, systemFolderIn } = require('./ignored')
 const cacheRepo = require('./db/repo/cache')
 const scansRepo = require('./db/repo/scans')
 const itemsRepo = require('./db/repo/items')
@@ -266,14 +267,16 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     return result.canceled ? null : result.filePaths[0]
   })
 
-  // Whether there is anything in a folder, hidden files aside: a `.DS_Store`
-  // left in a mount point is not a library. A name in dots, like
+  // Whether there is anything in a folder, hidden files and system folders
+  // aside: a `.DS_Store` left in a mount point, or an empty volume's
+  // `lost+found`, is not a library. A name in dots, like
   // `...And Justice for All.mkv`, is not hidden. Stops at the first entry.
   function holdsAnything(dir) {
     const handle = fs.opendirSync(dir)
     try {
       for (let e = handle.readSync(); e; e = handle.readSync()) {
-        if (!e.name.startsWith('.') || e.name.startsWith('..')) return true
+        const hidden = e.name.startsWith('.') && !e.name.startsWith('..')
+        if (!hidden && !(e.isDirectory() && isSystemFolder(e.name))) return true
       }
       return false
     } finally {
@@ -607,6 +610,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
 
     const top = rel.split(path.sep)[0]
     if (top.startsWith('.')) throw new Error(`${top} is hidden, and a scan never looks inside hidden folders.`)
+    if (isSystemFolder(top)) throw new Error(`${top} belongs to the NAS or the operating system, and a scan never looks inside it.`)
     let stat = null
     try { stat = fs.statSync(path.join(root, top)) } catch {}
     if (!stat) throw new Error(`${top} is not there any more.`)
@@ -711,7 +715,10 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     // them is real work with real progress. So the hook is awaited, and given
     // somewhere to report — a type that answers synchronously is unaffected.
     const inScope = rel => scope != null && (rel === scope || rel.startsWith(scope + path.sep))
-    const outside = scope ? itemsRepo.listForScan(db, previous.id).filter(r => !inScope(r.relPath)) : []
+    // Nothing from a system folder is carried into a partial scan, whatever an
+    // earlier version found there.
+    const kept = rel => !inScope(rel) && !systemFolderIn(rel)
+    const outside = scope ? itemsRepo.listForScan(db, previous.id).filter(r => kept(r.relPath)) : []
     const rebuilt = outside.map(row => session.toItem(libraryPath, row, type))
 
     // Some classifications are about the whole library — two folders carrying
@@ -798,7 +805,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       if (copied.length) itemsRepo.insertMany(db, { libraryId: library.id, scanId: id, items: copied })
       scansRepo.addSkipped(db, id, skipped)
       if (scope) {
-        scansRepo.addSkipped(db, id, scansRepo.listSkipped(db, previous.id).filter(s => !inScope(s.relativePath)))
+        scansRepo.addSkipped(db, id, scansRepo.listSkipped(db, previous.id).filter(s => kept(s.relativePath)))
       }
       // A selection made over a long review survives the rescan that follows
       // it — for as long as each proposal stays the one that was approved.

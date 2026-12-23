@@ -18,7 +18,7 @@ const { sidecarsFor } = require('../../../shared/sidecars.mjs')
 
 // Folders a ripper leaves beside the music. None of them hold audio, so the
 // walk would skip them anyway; naming them means the scan says why.
-const NOT_MUSIC_RE = /^(?:artwork|scans?|covers?|logs?|firmware|@eadir|\.@__thumb)$/i
+const NOT_MUSIC_RE = /^(?:artwork|scans?|covers?|logs?|firmware)$/i
 
 // True when a folder holds tracks. Preflight asks this of a destination's
 // ancestors before a folder move; music makes none, so it answers honestly and

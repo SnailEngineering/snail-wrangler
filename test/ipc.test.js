@@ -2471,3 +2471,33 @@ test('ipc: a stopped batch still reports a move preflight refused as refused', a
   assert.deepEqual((await h.invoke('items:approved', scanId)).map(i => i.folderName), ['Heat (1995)'])
   h.db.close()
 })
+
+// --- a NAS's own folders ----------------------------------------------------
+
+test('ipc: a system folder is neither scanned when dropped nor a sign of a mounted library', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  fs.mkdirSync(path.join(made.root, '#recycle'))
+  await assert.rejects(() => invoke('library:scan-folder', made.library.id, path.join(made.root, '#recycle')), /belongs to the NAS/)
+
+  fs.renameSync(made.root, `${made.root}-away`)
+  fs.mkdirSync(path.join(made.root, 'lost+found'), { recursive: true })
+  await assert.rejects(() => invoke('library:scan', made.library.id), /empty/)
+  db.close()
+})
+
+// A scan stored by an earlier version may list what is in a recycle bin, and a
+// partial scan copies what it does not walk.
+test('ipc: a partial scan carries nothing over from a system folder', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  await settled(invoke, made.scanId)
+  const old = path.join('#recycle', 'Warbreaker')
+  db.prepare('UPDATE item SET rel_path = ?').run(old)
+  made.add(path.join('New', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson'))
+
+  const next = await invoke('library:scan-folder', made.library.id, path.join(made.root, 'New'))
+  const items = await settled(invoke, next.scanId)
+  assert.deepEqual(items.map(i => i.relativePath), [path.join('New', 'Elantris [B002UZJGYY]')])
+  db.close()
+})

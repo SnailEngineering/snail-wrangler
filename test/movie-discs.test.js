@@ -34,6 +34,7 @@ test('movie discs: a film with a folder per disc is one film', async () => {
     'Jaws (1975)': ['CD2/jaws.avi'],
     'Speed': ['CD1/speed.avi', 'CD2/readme.txt'],
     'Sneakers': ['Sneakers CD1/a.avi'],
+    'Ronin (1998)': ['CD1/ronin.avi', 'CD1/Covers/disc.jpg', 'CD2/ronin.avi', 'Scans/Covers/front.jpg'],
   }
   for (const [film, files] of Object.entries(films)) {
     assert.deepEqual(await found(files.map(f => `${film}/${f}`)), [film], film)
@@ -49,6 +50,8 @@ test('movie discs: a shelf with folders called CD1 keeps its films apart', async
     [['Die Hard Trilogy/Disc 1/VIDEO_TS/a.VOB', 'Die Hard Trilogy/Disc 2/VIDEO_TS/a.VOB'], ['Die Hard Trilogy/Disc 1', 'Die Hard Trilogy/Disc 2']],
     [['Dune/Part 1/dune.mkv', 'Dune/Part 2/dune.mkv'], ['Dune/Part 1', 'Dune/Part 2']],
     [['Action/CD2/Ronin.avi'], ['Action/CD2']],
+    [['Heat (1995)/CD1/h.avi', 'Heat (1995)/CD2/h.avi', 'Heat (1995)/More/Old/Speed (1994)/s.avi'],
+      ['Heat (1995)/CD1', 'Heat (1995)/CD2', 'Heat (1995)/More/Old/Speed (1994)']],
     [['CD1/heat.avi', 'CD2/heat.avi'], ['CD1', 'CD2']],
     [['Dune/Dune (1984) CD1/dune.avi', 'Dune/Dune (2021) CD1/dune.avi'], ['Dune/Dune (1984) CD1', 'Dune/Dune (2021) CD1']],
     [['Rocky (1976)/rocky.mkv', 'Rocky (1976)/Rocky Part 2/rocky2.mkv'], ['Rocky (1976)/Rocky Part 2', 'Rocky (1976)/rocky.mkv']],

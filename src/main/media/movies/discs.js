@@ -19,7 +19,13 @@ const { DISC_RIP_RE, videoFiles, contentDirs } = require('../video')
 
 const UNREADABLE = 'a folder in it could not be read, so it may be one film in several discs'
 
-const dirsOf = entries => (entries ?? []).filter(e => e.isDirectory() && !e.name.startsWith('.'))
+const dirsOf = entries => (entries ?? []).filter(e => e.isDirectory())
+const isRip = entries => dirsOf(entries).some(d => DISC_RIP_RE.test(d.name))
+const holdsFilm = entries => videoFiles(entries).length > 0 || isRip(entries)
+
+// How far below a disc's neighbours to look for a film. Deeper than the scan
+// itself goes, in any library a person made.
+const DEEPEST = 4
 
 // "CD1", "Disc 2", "1 of 2", or the same after the film's own name: "Heat CD1".
 // "Part 1" is in the titles of films, so it counts only under a folder with a year.
@@ -49,8 +55,35 @@ function discCandidates(dir, entries) {
   return dirs.some(name => isDiscFolder(name, film)) ? dirs : []
 }
 
+// Reads what `filmInDiscs` will ask for, and answers its `listing`.
+async function readCandidates(dir, entries, readDir) {
+  const film = parseMovieFolder(path.basename(dir))
+  const read = new Map()
+  async function visit(rel, depth) {
+    const inside = await readDir(path.join(dir, rel))
+    read.set(rel, inside)
+    // Only a disc's own folder is looked below once a film has been found.
+    if (!inside || depth >= DEEPEST || (holdsFilm(inside) && !(depth === 0 && isDiscFolder(rel, film)))) return
+    for (const d of contentDirs(dirsOf(inside))) await visit(path.join(rel, d.name), depth + 1)
+  }
+  for (const child of discCandidates(dir, entries)) await visit(child, 0)
+  return rel => read.get(rel)
+}
+
+// Whether there is a film anywhere in a folder, or null when that cannot be
+// told. Scans and covers in folders of their own are not one.
+function filmBelow(rel, listing, depth) {
+  const inside = depth > DEEPEST ? null : listing(rel)
+  if (!inside) return null
+  if (holdsFilm(inside)) return true
+  const below = contentDirs(dirsOf(inside)).map(d => filmBelow(path.join(rel, d.name), listing, depth + 1))
+  if (below.includes(true)) return true
+  return below.includes(null) ? null : false
+}
+
 // The verdict on a folder holding disc folders, or null when it is not one film.
-// `listing` answers a candidate's entries, or null for one that cannot be read.
+// `listing` answers the entries of a folder below `dir`, or nothing for one that
+// cannot be read.
 function filmInDiscs(dir, entries, listing) {
   const name = path.basename(dir)
   const film = parseMovieFolder(name)
@@ -67,12 +100,20 @@ function filmInDiscs(dir, entries, listing) {
       unreadableDisc ||= isDiscFolder(child, film)
       continue
     }
+    const disc = isDiscFolder(child, film)
+    if (holdsFilm(inside) && !disc) return null
     // Something deeper may be a film of its own.
-    if (contentDirs(dirsOf(inside)).length > 0) return null
+    for (const d of contentDirs(dirsOf(inside))) {
+      const deeper = filmBelow(path.join(child, d.name), listing, 1)
+      if (deeper) return null
+      if (deeper === null) {
+        unreadable = true
+        unreadableDisc ||= disc
+      }
+    }
+    if (!holdsFilm(inside)) continue
     const films = videoFiles(inside)
-    const rip = dirsOf(inside).some(d => DISC_RIP_RE.test(d.name))
-    if (films.length === 0 && !rip) continue
-    if (!isDiscFolder(child, film)) return null
+    const rip = isRip(inside)
     discs.push(child)
     ripped ||= rip
     files.push(...films.map(e => e.name))
@@ -95,4 +136,4 @@ function filmInDiscs(dir, entries, listing) {
   return { kind: 'item', discs: discs.length, ripped }
 }
 
-module.exports = { discCandidates, filmInDiscs, isDiscFolder }
+module.exports = { readCandidates, filmInDiscs, isDiscFolder }

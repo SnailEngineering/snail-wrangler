@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 765 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 774 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -161,14 +161,24 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       issue, so `ItemCard.jsx` gives it the "Correctly filed" tick. (The "No match found" tab did
       list them, but nothing pointed there.) Say it was not identified, make those items findable,
       and do not bury a tidy library in warnings.
-- [ ] **A Synology `@eaDir` folder inside a film's folder stops it being one film**
-      (`src/main/media/movies/detect.js`, `detectItem`; `src/main/media/video.js`, `contentDirs`).
-      *Verified:* `Heat (1995)/heat.mkv` beside `Heat (1995)/@eaDir/heat.mkv/` gives no item, with
-      the film reported as loose. Inside one disc folder it is worse: with `CD1/@eaDir/heat.avi/`,
-      `CD2` alone is offered as a film and can be moved away from `CD1`.
+- [x] **A NAS's own folders are scanned as though they were the library**, for every media type
+      (first filed as `@eaDir` stopping one film being one film). *Verified:* `Heat (1995)/heat.mkv`
+      beside `Heat (1995)/@eaDir/heat.mkv/` gave no item, with `CD1/@eaDir/heat.avi/` offering `CD2`
+      alone; `@eaDir` beside `CD1` / `CD2` split a book; and anything in `#recycle`, `#snapshot`,
+      `@Recycle` or `$RECYCLE.BIN` was an item. `src/main/ignored.js` is now the one list, for the
+      scan and preflight; the executor and undo still see everything. A harmless nested folder
+      beside discs (`Scans/Covers/`) no longer splits a film either.
 - [ ] **A track whose name starts with dots is never scanned** (`src/main/media/music/detect.js`,
       `audioFiles`). Every dot-leading file is skipped as hidden, so `...And Justice for All.flac`
       is neither listed nor reported. *From reading the code.* Skip `._` files and real dot-files only.
+- [ ] **A film beside an ordinary subfolder is reported as loose**
+      (`src/main/media/movies/detect.js`, `detectItem`). *Verified:* `Heat (1995)/heat.mkv` with
+      `Heat (1995)/Soundtrack/01.mp3` gives no item. Any folder that is not an extras folder by name
+      makes its parent look like a shelf, even one holding no video.
+- [ ] **An AppleDouble file makes an author folder a book**
+      (`src/main/media/audiobooks/detect.js`, `hasAudioFile`). *Verified:* `Author/._x.m4b` beside
+      `Author/Book One/` and `Author/Book Two/` scans as one item, `Author`, and both books are lost
+      from the list. Skip `._` files.
 
 ### UX
 

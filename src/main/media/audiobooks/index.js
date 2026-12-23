@@ -135,6 +135,7 @@ const audiobooks = {
 
   detectItem: detect.detectItem,
   looksLikeItemFolder: detect.looksLikeItemFolder,
+  discOf: detect.discOf,
 
   // The fields this type reads off a folder name — the same shape
   // `detectItem` puts on a freshly scanned item, so an item rebuilt from its

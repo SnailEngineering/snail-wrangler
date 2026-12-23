@@ -49,13 +49,36 @@ function looksLikeItemFolder(entries) {
   return hasAudioFile(entries)
 }
 
+const areDiscNames = subdirs => subdirs.length > 0 &&
+  subdirs.every(d => isDiscPartName(d.name) && !BOOK_SHAPED_RE.test(d.name))
+
+// Preflight's last look at a folder: whether it is one disc of a book, which a
+// scan stored before `@eaDir` was ignored lists as a book of its own.
+// `entriesOf` reads a directory, and answers null when it cannot.
+//
+// The test is `isDiscSet`'s, audio and all. Numbered books that each keep their
+// own discs hold no audio directly, so their folder is a shelf and they are
+// books; refusing them would refuse them after every re-scan.
+function discOf({ from, entriesOf }) {
+  const dir = path.dirname(from)
+  if (!isDiscPartName(path.basename(from))) return null
+  const entries = entriesOf(dir)
+  if (!entries) return 'the folder it is in could not be read'
+  const subdirs = entries.filter(e => e.isDirectory())
+  const oneBook = areDiscNames(subdirs) && subdirs.some(d => {
+    const inside = entriesOf(path.join(dir, d.name))
+    return inside !== null && hasAudioFile(inside)
+  })
+  return oneBook
+    ? `${path.basename(from)} is one disc of the book in ${path.basename(dir)} — re-scan before moving this`
+    : null
+}
+
 // True when every subdirectory looks like a part of one audiobook and at
 // least one of them actually holds audio. Requiring audio keeps a genuine
 // series folder that happens to use numeric names from being swallowed.
 async function isDiscSet(dir, subdirs, readDir) {
-  if (subdirs.length === 0) return false
-  if (subdirs.some(d => BOOK_SHAPED_RE.test(d.name))) return false
-  if (!subdirs.every(d => isDiscPartName(d.name))) return false
+  if (!areDiscNames(subdirs)) return false
   for (const d of subdirs) {
     const entries = await readDir(path.join(dir, d.name))
     if (entries !== null && hasAudioFile(entries)) return true
@@ -93,4 +116,4 @@ async function detectItem({ dir, entries, subdirs, readDir }) {
   return { kind: 'recurse' }
 }
 
-module.exports = { detectItem, looksLikeItemFolder, isDiscPartName, AUDIO_EXTENSIONS }
+module.exports = { detectItem, looksLikeItemFolder, discOf, isDiscPartName, AUDIO_EXTENSIONS }

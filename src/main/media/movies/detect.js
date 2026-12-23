@@ -2,7 +2,7 @@ const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
 const { sidecarsFor } = require('../../../shared/sidecars.mjs')
 const { isShelfOfFilms } = require('./shelf')
-const { discCandidates, filmInDiscs, isDiscFolder } = require('./discs')
+const { readCandidates, filmInDiscs, isDiscFolder } = require('./discs')
 const { partsAmong, companionsOfParts, unaccountedParts } = require('./parts')
 const { EXTRAS_RE, DISC_RIP_RE, videoFiles, contentDirs, VIDEO_EXTENSIONS } = require('../video')
 
@@ -59,9 +59,7 @@ async function detectItem({ dir, entries, subdirs, readDir }) {
     return { kind: 'skip', reason: 'no video files' }
   }
 
-  const inside = new Map()
-  for (const child of discCandidates(dir, entries)) inside.set(child, await readDir(path.join(dir, child)))
-  const inDiscs = filmInDiscs(dir, entries, child => inside.get(child))
+  const inDiscs = filmInDiscs(dir, entries, await readCandidates(dir, entries, readDir))
   if (inDiscs?.kind === 'skip') return inDiscs
   if (inDiscs) {
     return {

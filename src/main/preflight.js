@@ -1,6 +1,7 @@
 const fs = require('fs')
 const path = require('path')
 const { isInsideRoot } = require('./paths')
+const { visible, systemFolderIn } = require('./ignored')
 const { fileMoves, stemOf } = require('../shared/sidecars.mjs')
 
 // Validate a batch of proposed moves against the saved scan and disk state
@@ -16,7 +17,7 @@ const { fileMoves, stemOf } = require('../shared/sidecars.mjs')
 function itemFolderTest(looksLikeItemFolder) {
   return dir => {
     try {
-      return !!looksLikeItemFolder(fs.readdirSync(dir, { withFileTypes: true }), path.basename(dir))
+      return !!looksLikeItemFolder(visible(fs.readdirSync(dir, { withFileTypes: true })), path.basename(dir))
     } catch {
       return false
     }
@@ -256,7 +257,7 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
   const entriesOf = dir => {
     if (!listings.has(dir)) {
       let entries = null
-      try { entries = fs.readdirSync(dir, { withFileTypes: true }) } catch { /* refused by the caller */ }
+      try { entries = visible(fs.readdirSync(dir, { withFileTypes: true })) } catch { /* refused by the caller */ }
       listings.set(dir, entries)
     }
     return listings.get(dir)
@@ -282,6 +283,16 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
 
     if (!isInsideRoot(from, libraryPath)) return { ok: false, reason: 'source outside library root' }
     if (!isInsideRoot(to, libraryPath)) return { ok: false, reason: 'destination outside library root' }
+
+    // A scan stored before these were ignored may list what is in a recycle bin.
+    const system = systemFolderIn(path.relative(libraryPath, from))
+    if (system) return { ok: false, reason: `it is inside ${system}, which belongs to the NAS or the operating system — re-scan to clear it` }
+
+    // Nor may anything be moved into one: no scan would ever find it again. For
+    // a file the last segment is its own name, not a folder.
+    const target = path.relative(libraryPath, known.kind === 'file' ? path.dirname(to) : to)
+    const into = systemFolderIn(target)
+    if (into) return { ok: false, reason: `the destination is inside ${into}, a name the NAS or the operating system keeps for itself — no scan would find it there` }
 
     if (destCounts.get(to) > 1) return { ok: false, reason: 'another approved move targets the same destination' }
 
