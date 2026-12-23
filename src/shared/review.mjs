@@ -66,6 +66,27 @@ export function movesPage(moves, { query = '', page = 0, size = MOVES_PER_PAGE }
   return { rows, total: found.length, page: at, pages, from: rows.length ? at * size + 1 : 0, to: at * size + rows.length }
 }
 
+// What became of a batch of moves that was cut short, once the disk has been
+// asked. Counted in items. Null when there is nothing to say.
+export function interruptedNotice(found) {
+  if (!found) return null
+  const say = (n, one, many) => (n > 0 ? [`${items(n)} ${n === 1 ? one : many}`] : [])
+  const parts = [
+    ...say(found.moved, 'had been moved', 'had been moved'),
+    ...say(found.notMoved, 'had not, and is where it was', 'had not, and are where they were'),
+    ...say(found.split, 'was moved without some of its companion files', 'were moved without some of their companion files'),
+    ...say(found.unknown, 'could not be told either way', 'could not be told either way'),
+  ]
+  if (parts.length === 0) return null
+  const undo = found.moved + found.split > 0 ? ' What was moved can be undone there.' : ''
+  return `A batch of moves in this library was cut short: ${parts.join('; ')}. Move history lists them.${undo}`
+}
+
+// A move's outcome in Move history. One still `planned` has either been checked
+// and could not be told, or belongs to a batch that may yet be running.
+const MOVE_STATUS = { moved: 'moved', undone: 'undone', failed: 'failed', skipped: 'skipped' }
+export const moveStatus = ({ status, reason }) => MOVE_STATUS[status] ?? (reason ? 'not known' : 'unfinished')
+
 // An undo that threw may have put some of the batch back before it did.
 export const undoFailed = message =>
   `The undo did not finish (${String(message).replace(/\.$/, '')}). Anything already put back stays put back, and Move history shows what is left.`

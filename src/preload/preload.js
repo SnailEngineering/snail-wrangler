@@ -95,6 +95,9 @@ contextBridge.exposeInMainWorld('electron', {
   onScanProgress: on('scan:progress'),
   // A walk is over, whatever came of it: { libraryId, error, partial }.
   onScanSettled: on('scan:settled'),
+  // A batch of moves cut short earlier has been checked: { libraryId, interrupted }.
+  onReconciled: on('library:reconciled'),
+  dismissInterrupted: libraryId => invoke('library:dismiss-interrupted', libraryId),
   onMetadataItem: on('metadata:item'),
   onMetadataDone: on('metadata:done'),
   onExecuteProgress: on('execute:progress'),

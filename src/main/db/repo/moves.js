@@ -95,4 +95,20 @@ function listBatches(db, libraryId) {
   }))
 }
 
-module.exports = { recordBatch, batchExists, plan, settle, listForBatch, listBatches }
+// The rows of a library's batches the end of an execute never reached, counted
+// by batch. A move whose outcome could not be told stays `planned` with the
+// reason why, and is not one.
+function unsettled(db, libraryId) {
+  const rows = db.prepare(`
+    SELECT m.batch_id AS id, count(*) AS n FROM move m JOIN move_batch b ON b.id = m.batch_id
+    WHERE b.library_id = ? AND m.status = 'planned' AND m.reason IS NULL GROUP BY m.batch_id
+  `).all(libraryId)
+  return new Map(rows.map(r => [r.id, r.n]))
+}
+
+// The library a batch was run in; null when this database does not know.
+function libraryOf(db, batchId) {
+  return db.prepare('SELECT library_id FROM move_batch WHERE id = ?').get(batchId)?.library_id ?? null
+}
+
+module.exports = { recordBatch, batchExists, libraryOf, unsettled, plan, settle, listForBatch, listBatches }

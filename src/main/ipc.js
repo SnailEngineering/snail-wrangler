@@ -7,6 +7,7 @@ const session = require('./session')
 const filters = require('./filters')
 const { preflight, sameEntry } = require('./preflight')
 const history = require('./history')
+const { reconcile } = require('./reconcile')
 const { findDuplicates } = require('../shared/duplicates.mjs')
 const { backgroundFor } = require('../shared/theme.mjs')
 const { valueAt } = require('../shared/fields.mjs')
@@ -76,6 +77,27 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     }
   }
 
+  // What checking a batch that was cut short came to, by library, until it is
+  // dismissed: the window that should show it may not be open yet.
+  const interrupted = new Map()
+
+  // Only while nothing is moving or walking in the library, which is asked first.
+  function checkInterrupted(library) {
+    try {
+      const running = new Set(work.list().map(job => job.batchId))
+      const found = reconcile(db, library, { running })
+      if (!found) return null
+      interrupted.set(library.id, found)
+      send('library:reconciled', { libraryId: library.id, interrupted: found })
+      return found
+    } catch (err) {
+      // Nothing was settled, and the next look tries again.
+      console.error(`[moves] library ${library.id}: an unfinished batch could not be checked:`, err)
+      return null
+    }
+  }
+  const isQuiet = library => !isWalking(library.id) && !work.list().some(job => job.libraryId === library.id)
+
   // For when the rows a library's runs are writing are about to go. They must
   // not write or report again: SQLite hands a deleted scan's id to the next
   // scan, so a late lookup would land in that one and mark it stopped.
@@ -141,7 +163,9 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // shows. A scan in flight is known here and nowhere else, so the state pill
   // has to be told about it rather than reading it back out of the database.
   ipcMain.handle('libraries:cards', () =>
-    session.libraryCards(db, { isScanning: id => enrichments.has(id), isWalking }).map(toRenderer))
+    session.libraryCards(db, { isScanning: id => enrichments.has(id), isWalking })
+      .map(card => ({ ...toRenderer(card), interrupted: interrupted.get(card.id) ?? null })))
+  ipcMain.handle('library:dismiss-interrupted', (_, libraryId) => interrupted.delete(libraryId))
 
   // What the renderer may change about a library, and nothing else. A media
   // type is what a library *is* — its scans, filters and cache all hang off
@@ -277,6 +301,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     const library = session.libraryOr(db, libraryId)
     if (library) work.assertIdle(library)
     discardRuns(libraryId)
+    interrupted.delete(libraryId)
     return session.removeLibrary(db, libraryId)
   })
 
@@ -660,6 +685,8 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     const previous = scansRepo.latest(db, library.id)
     const heldItems = heldItemsIn(previous)
     assertRootAvailable(library, { expectContents: heldItems })
+    // Before anything is carried over from rows a cut-short batch left behind.
+    if (isQuiet(library)) checkInterrupted(library)
     const scope = folder == null ? null : scopeFor(library, folder)
     if (scope && !previous) {
       throw new Error('Scan the whole library once before scanning one folder of it.')
@@ -1133,7 +1160,13 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
 
   ipcMain.handle('proposals:execute', async (_, { scanId, approved }) => {
     const library = scanLibrary(scanId)
-    return whileChanging(library, 'move', job => execute(library, scanId, approved, job))
+    return whileChanging(library, 'move', job => {
+      // What was confirmed was read from rows an earlier batch had left behind.
+      if (checkInterrupted(library)) {
+        throw new Error('Nothing was moved. An earlier batch of moves had been cut short, and this list has just been brought up to date with it. Look it over, then try again.')
+      }
+      return execute(library, scanId, approved, job)
+    })
   })
 
   async function execute(library, scanId, approved, job) {
@@ -1169,9 +1202,15 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       isItem: p => !!itemsRepo.getByRelPath(db, scanId, path.relative(libraryPath, p)),
     })
     const passing = approved.filter((_, i) => checks[i].ok).map(asRecorded)
-    const batchId = passing.length > 0 ? executor.planBatch(libraryPath, passing) : null
+    const batchId = passing.length > 0 ? executor.newBatchId() : null
 
     if (batchId) {
+      // So that nothing takes it for a batch that was cut short.
+      job.batchId = batchId
+      // Before the log names it: a batch the database does not know is taken
+      // for another computer's.
+      movesRepo.recordBatch(db, { batchId, libraryId: library.id })
+      executor.planBatch(libraryPath, passing, batchId)
       movesRepo.plan(db, {
         batchId,
         libraryId: library.id,
@@ -1348,6 +1387,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   ipcMain.handle('history:list', (_, libraryId) => {
     const library = session.libraryOr(db, libraryId)
     if (!library) return []
+    if (isQuiet(library)) checkInterrupted(library)
     const rel = relativeTo(library.rootPath)
     return history.listBatches(library.rootPath).map(b => ({
       ...b,
@@ -1423,6 +1463,20 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     const rel = relativeTo(libraryPath)
     return results.map(r => ({ ...r, relFrom: rel(r.entry?.to), relTo: rel(r.entry?.from) }))
   }
+
+  // Asked once at startup, for batches the last run did not live to finish. A
+  // library that is not mounted has no log to read, and is looked at when it is
+  // next scanned, moved in or has its history opened. Not waited for, and asked
+  // of each separately: a share that has gone away can take minutes to say so.
+  function checkAllInterrupted() {
+    return Promise.all(session.listLibraries(db).map(async ({ id, rootPath }) => {
+      try { await fs.promises.access(executor.moveLogPath(rootPath)) } catch { return }
+      const library = session.libraryOr(db, id)
+      if (library?.rootPath === rootPath && isQuiet(library)) checkInterrupted(library)
+    }))
+  }
+
+  return { checkAllInterrupted }
 }
 
 module.exports = { registerHandlers }

@@ -12,7 +12,9 @@
 //   outcomes  what a library has to say about the last thing asked of it: an
 //             error, or what a partial scan found. Kept until it is dismissed
 //             or the library is scanned again, since nobody may be looking
-export const NO_PROGRESS = { walks: {}, lookups: {}, outcomes: {} }
+//   interrupted  what a batch of moves that was cut short came to, by library.
+//             Kept until it is dismissed, a scan or not
+export const NO_PROGRESS = { walks: {}, lookups: {}, outcomes: {}, interrupted: {} }
 
 const without = (map, key) => {
   const { [key]: _, ...rest } = map
@@ -59,7 +61,14 @@ export const walkRefused = (state, libraryId, error) =>
 export const resumed = (state, cards) => ({
   ...state,
   walks: { ...Object.fromEntries(cards.filter(c => c.walking).map(c => [c.id, {}])), ...state.walks },
+  interrupted: { ...Object.fromEntries(cards.filter(c => c.interrupted).map(c => [c.id, c.interrupted])), ...state.interrupted },
 })
+
+// library:reconciled
+export const reconciled = (state, { libraryId, interrupted }) =>
+  ({ ...state, interrupted: { ...state.interrupted, [libraryId]: interrupted } })
+export const interruptedSeen = (state, libraryId) =>
+  ({ ...state, interrupted: without(state.interrupted, libraryId) })
 
 export const isWalking = (state, libraryId) => libraryId in state.walks
 
@@ -97,6 +106,7 @@ export const lookupsDone = (state, { libraryId, scanId, ...finished }) =>
 
 // A library whose scans have been discarded, or that has been removed.
 export const forgotten = (state, libraryId) => ({
+  interrupted: without(state.interrupted, libraryId),
   outcomes: without(state.outcomes, libraryId),
   walks: without(state.walks, libraryId),
   lookups: Object.fromEntries(Object.entries(state.lookups).filter(([, l]) => l.libraryId !== libraryId)),

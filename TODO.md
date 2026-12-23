@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 801 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 822 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -210,7 +210,16 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 
 - [ ] CI: tests and a renderer build on macOS, Windows and Linux
 - [ ] Renderer/end-to-end coverage: scan, approve, move, undo, on temp fixtures
-- [ ] Reconcile moves left `planned` by a crash
+- [x] Reconcile moves left `planned` by a crash. *Done:* `src/main/reconcile.js` asks the disk and
+      appends what it says to `moves.log`; nothing is renamed or rewritten. What the disk cannot
+      settle is recorded as not known. Checked at startup, before a scan or a move, and when Move
+      history opens
+- [ ] A crash between an undo's rename and its log line is not reconciled: the move still reads
+      `moved`, and undoing it again says it is no longer there
+- [ ] Reconciliation stats entries synchronously, so a very large cut-short batch on a slow share
+      could pause the app. On a local temp disk a whole check took 0.16 s for 1,000 moved files,
+      0.7 s for 3,000 and 1.5 s for 5,000; a share was not measured. Yielding between entries would
+      let a move or a second check start halfway, so it needs the check to hold the library first
 - [ ] Remember which duplicate copy was chosen; keep the "Edited" mark across a rescan
 - [ ] "Ignore this item", remembered across scans
 - [ ] Split `src/main/ipc.js` by concern, with no behaviour change

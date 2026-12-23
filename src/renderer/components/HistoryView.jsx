@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react'
 import ConfirmButton from './ConfirmButton'
 import useUndoProgress from './useUndoProgress'
-import { undoFailed } from '../../shared/review.mjs'
+import { undoFailed, moveStatus } from '../../shared/review.mjs'
 
 function formatTimestamp(iso) {
   if (!iso) return ''
@@ -15,21 +15,13 @@ function formatTimestamp(iso) {
 // row of it at once.
 const SHOWN_PER_BATCH = 300
 
-const STATUS_LABEL = {
-  moved: 'moved',
-  undone: 'undone',
-  failed: 'failed',
-  skipped: 'skipped',
-  planned: 'not run',
-}
-
 function BatchEntries({ entries }) {
   const shown = entries.slice(0, SHOWN_PER_BATCH)
   return (
     <ul className="history-entries">
       {shown.map((e, i) => (
         <li key={`${e.from}-${i}`} className={`history-entry status-${e.status}`}>
-          <span className="history-entry-status">{STATUS_LABEL[e.status] ?? e.status}</span>
+          <span className="history-entry-status">{moveStatus(e)}</span>
           <code title={e.from}>{e.relFrom}</code>
           {e.relTo && <><span aria-hidden="true">→</span><code title={e.to}>{e.relTo}</code></>}
           {e.reason && <span className="history-entry-reason">{e.reason}</span>}
@@ -148,6 +140,7 @@ export default function HistoryView({ libraryId, walking, onBack }) {
                     {b.counts.failed ? ` · ${b.counts.failed} failed` : ''}
                     {b.counts.skipped ? ` · ${b.counts.skipped} skipped` : ''}
                     {b.counts.undone ? ` · ${b.counts.undone} undone` : ''}
+                    {b.counts.planned ? ` · ${b.counts.planned} unfinished` : ''}
                   </div>
                 </div>
                 <div className="history-actions">

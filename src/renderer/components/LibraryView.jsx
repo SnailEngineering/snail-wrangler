@@ -5,7 +5,7 @@ import RescanDialog from './RescanDialog'
 import useListNavigation from './useListNavigation'
 import FilterBar from './FilterBar'
 import { duplicateInfoFor } from '../../shared/duplicates.mjs'
-import { openingFilter, bulkButtons, fixButton } from '../../shared/review.mjs'
+import { openingFilter, bulkButtons, fixButton, interruptedNotice } from '../../shared/review.mjs'
 
 // The review list.
 //
@@ -22,7 +22,7 @@ const REFRESH_DEBOUNCE_MS = 400
 export default function LibraryView({
   libraryId, name, rootPath, scanId, total, skipped, scanInfo, scanning, error,
   enrichProgress, onRescan, onBack, onExecute, onStopEnriching,
-  onScanFolder, partial, onDismiss,
+  onScanFolder, partial, onDismiss, interrupted, onDismissInterrupted,
 }) {
   const [filters, setFilters] = useState([])
   // The media type's roles and diff wording, so the cards can say what a move
@@ -196,6 +196,17 @@ export default function LibraryView({
       page ? reloadWindow() : Promise.resolve(),
     ])
   }
+
+  // A batch cut short earlier has been checked, and the rows it moved are under
+  // new paths now.
+  const checkedFor = useRef(interrupted)
+  useEffect(() => {
+    if (interrupted === checkedFor.current) return
+    checkedFor.current = interrupted
+    if (!interrupted || !activeFilter) return
+    loadDuplicates()
+    refresh()
+  }, [interrupted])
 
   async function toggle(item) {
     const next = !item.approved
@@ -436,6 +447,13 @@ export default function LibraryView({
           Scanned <strong>{partial.folder}</strong> — {partial.found.toLocaleString()} {partial.found === 1 ? one : unit}
           {partial.added > 0 ? <>, <strong>{partial.added}</strong> new</> : ', nothing new'}.
           <button className="link-btn" onClick={onDismiss}>Dismiss</button>
+        </div>
+      )}
+
+      {interrupted && (
+        <div className="notice notice-warning">
+          {interruptedNotice(interrupted)}
+          <button className="link-btn" onClick={onDismissInterrupted}>Dismiss</button>
         </div>
       )}
 

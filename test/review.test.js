@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { standing, openingFilter, bulkButtons, movesPage, undoFailed } = require('../src/shared/review.mjs')
+const { standing, openingFilter, bulkButtons, movesPage, undoFailed, interruptedNotice, moveStatus } = require('../src/shared/review.mjs')
 
 const item = (over = {}) => ({ pending: false, metadata: { title: 'Heat' }, issues: [], lookupError: null, ...over })
 const issue = { code: 'shelved', severity: 'info', label: 'On a shelf' }
@@ -83,4 +83,18 @@ test('review: the button that moves files says how many', () => {
   assert.deepEqual(fixButton(1812), { label: 'Fix 1,812 items', disabled: false })
   assert.deepEqual(fixButton(1), { label: 'Fix 1 item', disabled: false })
   assert.deepEqual(fixButton(0), { label: 'Fix 0 items', disabled: true })
+})
+
+test('review: a batch cut short is described by what became of its items', () => {
+  assert.equal(interruptedNotice(null), null)
+  assert.equal(interruptedNotice({ moved: 2, notMoved: 1, split: 0, unknown: 0 }),
+    'A batch of moves in this library was cut short: 2 items had been moved; 1 item had not, and is where it was. Move history lists them. What was moved can be undone there.')
+  assert.equal(interruptedNotice({ moved: 0, notMoved: 0, split: 0, unknown: 3 }),
+    'A batch of moves in this library was cut short: 3 items could not be told either way. Move history lists them.')
+})
+
+test('review: a move with no outcome is unfinished until it has been checked', () => {
+  assert.equal(moveStatus({ status: 'planned' }), 'unfinished')
+  assert.equal(moveStatus({ status: 'planned', reason: 'not known: …' }), 'not known')
+  assert.equal(moveStatus({ status: 'moved', reason: 'x' }), 'moved')
 })

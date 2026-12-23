@@ -2,6 +2,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const {
   NO_PROGRESS, walked, walkStarted, lookedUp, lookupsDone, forgotten, progressFor,
+  reconciled, interruptedSeen,
 } = require('../src/shared/progress.mjs')
 
 const BOOKS = { scanId: 10, scan: { enriching: true, cancelled: false, analysed: 0, discovered: 5 } }
@@ -109,4 +110,14 @@ test('progress: a request overtaken by another on the same library is no longer 
   const other = request(2)
   const second = request(1)
   assert.deepEqual([first(), second(), other()], [false, true, true])
+})
+
+test('progress: a batch cut short is told until it is dismissed, a scan or not', () => {
+  const found = { moved: 1, notMoved: 0, split: 0, unknown: 0 }
+  let state = resumed(NO_PROGRESS, [{ id: 1, interrupted: found }, { id: 2, interrupted: null }])
+  state = reconciled(state, { libraryId: 3, interrupted: found })
+  state = walkSettled(walkStarted(state, 1), { libraryId: 1 })
+  assert.deepEqual(state.interrupted, { 1: found, 3: found })
+  assert.deepEqual(interruptedSeen(state, 1).interrupted, { 3: found })
+  assert.deepEqual(forgotten(state, 3).interrupted, { 1: found })
 })

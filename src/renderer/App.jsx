@@ -10,7 +10,7 @@ import HistoryView from './components/HistoryView'
 import ConfirmMoves from './components/ConfirmMoves'
 import {
   NO_PROGRESS, walked, walkStarted, walkStopping, walkSettled, resumed, isWalking, walkStatus,
-  walkRefused, lookedUp, lookupsDone, failed, dismissed, forgotten, outcomeFor, progressFor, latestCalls,
+  walkRefused, lookedUp, lookupsDone, failed, dismissed, forgotten, reconciled, interruptedSeen, outcomeFor, progressFor, latestCalls,
 } from '../shared/progress.mjs'
 
 // App owns which library is open and which of its scans is being reviewed.
@@ -97,8 +97,12 @@ export default function App() {
       // The home screen's pill says "Scanning…" until it is told otherwise.
       refreshCards().catch(() => {})
     })
+    const unReconciled = window.electron.onReconciled(event => {
+      setProgress(p => reconciled(p, event))
+      refreshCards().catch(() => {})
+    })
     const unExec = window.electron.onExecuteProgress(setExecuteProgress)
-    return () => { unScan(); unSettled(); unItem(); unDone(); unExec() }
+    return () => { unScan(); unSettled(); unItem(); unDone(); unReconciled(); unExec() }
   }, [refreshCards])
 
   function openScan(current) {
@@ -269,6 +273,7 @@ export default function App() {
           theme={theme}
           walkOf={id => walkStatus(progress, id)}
           errorOf={id => outcomeFor(progress, id).error}
+          interruptedOf={id => progress.interrupted[id] ?? null}
           onDismissError={dismiss}
           onThemeChange={setTheme}
           onAdd={() => setAdding(true)}
@@ -321,6 +326,11 @@ export default function App() {
           onScanFolder={folder => active && runFolderScan(active, folder)}
           partial={partial}
           onDismiss={() => dismiss(activeId)}
+          interrupted={progress.interrupted[activeId] ?? null}
+          onDismissInterrupted={() => {
+            setProgress(p => interruptedSeen(p, activeId))
+            window.electron.dismissInterrupted(activeId)
+          }}
           onBack={goHome}
           onStopEnriching={() => window.electron.cancelScan(activeId)}
           error={error}

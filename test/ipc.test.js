@@ -2631,3 +2631,159 @@ test('ipc: a library whose files are being moved cannot be scanned, discarded, r
   assert.equal((await invoke('scan:current', made.library.id)).scanId, made.scanId)
   db.close()
 })
+
+// --- batches cut short -----------------------------------------------------------
+
+test('ipc: a batch the app died in is followed by the scan, and can be undone', async t => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  // The process ends as the second move lands, before anything is recorded of it.
+  const real = fs.renameSync
+  let moves = 0
+  const append = t.mock.method(fs, 'appendFileSync', fs.appendFileSync)
+  t.mock.method(fs, 'renameSync', (a, b) => {
+    real(a, b)
+    if (++moves === 2) append.mock.mockImplementation(() => { throw new Error('gone') })
+  })
+  const send = h.win.webContents.send
+  h.win.webContents.send = (name, data) => { if (name === 'execute:progress' && data.current === 3) throw new Error('died') ; send(name, data) }
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /died/)
+  t.mock.restoreAll()
+  h.win.webContents.send = send
+
+  handlers.clear()
+  const { checkAllInterrupted } = registerHandlers(h.win, h.db, { work: createDiskWork() })
+  await checkAllInterrupted()
+  const [card] = await h.invoke('libraries:cards')
+  assert.deepEqual(card.interrupted, { moved: 2, notMoved: 1, split: 0, unknown: 0 })
+  const items = (await h.invoke('items:page', scanId, { filter: 'all' })).items
+  assert.deepEqual(items.map(i => [i.relativePath, i.approved]), [['Alien (1979)', false], ['Heat (1995)', false], [path.join('Shelf', 'Ronin (1998)'), true]])
+  const [batch] = await h.invoke('history:list', library.id)
+  assert.deepEqual([batch.counts.moved, batch.counts.skipped, batch.counts.planned], [2, 1, 0])
+  assert.deepEqual((await h.invoke('history:undo', library.id, batch.batchId)).map(r => r.status), ['undone', 'undone'])
+  assert.equal(fs.readdirSync(path.join(root, 'Shelf')).length, 3)
+  h.db.close()
+})
+
+test('ipc: a normal batch leaves nothing to check, and a running one is not touched', async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  const running = h.invoke('proposals:execute', { scanId, approved })
+  const [batch] = await h.invoke('history:list', library.id)
+  assert.ok(batch.counts.planned > 0)
+  assert.deepEqual((await running).results.map(r => r.status), ['moved', 'moved', 'moved'])
+  const before = fs.readFileSync(path.join(root, 'moves.log'), 'utf8')
+  await h.invoke('history:list', library.id)
+  assert.equal(fs.readFileSync(path.join(root, 'moves.log'), 'utf8'), before)
+  assert.equal((await h.invoke('libraries:cards'))[0].interrupted, null)
+  h.db.close()
+})
+
+test('ipc: a batch cut short on a share that was away is checked before anything else is moved', async () => {
+  const h = harness()
+  const { scanId, root, approved } = await threeFilms(h)
+  const batchId = require('../src/main/executor').newBatchId()
+  require('../src/main/db/repo/moves').recordBatch(h.db, { batchId })
+  require('../src/main/executor').planBatch(root, approved, batchId)
+  fs.renameSync(root, `${root}-away`)
+  handlers.clear()
+  const { checkAllInterrupted } = registerHandlers(h.win, h.db, { work: createDiskWork() })
+  await checkAllInterrupted()
+  assert.equal((await h.invoke('libraries:cards'))[0].interrupted, null)
+  assert.ok(!fs.existsSync(root))
+
+  fs.renameSync(`${root}-away`, root)
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /Nothing was moved/)
+  assert.equal(fs.readdirSync(path.join(root, 'Shelf')).length, 3)
+  const again = await h.invoke('items:approved', scanId)
+  assert.deepEqual((await h.invoke('proposals:execute', { scanId, approved: again })).results.map(r => r.status), ['moved', 'moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: a batch is in the database before moves.log names it', async t => {
+  const h = harness()
+  const { scanId, approved } = await threeFilms(h)
+  const executor = require('../src/main/executor')
+  const plan = executor.planBatch
+  let known
+  t.mock.method(executor, 'planBatch', (root, proposals, id) => {
+    known = require('../src/main/db/repo/moves').batchExists(h.db, id)
+    return plan(root, proposals, id)
+  })
+  await h.invoke('proposals:execute', { scanId, approved })
+  assert.equal(known, true)
+  h.db.close()
+})
+
+const executorModule = () => require('../src/main/executor')
+const movesModule = () => require('../src/main/db/repo/moves')
+
+// A batch as `execute` leaves it when the process ends before anything moves.
+function cutShort(db, libraryId, root, approved) {
+  const batchId = executorModule().newBatchId()
+  movesModule().plan(db, {
+    batchId, libraryId,
+    moves: approved.map(p => ({ fromRel: path.relative(root, p.path), toRel: path.relative(root, p.proposedPath) })),
+  })
+  movesModule().recordBatch(db, { batchId, libraryId })
+  executorModule().planBatch(root, approved, batchId)
+  return batchId
+}
+
+test('ipc: a batch cut short is told once, and does not stand in the way after that', async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  cutShort(h.db, library.id, root, approved)
+  await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /Nothing was moved/)
+  await h.invoke('library:dismiss-interrupted', library.id)
+  await h.invoke('history:list', library.id)
+  assert.equal((await h.invoke('libraries:cards'))[0].interrupted, null)
+  assert.equal(movesModule().unsettled(h.db, library.id).size, 0)
+  const { results } = await h.invoke('proposals:execute', { scanId, approved })
+  assert.deepEqual(results.map(r => r.status), ['moved', 'moved', 'moved'])
+  h.db.close()
+})
+
+test('ipc: a batch under way in one library is left alone by another that shares its folder', async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  const { library: other } = await h.invoke('libraries:add', { mediaType: 'tv', rootPath: root, name: 'Shows' })
+  const running = h.invoke('proposals:execute', { scanId, approved })
+  const [batch] = await h.invoke('history:list', other.id)
+  assert.ok(batch.counts.planned > 0 && batch.counts.skipped === 0)
+  await running
+  assert.ok(!executorModule().readRaw(root).some(e => e.event === 'skipped'))
+  h.db.close()
+})
+
+test("ipc: a shared log's cut-short batch brings its own library up to date, whoever looks first", async () => {
+  const h = harness()
+  const { library, scanId, root, approved } = await threeFilms(h)
+  const { library: other } = await h.invoke('libraries:add', { mediaType: 'tv', rootPath: root, name: 'Shows' })
+  cutShort(h.db, library.id, root, approved)
+  fs.renameSync(approved[0].path, approved[0].proposedPath)
+  await h.invoke('history:list', other.id)
+  const card = async id => (await h.invoke('libraries:cards')).find(c => c.id === id).interrupted
+  assert.equal(await card(other.id), null)
+  await h.invoke('history:list', library.id)
+  assert.deepEqual(await card(library.id), { moved: 1, notMoved: 2, split: 0, unknown: 0 })
+  const paths = (await h.invoke('items:page', scanId, { filter: 'all' })).items.map(i => i.path)
+  assert.ok(paths.includes(approved[0].proposedPath))
+  h.db.close()
+})
+
+test('ipc: a folder re-cased by a batch that was cut short takes the rows beside it along', async t => {
+  const { db, invoke } = harness()
+  const { library, scanId, root, items } = await audiobookLibrary(invoke, db, [
+    [path.join('brandon sanderson', 'Warbreaker [B003EZYDBO]'), book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')],
+    [path.join('brandon sanderson', 'Elantris [B002UZJGYY]'), book('B002UZJGYY', 'Elantris', 'Brandon Sanderson')],
+  ])
+  if (!fs.existsSync(path.join(root, 'BRANDON SANDERSON'))) { db.close(); return t.skip('case-sensitive volume') }
+  const moving = items.find(i => i.relativePath.includes('Warbreaker'))
+  cutShort(db, library.id, root, [moving])
+  fs.renameSync(path.join(root, 'brandon sanderson'), path.join(root, 'Brandon Sanderson'))
+  await invoke('history:list', library.id)
+  const rows = (await invoke('items:page', scanId, { filter: 'all' })).items.map(i => i.segments[0])
+  assert.deepEqual(rows, ['Brandon Sanderson', 'Brandon Sanderson'])
+  db.close()
+})

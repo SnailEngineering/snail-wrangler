@@ -187,7 +187,8 @@ async function start() {
   // window asks for the current one rather than keeping the first.
   win = createWindow(background())
   const currentWindow = () => (win && !win.isDestroyed() ? win : null)
-  registerHandlers(currentWindow, db, { work })
+  const { checkAllInterrupted } = registerHandlers(currentWindow, db, { work })
+  checkAllInterrupted().catch(err => console.error('[startup] unfinished moves could not be checked:', err))
 
   // On `system`, the OS switching theme under a running app has to move the
   // window's background with it — the renderer follows via matchMedia.

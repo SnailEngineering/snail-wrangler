@@ -2,6 +2,7 @@ import React from 'react'
 import BrandMark from './BrandMark'
 import MediaIcon from './MediaIcon'
 import { scanTime, count } from '../format'
+import { interruptedNotice } from '../../shared/review.mjs'
 
 const THEME_OPTIONS = [
   { id: 'system', label: 'Auto' },
@@ -53,7 +54,7 @@ function primaryAction(card, walk, { onOpen, onScan, onSettings }) {
   }
 }
 
-function LibraryCard({ card, walk, error, onOpen, onScan, onSettings, onDismissError }) {
+function LibraryCard({ card, walk, error, interrupted, onOpen, onScan, onSettings, onDismissError }) {
   const { type, metrics } = card
   const state = walk ? { tone: 'warning', label: walk.label } : card.state
   const action = primaryAction(card, walk, { onOpen, onScan, onSettings })
@@ -87,6 +88,7 @@ function LibraryCard({ card, walk, error, onOpen, onScan, onSettings, onDismissE
       </div>
 
       {walk && <p className="card-note">{walk.message}</p>}
+      {interrupted && <p className="card-note">{interruptedNotice(interrupted)}</p>}
       {error && (
         <p className="card-note error-msg" role="alert">
           {error} <button className="link-btn" onClick={() => onDismissError(card.id)}>Dismiss</button>
@@ -103,7 +105,7 @@ function LibraryCard({ card, walk, error, onOpen, onScan, onSettings, onDismissE
   )
 }
 
-export default function HomeView({ cards, theme, walkOf, errorOf, onThemeChange, onAdd, onOpen, onScan, onSettings, onDismissError }) {
+export default function HomeView({ cards, theme, walkOf, errorOf, interruptedOf, onThemeChange, onAdd, onOpen, onScan, onSettings, onDismissError }) {
   return (
     <main className="home-view">
       <header className="topbar">
@@ -150,6 +152,7 @@ export default function HomeView({ cards, theme, walkOf, errorOf, onThemeChange,
                   card={card}
                   walk={walkOf(card.id)}
                   error={errorOf(card.id)}
+                  interrupted={interruptedOf(card.id)}
                   onDismissError={onDismissError}
                   onOpen={onOpen}
                   onScan={onScan}

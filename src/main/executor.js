@@ -105,18 +105,24 @@ function fromLogged(p, libraryPath, formerRoots) {
 // Fold the event stream into one entry per (batch, source), latest state
 // winning. A `planned` that never received a terminal event stays `planned`,
 // which is exactly how an interrupted batch should read.
-function readLog(libraryPath) {
-  const byKey = new Map()
+const readLog = libraryPath => foldEvents(readEvents(libraryPath))
+
+// Every event about a move, in order, with its paths resolved.
+function readEvents(libraryPath) {
   const raw = readRaw(libraryPath)
   // Longest first, so a root inside another one is matched as itself.
   const formerRoots = raw.filter(e => e?.event === 'root' && typeof e.root === 'string').map(e => e.root)
     .sort((a, b) => b.length - a.length)
   const resolve = p => fromLogged(p, libraryPath, formerRoots)
-  for (const stored of raw) {
-    if (!stored || !stored.from) continue
-    // Resolved before folding: undoing an older batch settles an absolute
-    // `moved` with a relative `undone`, and the two have to meet.
-    const e = { ...stored, from: resolve(stored.from), to: resolve(stored.to), group: resolve(stored.group) }
+  // Resolved before folding: undoing an older batch settles an absolute
+  // `moved` with a relative `undone`, and the two have to meet.
+  return raw.filter(stored => stored?.from)
+    .map(stored => ({ ...stored, from: resolve(stored.from), to: resolve(stored.to), group: resolve(stored.group) }))
+}
+
+function foldEvents(events) {
+  const byKey = new Map()
+  for (const e of events) {
     const key = `${e.batchId ?? ''} ${e.from}`
     const prev = byKey.get(key)
     const status = e.event ?? e.status ?? 'planned'
@@ -208,8 +214,7 @@ function eventsFor(proposals, fields) {
   return events
 }
 
-function planBatch(libraryPath, proposals) {
-  const batchId = newBatchId()
+function planBatch(libraryPath, proposals, batchId = newBatchId()) {
   appendEvents(libraryPath, eventsFor(proposals, { event: 'planned', batchId }))
   return batchId
 }
@@ -436,6 +441,7 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 }
 
 module.exports = {
-  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, appendEvents, moveLogPath,
+  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, readEvents, foldEvents, appendEvents, moveLogPath,
+  newBatchId,
   pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED,
 }
