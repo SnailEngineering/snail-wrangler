@@ -217,13 +217,14 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 
 - [x] CI: tests and a renderer build on macOS, Windows and Linux. *Done:*
       `.github/workflows/ci.yml` runs `npm test`, the build and `npm run e2e` on all three, with a
-      read-only token and SHA-pinned actions. **The workflow has not been run on GitHub**, and
-      nothing here has been run on real Windows, so expect the first run to find things
+      read-only token and SHA-pinned actions. Windows and Linux passed on the first run
+      (23 Dec 2026). **The macOS jobs have not run yet**: GitHub had no macOS runner free, twice.
+      The same commit passes on a Mac locally
 - [x] Renderer/end-to-end coverage: scan, approve, move, undo, on temp fixtures. *Done:*
       `npm run e2e` drives the real app through its window (`e2e/`): four tests covering adding a
       library, scanning, approving, moving, undoing, and quitting during a move. Not part of
-      `npm test`, so the count above does not include them. Run on macOS only; never on real
-      Windows or Linux
+      `npm test`, so the count above does not include them. Passes on a Mac
+      locally, and on GitHub's Windows and Linux runners
 - [x] Reconcile moves left `planned` by a crash. *Done:* `src/main/reconcile.js` asks the disk and
       appends what it says to `moves.log`; nothing is renamed or rewritten. What the disk cannot
       settle is recorded as not known. Checked at startup, before a scan or a move, and when Move
