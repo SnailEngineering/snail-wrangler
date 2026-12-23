@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 876 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 888 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -232,10 +232,14 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       `moved`, and undoing it again says it is no longer there. *Done:* an undo says `undoing` of
       each move before its first rename, then `undone` or `kept`, neither of which older builds take
       for an outcome. A cut-short one is judged from the disk like a move; nothing is renamed
-- [ ] Reconciliation stats entries synchronously, so a very large cut-short batch on a slow share
-      could pause the app. On a local temp disk a whole check took 0.16 s for 1,000 moved files,
-      0.7 s for 3,000 and 1.5 s for 5,000; a share was not measured. Yielding between entries would
-      let a move or a second check start halfway, so it needs the check to hold the library first
+- [x] Reconciliation stats entries synchronously, so a very large cut-short batch on a slow share
+      could pause the app. *Done:* at startup, which is where a batch that was cut short is nearly
+      always found, the disk is looked at first without holding the app up. The check itself is still
+      one uninterrupted step, and passes over what was seen if the log changed or anything in the app
+      moved a file meanwhile. 5,000 moved files at a simulated 1 ms a lookup held the app for 0.4 s,
+      down from 31 s; a real share was not measured. A scan, a move, an undo or Move history that is
+      first to find such a batch still checks it in one go, with a third of the lookups there were.
+      Preflight does the same for every batch, and with more of them
 - [x] Settling a batch in the database searched the whole batch for every move in it, at the end of
       every move and undo as well as in reconciliation. *Verified:* it was two thirds of the 1.5 s
       above, and 18,000 moves took 18.7 s to check; without it, 1.9 s

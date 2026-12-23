@@ -11,6 +11,7 @@
 function createDiskWork() {
   const jobs = new Set()
   let idle = () => {}
+  let begun = 0
 
   // Refuses while a library's files are being moved.
   function assertIdle({ id, name }) {
@@ -23,6 +24,7 @@ function createDiskWork() {
     assertIdle({ id: libraryId, name: libraryName })
     const job = { libraryId, libraryName, kind, current: 0, total: 0, stopping: false }
     jobs.add(job)
+    begun++
     try {
       return await work(job)
     } finally {
@@ -36,6 +38,9 @@ function createDiskWork() {
     assertIdle,
     busy: () => jobs.size > 0,
     list: () => [...jobs],
+    // How many there have ever been. Unchanged, and idle to begin with, means
+    // that nothing in this app has moved a file in between.
+    begun: () => begun,
     stop: () => { for (const job of jobs) job.stopping = true },
     onIdle: fn => { idle = fn },
   }

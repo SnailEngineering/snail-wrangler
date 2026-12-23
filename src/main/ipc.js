@@ -7,7 +7,7 @@ const session = require('./session')
 const filters = require('./filters')
 const { preflight, sameEntry } = require('./preflight')
 const history = require('./history')
-const { reconcile } = require('./reconcile')
+const { reconcile, lookAhead } = require('./reconcile')
 const { findDuplicates } = require('../shared/duplicates.mjs')
 const { backgroundFor } = require('../shared/theme.mjs')
 const { valueAt } = require('../shared/fields.mjs')
@@ -82,10 +82,10 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   const interrupted = new Map()
 
   // Only while nothing is moving or walking in the library, which is asked first.
-  function checkInterrupted(library) {
+  function checkInterrupted(library, ahead = null) {
     try {
       const running = new Set(work.list().map(job => job.batchId))
-      const found = reconcile(db, library, { running })
+      const found = reconcile(db, library, { running, ahead })
       if (!found) return null
       interrupted.set(library.id, found)
       send('library:reconciled', { libraryId: library.id, interrupted: found })
@@ -1607,11 +1607,29 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // library that is not mounted has no log to read, and is looked at when it is
   // next scanned, moved in or has its history opened. Not waited for, and asked
   // of each separately: a share that has gone away can take minutes to say so.
+  //
+  // The disk is looked at first, while the app can be used. Everything is asked
+  // again after that, and what was seen is only believed if nothing has moved.
   function checkAllInterrupted() {
     return Promise.all(session.listLibraries(db).map(async ({ id, rootPath }) => {
       try { await fs.promises.access(executor.moveLogPath(rootPath)) } catch { return }
-      const library = session.libraryOr(db, id)
-      if (library?.rootPath === rootPath && isQuiet(library)) checkInterrupted(library)
+      const current = () => {
+        const library = session.libraryOr(db, id)
+        return library?.rootPath === rootPath && isQuiet(library) ? library : null
+      }
+      const found = current()
+      if (!found) return
+      const [idle, begun] = [!work.busy(), work.begun()]
+      let ahead = null
+      try {
+        if (idle) ahead = await lookAhead(db, found)
+      } catch (err) {
+        // The share is failing. Asking it again, and waiting, would be no better.
+        console.error(`[moves] library ${id}: an unfinished batch could not be checked:`, err)
+        return
+      }
+      const library = current()
+      if (library) checkInterrupted(library, work.begun() === begun ? ahead : null)
     }))
   }
 

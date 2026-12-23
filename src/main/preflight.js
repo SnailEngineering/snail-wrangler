@@ -53,11 +53,12 @@ function ancestorsWithin(to, libraryPath) {
 // filesystems report it for everything — so it proves nothing.
 const fold = p => path.resolve(p).normalize('NFC').toLowerCase()
 
-function sameEntry(a, b) {
+// `stat` is for a caller that has looked at both already.
+function sameEntry(a, b, stat = fs.lstatSync) {
   if (fold(a) !== fold(b)) return false
   try {
-    const x = fs.lstatSync(a)
-    const y = fs.lstatSync(b)
+    const x = stat(a)
+    const y = stat(b)
     if (!x.ino || !y.ino) return false
     return x.ino === y.ino && x.dev === y.dev
   } catch {

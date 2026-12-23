@@ -1,9 +1,10 @@
 const fs = require('fs')
 const path = require('path')
-const { readEvents, foldEvents, appendEvents, moveLogPath } = require('./executor')
+const { readEvents, foldEvents, appendEvents, moveLogPath, parseLog } = require('./executor')
 const { isInsideRoot } = require('./paths')
 const { sameEntry } = require('./preflight')
 const { undoEvents } = require('./history')
+const { mapPool } = require('./pool')
 const { transaction } = require('./db')
 const itemsRepo = require('./db/repo/items')
 const movesRepo = require('./db/repo/moves')
@@ -42,13 +43,33 @@ const fold = p => path.resolve(p).normalize('NFC').toLowerCase()
 
 // Only "there is no such thing" is an answer. A share that is failing must stop
 // the whole check, not read as a folder that has gone.
-function look(p, kind) {
-  try {
-    const stat = fs.lstatSync(p)
-    return (kind === 'file' ? stat.isFile() : stat.isDirectory()) ? 'there' : 'other'
-  } catch (err) {
-    if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return 'gone'
-    throw err
+function goneOrThrow(err) {
+  if (err.code === 'ENOENT' || err.code === 'ENOTDIR') return null
+  throw err
+}
+
+// The disk as one check sees it: each path looked at once, and each folder's
+// names read once, however often they are asked about. `known` is what
+// `lookAhead` has already seen; anything else is looked at when it is needed.
+function diskView(known = []) {
+  const stats = new Map(known)
+  const names = new Map()
+  const at = p => {
+    if (!stats.has(p)) {
+      let stat
+      try { stat = fs.lstatSync(p) } catch (err) { stat = goneOrThrow(err) }
+      stats.set(p, stat)
+    }
+    return stats.get(p)
+  }
+  return {
+    look(p, kind) {
+      const stat = at(p)
+      if (!stat) return 'gone'
+      return (kind === 'file' ? stat.isFile() : stat.isDirectory()) ? 'there' : 'other'
+    },
+    same: (a, b) => sameEntry(a, b, at),
+    list: dir => names.get(dir) ?? names.set(dir, new Set(fs.readdirSync(dir))).get(dir),
   }
 }
 
@@ -67,12 +88,6 @@ function spelling(from, to, libraryPath, list) {
     dir = path.join(dir, b[i])
   }
   return seen.size === 1 ? [...seen][0] : null
-}
-
-// Each folder's names once: a batch re-cases thousands of files in one folder.
-function listings() {
-  const read = new Map()
-  return dir => read.get(dir) ?? read.set(dir, new Set(fs.readdirSync(dir))).get(dir)
 }
 
 // What the rest of the log did after this batch was planned. The disk as it is
@@ -101,7 +116,7 @@ function usedSince(events, own, start = events.findIndex(e => e.batchId === own[
 }
 
 // Null when the disk cannot be asked.
-function verdict(entry, libraryPath, since, list) {
+function verdict(entry, libraryPath, since, disk) {
   const { from, to, kind } = entry
   const unknown = why => ({ status: UNKNOWN, reason: REASONS[why] })
   const known = status => ({ status, reason: REASONS[status] })
@@ -112,14 +127,14 @@ function verdict(entry, libraryPath, since, list) {
   const again = since.plannedLater(from)
   if (again) {
     if (again.has(to)) return known(NOT_MOVED)
-    const empty = !since.touches(to) && (look(to, kind) === 'gone' || sameEntry(from, to))
+    const empty = !since.touches(to) && (disk.look(to, kind) === 'gone' || disk.same(from, to))
     return empty ? known(NOT_MOVED) : unknown('reused')
   }
   if (since.touches(from) || since.touches(to)) return unknown('reused')
 
-  const [old, now] = [look(from, kind), look(to, kind)]
+  const [old, now] = [disk.look(from, kind), disk.look(to, kind)]
   if (old !== 'gone' && now !== 'gone') {
-    const spelled = sameEntry(from, to) ? spelling(from, to, libraryPath, list) : null
+    const spelled = disk.same(from, to) ? spelling(from, to, libraryPath, disk.list) : null
     return spelled ? known(spelled) : unknown('both')
   }
   if (old === 'there') return known(NOT_MOVED)
@@ -137,7 +152,7 @@ const UNDO_REASONS = {
 // became of it. `unfinished` says which moves this database saw an undo start on
 // and never saw the end of, whether or not the log could be told. Any other is
 // somebody else's, known only by what it announced.
-function openUndos(events, entries, libraryPath, { unfinished, isRunning, now }, list) {
+function openUndos(events, entries, libraryPath, { unfinished, isRunning, now }, disk) {
   const open = entries.filter(e =>
     e.status === MOVED && e.batchId && !isRunning(`undo-${e.batchId}`) &&
     // A time that is missing or cannot be read is NaN: not over.
@@ -160,7 +175,7 @@ function openUndos(events, entries, libraryPath, { unfinished, isRunning, now },
 
   return open.flatMap(e => {
     const back = { from: e.to, to: e.from, kind: e.kind }
-    const result = verdict(back, libraryPath, since.get(e.batchId), list)
+    const result = verdict(back, libraryPath, since.get(e.batchId), disk)
     return result ? [{ entry: e, status: result.status }] : []
   })
 }
@@ -172,7 +187,7 @@ const undoResult = ({ entry, status }) => ({
 
 // Settles what it can in moves.log. Answers the log's entries as they now stand
 // and the batches that had something open, or null when there was nothing to do.
-function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false, unfinished = () => false, now = Date.now() } = {}) {
+function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false, unfinished = () => false, now = Date.now(), disk = diskView() } = {}) {
   const log = moveLogPath(libraryPath)
   const sizeOf = () => { try { return fs.statSync(log).size } catch { return null } }
   const size = sizeOf()
@@ -186,8 +201,7 @@ function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false,
   const isOver = id => !isRunning(id) && (isOurs(id) || now - newest.get(id) > QUIET_FOR)
 
   const open = entries.filter(e => e.status === 'planned' && e.batchId && !e.reason && isOver(e.batchId))
-  const list = listings()
-  const undos = openUndos(events, entries, libraryPath, { unfinished, isRunning, now }, list)
+  const undos = openUndos(events, entries, libraryPath, { unfinished, isRunning, now }, disk)
   if (open.length === 0 && undos.length === 0) return { entries, cut: new Set(), undos }
 
   const byKey = new Map(entries.map(e => [`${e.batchId} ${e.from}`, e]))
@@ -195,7 +209,7 @@ function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false,
   const cut = new Set()
   const found = open.flatMap(e => {
     if (!since.has(e.batchId)) since.set(e.batchId, usedSince(events, [e.batchId]))
-    let result = verdict(e, libraryPath, since.get(e.batchId), list)
+    let result = verdict(e, libraryPath, since.get(e.batchId), disk)
     if (!result) return []
     // Logs from before a failed file move settled its companions too: the batch
     // was not cut short, only that was left out.
@@ -252,11 +266,11 @@ function recasedFolders(entry, root, list) {
 
 // Walks the current scan forward over the moves that landed, as a batch that
 // ends normally does for itself. Answers the batches it had anything to do for.
-function followMoves(db, library, entries, { back = false } = {}) {
+function followMoves(db, library, entries, disk, { back = false } = {}) {
   const followed = new Set()
   const scan = scansRepo.latest(db, library.id)
   const rel = p => path.relative(library.rootPath, p)
-  const landed = e => look(e.to, e.kind) === 'there' && (look(e.from, e.kind) === 'gone' || sameEntry(e.from, e.to))
+  const landed = e => disk.look(e.to, e.kind) === 'there' && (disk.look(e.from, e.kind) === 'gone' || disk.same(e.from, e.to))
   // Marks parked while there is no scan to hold them go with the item.
   session.moveParkedIgnored(db, library.id, entries
     .filter(e => isPrimary(e) && e.to && e.status === MOVED && isInsideRoot(e.to, library.rootPath) && landed(e))
@@ -286,9 +300,8 @@ function followMoves(db, library, entries, { back = false } = {}) {
   // each pair of folders, however many items moved between them.
   const inside = primaries.filter(e => isInsideRoot(e.from, library.rootPath) && isInsideRoot(e.to, library.rootPath))
   const pairs = new Map(inside.map(e => [`${path.dirname(e.from)}\0${path.dirname(e.to)}`, e]))
-  const list = listings()
   const recased = new Map([...pairs.values()]
-    .flatMap(e => recasedFolders(e, library.rootPath, list))
+    .flatMap(e => recasedFolders(e, library.rootPath, disk.list))
     .map(([from, to]) => [from, to]))
   for (const [from, to] of recased) itemsRepo.recaseFolder(db, scan.id, from, to)
   return followed
@@ -296,7 +309,7 @@ function followMoves(db, library, entries, { back = false } = {}) {
 
 // Brings the database up to date with the undos that were cut short, as an undo
 // that ends normally does for itself, and counts what became of their items.
-function followUndos(db, library, { entries, undos }, running) {
+function followUndos(db, library, { entries, undos }, running, disk) {
   const rel = p => path.relative(library.rootPath, p)
   const groupKey = e => `${e.batchId} ${e.group ?? e.from}`
   const files = new Map()
@@ -323,7 +336,7 @@ function followUndos(db, library, { entries, undos }, running) {
         status: e.status === MOVED ? NOT_MOVED : MOVED,
       })))
     transaction(db, () => {
-      followMoves(db, library, backwards, { back: true })
+      followMoves(db, library, backwards, disk, { back: true })
       // Settled a batch at a time, not a move at a time.
       const results = new Map()
       const settle = (batchId, result) => {
@@ -354,19 +367,61 @@ function followUndos(db, library, { entries, undos }, running) {
   return count
 }
 
+// Enough to tell that a log is the one looked at before, on the same volume.
+const sameLog = (a, b) => !!a && !!b && ['size', 'mtimeMs', 'ino', 'dev'].every(k => a[k] === b[k])
+
+const LOOK_AT_ONCE = 2 // Of the four threads everything else in the app shares.
+const LOOKS_BETWEEN = 64
+
+// Looks at what `reconcile` is about to ask of the disk, without holding the app
+// up: over a network that is most of the time it takes. It decides nothing and
+// writes nothing. Null when there is nothing worth looking at, or when the log
+// changed or went away meanwhile, since the share may have too. Throws when the
+// disk cannot be asked.
+//
+// What it answers is only good while nothing in the app has moved a file since,
+// which is the caller's to know.
+async function lookAhead(db, library) {
+  const file = moveLogPath(library.rootPath)
+  const stamp = async () => { try { return await fs.promises.stat(file) } catch (err) { return goneOrThrow(err) } }
+  const log = await stamp()
+  if (!log) return null
+  const entries = foldEvents(readEvents(library.rootPath, parseLog(await fs.promises.readFile(file, 'utf8'))))
+
+  const behind = new Set([...movesRepo.unsettled(db, library.id).keys(), ...movesRepo.unsettledUndos(db).map(m => m.reverses)])
+  const asked = entries.filter(e => e.batchId && e.to &&
+    (behind.has(e.batchId) || (e.status === UNKNOWN && !e.reason) || (e.status === MOVED && e.undoingAt)))
+  const paths = [...new Set(asked.flatMap(e => [e.from, e.to]))].filter(p => isInsideRoot(p, library.rootPath))
+  if (paths.length === 0) return null
+
+  const known = []
+  for (let i = 0; i < paths.length; i += LOOKS_BETWEEN) {
+    known.push(...await mapPool(paths.slice(i, i + LOOKS_BETWEEN), LOOK_AT_ONCE, async p => {
+      try { return [p, await fs.promises.lstat(p)] } catch (err) { return [p, goneOrThrow(err)] }
+    }))
+    // A share that drops looks like every one of them having gone.
+    if (!sameLog(log, await stamp())) return null
+  }
+  return { log, known }
+}
+
 // The caller has made sure nothing is moving or walking in this library.
 // `running` holds the batches under way anywhere: another library may share this
 // one's folder, and so its log. Answers what there is to tell the user, or null,
 // and answers it once.
-function reconcile(db, library, { running = new Set(), ...options } = {}) {
+//
+// One uninterrupted step, from reading the log to following it: `ahead` is what
+// `lookAhead` found, and is passed over if the log is not the one it read.
+function reconcile(db, library, { running = new Set(), ahead = null, ...options } = {}) {
+  const disk = diskView(ahead && sameLog(ahead.log, fs.statSync(moveLogPath(library.rootPath), { throwIfNoEntry: false })) ? ahead.known : [])
   const begun = new Set(movesRepo.unsettledUndos(db).map(m => `${m.reverses} ${m.toRel}`))
   const named = (e, p) => !!p && begun.has(`${e.batchId} ${path.relative(library.rootPath, p)}`)
   const settled = settleLog(library.rootPath, {
     isOurs: id => movesRepo.batchExists(db, id), isRunning: id => running.has(id),
-    unfinished: e => named(e, e.from) || named(e, e.group), ...options,
+    unfinished: e => named(e, e.from) || named(e, e.group), disk, ...options,
   })
   if (!settled) return null
-  const undo = followUndos(db, library, settled, running)
+  const undo = followUndos(db, library, settled, running, disk)
 
   // The log can be complete and the database still behind: it follows a batch
   // only once the whole of it has run. Another library's batches in a shared
@@ -378,7 +433,7 @@ function reconcile(db, library, { running = new Set(), ...options } = {}) {
   if (ours.length > 0) {
     const rel = p => (p ? path.relative(library.rootPath, p) : null)
     transaction(db, () => {
-      followed = followMoves(db, library, ours)
+      followed = followMoves(db, library, ours, disk)
       for (const id of new Set(ours.map(e => e.batchId))) {
         movesRepo.settle(db, id, ours.filter(e => e.batchId === id && isPrimary(e)).map(e => ({
           fromRel: rel(e.from), toRel: rel(e.to), status: e.status, reason: e.reason, kind: e.kind,
@@ -396,4 +451,4 @@ function reconcile(db, library, { running = new Set(), ...options } = {}) {
   return Object.values(count).some(Boolean) ? count : null
 }
 
-module.exports = { reconcile, settleLog, QUIET_FOR }
+module.exports = { reconcile, lookAhead, settleLog, QUIET_FOR }

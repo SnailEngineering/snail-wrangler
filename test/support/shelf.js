@@ -34,9 +34,9 @@ async function shelf(names = ['One [B000000001]', 'Two [B000000002]', 'Three [B0
   const sent = []
   const win = { isDestroyed: () => false, webContents: { send: (c, d) => { sent.push([c, d]); win.on?.(c, d) } } }
   // The app starting again on the same database.
-  const start = () => {
+  const start = ({ work = createDiskWork() } = {}) => {
     handlers.clear()
-    return registerHandlers(win, db, { work: createDiskWork() })
+    return registerHandlers(win, db, { work })
   }
   start()
   const invoke = async (c, ...a) => handlers.get(c)({}, ...a)

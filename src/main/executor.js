@@ -49,13 +49,14 @@ function moveLogPath(libraryPath) {
 }
 
 function readRaw(libraryPath) {
-  let text
   try {
-    text = fs.readFileSync(moveLogPath(libraryPath), 'utf8')
+    return parseLog(fs.readFileSync(moveLogPath(libraryPath), 'utf8'))
   } catch {
     return []
   }
+}
 
+function parseLog(text) {
   const trimmed = text.trim()
   if (!trimmed) return []
 
@@ -112,9 +113,9 @@ function fromLogged(p, libraryPath, formerRoots) {
 // which is exactly how an interrupted batch should read.
 const readLog = libraryPath => foldEvents(readEvents(libraryPath))
 
-// Every event about a move, in order, with its paths resolved.
-function readEvents(libraryPath) {
-  const raw = readRaw(libraryPath)
+// Every event about a move, in order, with its paths resolved. `raw` is for a
+// caller that has read the log itself.
+function readEvents(libraryPath, raw = readRaw(libraryPath)) {
   // Longest first, so a root inside another one is matched as itself.
   const formerRoots = raw.filter(e => e?.event === 'root' && typeof e.root === 'string').map(e => e.root)
     .sort((a, b) => b.length - a.length)
@@ -453,7 +454,7 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 }
 
 module.exports = {
-  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, readEvents, foldEvents, appendEvents, moveLogPath,
+  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, parseLog, readEvents, foldEvents, appendEvents, moveLogPath,
   newBatchId,
   pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED,
 }
