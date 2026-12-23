@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 793 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 794 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -180,7 +180,7 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       a file named for it, or the rip) and no folder in it holds a film. One that cannot be read or
       is too deep to see into behaves as before. Also covers `VIDEO_TS` beside `Scans`, which made
       `VIDEO_TS` the item.
-- [ ] **An AppleDouble file makes an author folder a book**
+- [x] **An AppleDouble file makes an author folder a book**
       (`src/main/media/audiobooks/detect.js`, `hasAudioFile`). *Verified:* `Author/._x.m4b` beside
       `Author/Book One/` and `Author/Book Two/` scans as one item, `Author`, and both books are lost
       from the list. Skip `._` files.

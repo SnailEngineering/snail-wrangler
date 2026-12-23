@@ -38,8 +38,9 @@ function isDiscPartName(name) {
   return DISC_PART_RE.test(name.trim())
 }
 
+// `._01.m4b` is the resource fork macOS leaves beside `01.m4b` on a NAS.
 function hasAudioFile(entries) {
-  return entries.some(e => e.isFile() && AUDIO_EXTENSIONS.has(path.extname(e.name).toLowerCase()))
+  return entries.some(e => e.isFile() && !e.name.startsWith('._') && AUDIO_EXTENSIONS.has(path.extname(e.name).toLowerCase()))
 }
 
 // True when a folder holds audio directly — the same question preflight asks
