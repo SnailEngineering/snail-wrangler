@@ -2,7 +2,8 @@
 //
 // Quitting asks this before it lets the app go, and a second move or undo in a
 // library is refused while the first is still running: each was checked against
-// a disk the other is changing.
+// a disk the other is changing. So is a scan of it, which would be a picture of
+// no moment there ever was.
 //
 // A stop is only ever asked for. Whoever does the work looks at `stopping`
 // between items, so the one in hand is always finished.
@@ -11,10 +12,15 @@ function createDiskWork() {
   const jobs = new Set()
   let idle = () => {}
 
-  async function run({ libraryId, libraryName, kind }, work) {
-    if ([...jobs].some(job => job.libraryId === libraryId)) {
-      throw new Error(`"${libraryName}" is still being changed by another move or undo. Wait for it to finish, then try again.`)
+  // Refuses while a library's files are being moved.
+  function assertIdle({ id, name }) {
+    if ([...jobs].some(job => job.libraryId === id)) {
+      throw new Error(`"${name}" is still being changed by a move or an undo. Wait for it to finish, then try again.`)
     }
+  }
+
+  async function run({ libraryId, libraryName, kind }, work) {
+    assertIdle({ id: libraryId, name: libraryName })
     const job = { libraryId, libraryName, kind, current: 0, total: 0, stopping: false }
     jobs.add(job)
     try {
@@ -27,6 +33,7 @@ function createDiskWork() {
 
   return {
     run,
+    assertIdle,
     busy: () => jobs.size > 0,
     list: () => [...jobs],
     stop: () => { for (const job of jobs) job.stopping = true },

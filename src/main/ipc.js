@@ -63,6 +63,18 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // Every run whose lookups have not finished, including one a rescan has taken
   // out of the map above while its last lookup is still on the way.
   const unfinished = new Set()
+  // The newest walk of each library, from its start until it has settled. A walk
+  // told to stop stays here while its last read comes back.
+  const walks = new Map()
+  const isWalking = libraryId => walks.get(libraryId)?.cancelled === false
+
+  // A walk is a picture of the disk taken over minutes. Moving files, or the
+  // root, underneath it would store one that was never true.
+  function assertNotWalking(library, doing) {
+    if (isWalking(library.id)) {
+      throw new Error(`"${library.name}" is being scanned. Wait for the scan to finish, or cancel it, before ${doing}.`)
+    }
+  }
 
   // For when the rows a library's runs are writing are about to go. They must
   // not write or report again: SQLite hands a deleted scan's id to the next
@@ -75,7 +87,9 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       run.pending = []
       unfinished.delete(run)
     }
-    // A walk under way is only in the map, and reads its absence as cancelled.
+    // A walk has stored nothing yet, and will not.
+    const walk = walks.get(libraryId)
+    if (walk) walk.cancelled = true
     enrichments.delete(libraryId)
   }
 
@@ -127,7 +141,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // shows. A scan in flight is known here and nowhere else, so the state pill
   // has to be told about it rather than reading it back out of the database.
   ipcMain.handle('libraries:cards', () =>
-    session.libraryCards(db, { isScanning: id => enrichments.has(id) }).map(toRenderer))
+    session.libraryCards(db, { isScanning: id => enrichments.has(id), isWalking }).map(toRenderer))
 
   // What the renderer may change about a library, and nothing else. A media
   // type is what a library *is* — its scans, filters and cache all hang off
@@ -160,6 +174,8 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     if (patch.rootPath !== undefined) {
       const rootPath = String(patch.rootPath ?? '').trim()
       if (rootPath !== current.rootPath) {
+        work.assertIdle(current)
+        assertNotWalking(current, 'changing its folder')
         const check = inspectRoot(rootPath, current.mediaType)
         if (!check.ok) throw new Error(check.reason)
         if (check.existing && check.existing.id !== current.id) {
@@ -258,6 +274,8 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // Never touches a file on disk. The confirmation in the UI says so, and this
   // is where that promise has to hold.
   ipcMain.handle('libraries:remove', (_, libraryId) => {
+    const library = session.libraryOr(db, libraryId)
+    if (library) work.assertIdle(library)
     discardRuns(libraryId)
     return session.removeLibrary(db, libraryId)
   })
@@ -638,6 +656,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
 
     // Everything a partial scan can refuse is refused before anything running
     // is stopped: a mistaken drop must not cost the lookups already under way.
+    work.assertIdle(library)
     const previous = scansRepo.latest(db, library.id)
     const heldItems = heldItemsIn(previous)
     assertRootAvailable(library, { expectContents: heldItems })
@@ -669,6 +688,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     // out of eighteen thousand files. The full run replaces this one below.
     const placeholder = { libraryId: library.id, scanId: null, cancelled: false, pending: [], stats: () => ({}) }
     enrichments.set(library.id, placeholder)
+    walks.set(library.id, placeholder)
     own.placeholder = placeholder
     const cancelled = () => placeholder.cancelled || enrichments.get(library.id) !== placeholder
 
@@ -683,8 +703,13 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       return kept ? { ...kept, cancelled: true } : null
     }
 
-    const progress = (phase, message, value) =>
+    // Nothing more is said of a walk that was stopped or taken over from. Not
+    // `cancelled()`, which the last message would fail: by then the lookups'
+    // run has the placeholder's place.
+    const progress = (phase, message, value) => {
+      if (placeholder.cancelled || walks.get(library.id) !== placeholder) return
       send('scan:progress', { libraryId: library.id, phase, message, progress: value })
+    }
 
     const noun = n => (n === 1 ? type.unit.replace(/s$/i, '') : type.unit).toLowerCase()
 
@@ -841,9 +866,22 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
 
   async function scanOrClearUp(libraryId, options) {
     const own = {}
+    // How every walk ends, for a window that did not start it or has gone on to
+    // another library. Not said of one that never began, which the caller hears
+    // about, nor of one a newer walk has taken over from.
+    const settle = outcome => {
+      const id = own.placeholder?.libraryId
+      if (!own.placeholder || walks.get(id) !== own.placeholder) return
+      walks.delete(id)
+      send('scan:settled', { libraryId: id, error: null, partial: null, ...outcome })
+    }
     try {
-      return await startScan(libraryId, { ...options, own })
+      const described = await startScan(libraryId, { ...options, own })
+      settle({ partial: described?.partial ?? null })
+      return described
     } catch (err) {
+      // One that was told to stop has nothing to complain about.
+      settle({ error: own.placeholder?.cancelled ? null : messageOf(err) })
       // Only this call's placeholder. A run that got as far as a scan id has
       // enrichment behind it, which clears up after itself, and one belonging
       // to another call is a scan still under way.
@@ -858,6 +896,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   ipcMain.handle('library:check-root', (_, libraryId) => {
     const library = session.libraryOr(db, libraryId)
     if (!library) throw new Error('no library to scan')
+    work.assertIdle(library)
     assertRootAvailable(library, { expectContents: heldItemsIn(scansRepo.latest(db, library.id)) })
     return true
   })
@@ -884,7 +923,10 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   ipcMain.handle('scan:current', (_, libraryId) => session.describeScan(db, libraryId))
   ipcMain.handle('scan:clear', (_, libraryId) => {
     const library = session.libraryOr(db, libraryId)
-    if (library) discardRuns(library.id)
+    if (library) {
+      work.assertIdle(library)
+      discardRuns(library.id)
+    }
     return session.clearScans(db, libraryId)
   })
 
@@ -1084,8 +1126,10 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
 
   // Registered for as long as it runs, the bookkeeping after the last move
   // included: quitting waits for the whole of it.
-  const whileChanging = (library, kind, run) =>
-    work.run({ libraryId: library.id, libraryName: library.name, kind }, run)
+  const whileChanging = (library, kind, run) => {
+    assertNotWalking(library, 'moving anything in it')
+    return work.run({ libraryId: library.id, libraryName: library.name, kind }, run)
+  }
 
   ipcMain.handle('proposals:execute', async (_, { scanId, approved }) => {
     const library = scanLibrary(scanId)

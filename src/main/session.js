@@ -228,8 +228,9 @@ function extraMetric(db, type) {
 //
 // `isScanning` is asked rather than read from the database: a scan in flight
 // lives in the main process's enrichment map, so a crash mid-scan cannot leave
-// a library claiming to be scanning forever.
-function libraryCards(db, { isScanning = () => false } = {}) {
+// a library claiming to be scanning forever. `isWalking` is the part of a scan
+// before there is anything to review.
+function libraryCards(db, { isScanning = () => false, isWalking = () => false } = {}) {
   return librariesRepo.list(db).map(row => {
     const library = describeLibrary(row)
     const type = mediaTypes.get(library.mediaType)
@@ -238,6 +239,7 @@ function libraryCards(db, { isScanning = () => false } = {}) {
       ...library,
       type: describeType(type),
       scanId: scan?.id ?? null,
+      walking: isWalking(library.id),
       metrics: {
         items,
         issues,

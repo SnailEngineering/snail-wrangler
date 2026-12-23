@@ -93,6 +93,8 @@ contextBridge.exposeInMainWorld('electron', {
   fetchMetadataById: (libraryId, id) => invoke('metadata:fetch-by-id', { libraryId, id }),
 
   onScanProgress: on('scan:progress'),
+  // A walk is over, whatever came of it: { libraryId, error, partial }.
+  onScanSettled: on('scan:settled'),
   onMetadataItem: on('metadata:item'),
   onMetadataDone: on('metadata:done'),
   onExecuteProgress: on('execute:progress'),

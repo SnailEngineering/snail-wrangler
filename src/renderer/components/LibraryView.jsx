@@ -22,7 +22,7 @@ const REFRESH_DEBOUNCE_MS = 400
 export default function LibraryView({
   libraryId, name, rootPath, scanId, total, skipped, scanInfo, scanning, error,
   enrichProgress, onRescan, onBack, onExecute, onStopEnriching,
-  onScanFolder, partial, onDismissPartial,
+  onScanFolder, partial, onDismiss,
 }) {
   const [filters, setFilters] = useState([])
   // The media type's roles and diff wording, so the cards can say what a move
@@ -435,7 +435,7 @@ export default function LibraryView({
         <div className="notice notice-info">
           Scanned <strong>{partial.folder}</strong> — {partial.found.toLocaleString()} {partial.found === 1 ? one : unit}
           {partial.added > 0 ? <>, <strong>{partial.added}</strong> new</> : ', nothing new'}.
-          <button className="link-btn" onClick={onDismissPartial}>Dismiss</button>
+          <button className="link-btn" onClick={onDismiss}>Dismiss</button>
         </div>
       )}
 
@@ -453,7 +453,11 @@ export default function LibraryView({
         </div>
       )}
 
-      {error && <p className="error-msg library-error">{error}</p>}
+      {error && (
+        <p className="error-msg library-error" role="alert">
+          {error} <button className="link-btn" onClick={onDismiss}>Dismiss</button>
+        </p>
+      )}
 
       <FilterBar
         filters={visible}

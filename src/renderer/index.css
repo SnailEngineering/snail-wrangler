@@ -142,7 +142,9 @@ button.primary:hover:not(:disabled) {
 .progress-block p { font-size: 0.85rem; color: var(--text-muted); }
 .progress-block .sub { font-size: 0.8rem; }
 
-.scan-actions { margin-top: 0.5rem; }
+.scan-heading { text-align: center; }
+.scan-name { font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.4rem; }
+.scan-actions { display: flex; gap: 0.5rem; margin-top: 0.5rem; }
 
 .undo-result {
   background: var(--surface-2);
@@ -750,6 +752,9 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .metric-value.problem { color: var(--danger); }
 
+.card-note { margin-top: 0.9rem; font-size: 0.8rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.card-note.error-msg { color: var(--danger); }
+.card-note .link-btn { padding: 0; font-size: inherit; }
 .card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.55rem; margin-top: 1rem; }
 
 .add-another {

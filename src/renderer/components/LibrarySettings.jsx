@@ -9,7 +9,7 @@ import { scanTime, count } from '../format'
 // LibraryConfig screen's region picker and cache stats ended up, now that the
 // home screen — not a single hardcoded path — is what the app opens on.
 
-export default function LibrarySettings({ card, onBack, onSaved, onRemoved, onHistory, onDiscardScan }) {
+export default function LibrarySettings({ card, walking, onBack, onSaved, onRemoved, onHistory, onDiscardScan }) {
   const [name, setName] = useState(card.name)
   const [rootPath, setRootPath] = useState(card.rootPath)
   const [options, setOptions] = useState(card.options ?? {})
@@ -19,6 +19,7 @@ export default function LibrarySettings({ card, onBack, onSaved, onRemoved, onHi
   const [clearing, setClearing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
+  const [refused, setRefused] = useState(null)
 
   useEffect(() => { loadCacheStats() }, [card.id])
 
@@ -57,6 +58,16 @@ export default function LibrarySettings({ card, onBack, onSaved, onRemoved, onHi
     await window.electron.clearCache(card.id)
     setClearing(false)
     await loadCacheStats()
+  }
+
+  // Discarding and removing are refused while files are being moved.
+  const attempt = action => async () => {
+    setRefused(null)
+    try {
+      await action()
+    } catch (err) {
+      setRefused(err.message)
+    }
   }
 
   const dirty =
@@ -104,14 +115,18 @@ export default function LibrarySettings({ card, onBack, onSaved, onRemoved, onHi
               value={rootPath}
               spellCheck={false}
               aria-label="Root folder"
+              disabled={walking}
               onChange={e => { setRootPath(e.target.value); setRootCheck(null) }}
             />
-            <button onClick={browse}>Browse</button>
+            <button onClick={browse} disabled={walking}>Browse</button>
           </div>
           <p className="config-hint">
             Scans store paths relative to this folder, so pointing it at the same library on a
             different mount keeps the scan. Pointing it somewhere else does not — rescan after.
           </p>
+          {walking && (
+            <p className="config-hint">This library is being scanned. Its folder can be changed once that has finished.</p>
+          )}
           {rootCheck && !rootCheck.ok && <p className="error-msg">{rootCheck.reason}</p>}
         </div>
       </section>
@@ -166,7 +181,7 @@ export default function LibrarySettings({ card, onBack, onSaved, onRemoved, onHi
         <div className="settings-actions left">
           <button onClick={onHistory}>Move history</button>
           {card.scanId && (
-            <ConfirmButton onConfirm={onDiscardScan} confirmLabel="Confirm discard">
+            <ConfirmButton onConfirm={attempt(onDiscardScan)} confirmLabel="Confirm discard">
               Discard current scan
             </ConfirmButton>
           )}
@@ -174,7 +189,9 @@ export default function LibrarySettings({ card, onBack, onSaved, onRemoved, onHi
         <p className="config-hint">
           Discarding a scan drops what was found and everything approved in it. The library, its
           settings, the metadata cache and <code>moves.log</code> are untouched.
+          {walking && ' The scan running now is stopped too.'}
         </p>
+        {refused && <p className="error-msg" role="alert">{refused}</p>}
       </section>
 
       <section className="settings-block danger-block">
@@ -185,7 +202,7 @@ export default function LibrarySettings({ card, onBack, onSaved, onRemoved, onHi
           past moves can still be undone by adding it back.
         </p>
         <div className="settings-actions left">
-          <ConfirmButton className="danger-btn" onConfirm={onRemoved} confirmLabel="Confirm remove">
+          <ConfirmButton className="danger-btn" onConfirm={attempt(onRemoved)} confirmLabel="Confirm remove">
             Remove library
           </ConfirmButton>
         </div>

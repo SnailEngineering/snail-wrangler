@@ -2512,3 +2512,122 @@ test('ipc: a dropped folder whose name starts with dots is scanned, not called h
   assert.ok((await settled(invoke, next.scanId)).some(i => i.relativePath === rel))
   db.close()
 })
+
+
+// --- other libraries, while one is walked -----------------------------------
+
+// Holds one library's walk at its classifying step, which for music is the
+// minutes spent reading tags, while `during` runs. Every other scan goes on.
+async function whileWalking(invoke, library, during) {
+  const type = require('../src/main/media').get('audiobooks')
+  const real = type.classifyAll
+  let release
+  let reached
+  const held = new Promise(resolve => { release = resolve })
+  const walking = new Promise(resolve => { reached = resolve })
+  let first = true
+  type.classifyAll = async (...args) => {
+    if (first) { first = false; reached(); await held }
+    return real(...args)
+  }
+  const scan = invoke('library:scan', library.id)
+  try {
+    await Promise.race([walking, scan])
+    await during()
+  } finally {
+    release()
+    type.classifyAll = real
+  }
+  return scan
+}
+
+const settledEvents = win => win.sent.filter(([c]) => c === 'scan:settled').map(([, d]) => d)
+
+test('ipc: while one library is walked, another can be scanned, moved in and undone', async () => {
+  const { db, invoke, win } = harness()
+  const a = await scannedAndApproved(invoke, db)
+  const { library: b } = await invoke('libraries:add', { mediaType: 'audiobooks', rootPath: seededBookLibrary(db, 'walk-b'), name: 'B' })
+
+  const next = await whileWalking(invoke, a.library, async () => {
+    const cards = await invoke('libraries:cards')
+    assert.deepEqual(cards.map(c => [c.name, c.walking]), [[a.library.name, true], ['B', false]])
+
+    const { scanId } = await invoke('library:scan', b.id)
+    await settled(invoke, scanId)
+    const { items: [book] } = await invoke('items:page', scanId, { filter: 'all' })
+    const rebuilt = await invoke('proposals:rebuild', { scanId, itemPath: book.path, overrides: { title: 'Elantris' } })
+    await invoke('items:approve', scanId, rebuilt.path, true)
+    const { results, batchId } = await invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
+    assert.deepEqual(results.map(r => r.status), ['moved'])
+    assert.deepEqual((await invoke('history:undo', b.id, batchId)).map(r => r.status), ['undone'])
+    assert.deepEqual(settledEvents(win).map(e => e.libraryId).slice(-1), [b.id])
+  })
+
+  assert.notEqual(next.scanId, a.scanId)
+  assert.deepEqual(settledEvents(win).at(-1), { libraryId: a.library.id, error: null, partial: null })
+  const said = win.sent.filter(([c, d]) => c === 'scan:progress' && d.libraryId === a.library.id)
+  assert.equal(said.at(-1)[1].phase, 'done', 'the walk still says how it ended')
+  assert.equal((await invoke('libraries:cards'))[0].walking, false)
+  await settled(invoke, next.scanId)
+  db.close()
+})
+
+test('ipc: a library being walked refuses a move, an undo and a new folder', async () => {
+  const { db, invoke } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  const next = await whileWalking(invoke, made.library, async () => {
+    const approved = await invoke('items:approved', made.scanId)
+    await assert.rejects(() => invoke('proposals:execute', { scanId: made.scanId, approved }), /being scanned/)
+    await assert.rejects(() => invoke('history:undo', made.library.id, 'any'), /being scanned/)
+    await assert.rejects(() => invoke('libraries:update', made.library.id, { rootPath: tempDir('moved-root') }), /being scanned/)
+    await invoke('libraries:update', made.library.id, { name: 'Renamed' })
+  })
+  assert.ok(!fs.existsSync(path.join(made.root, 'moves.log')), 'nothing was even planned')
+  await settled(invoke, next.scanId)
+  db.close()
+})
+
+test('ipc: discarding or removing a library ends its walk, which stores nothing', async () => {
+  for (const channel of ['scan:clear', 'libraries:remove']) {
+    const { db, invoke, win } = harness()
+    const made = await scannedAndApproved(invoke, db)
+    const result = await whileWalking(invoke, made.library, async () => {
+      await invoke(channel, made.library.id)
+      // Told to stop, it is no longer in anybody's way.
+      if (channel === 'scan:clear') assert.equal((await invoke('libraries:cards'))[0].walking, false)
+    })
+    assert.equal(result, null, channel)
+    assert.equal(db.prepare('SELECT count(*) AS n FROM scan').get().n, 0, channel)
+    assert.deepEqual(settledEvents(win).at(-1), { libraryId: made.library.id, error: null, partial: null })
+    db.close()
+  }
+})
+
+test('ipc: a walk that fails says so once; one that never began says nothing', async () => {
+  const { db, invoke, win } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  win.sent.length = 0
+  await assert.rejects(() => whileWalking(invoke, made.library, async () => {
+    fs.renameSync(made.root, `${made.root}-away`)
+  }), /mounted/)
+  assert.equal(settledEvents(win).length, 1)
+  assert.match(settledEvents(win)[0].error, /mounted/)
+  await assert.rejects(() => invoke('library:scan', made.library.id), /mounted/)
+  assert.equal(settledEvents(win).length, 1)
+  db.close()
+})
+
+test('ipc: a library whose files are being moved cannot be scanned, discarded, removed or repointed', async () => {
+  const { db, invoke, work } = harness()
+  const made = await scannedAndApproved(invoke, db)
+  let finish
+  const job = work.run({ libraryId: made.library.id, libraryName: 'Books', kind: 'undo' }, () => new Promise(r => { finish = r }))
+  for (const [channel, ...args] of [
+    ['library:scan'], ['library:scan-folder', made.root], ['library:check-root'], ['scan:clear'], ['libraries:remove'],
+    ['libraries:update', { rootPath: tempDir('elsewhere') }],
+  ]) await assert.rejects(() => invoke(channel, made.library.id, ...args), /still being changed/, channel)
+  finish()
+  await job
+  assert.equal((await invoke('scan:current', made.library.id)).scanId, made.scanId)
+  db.close()
+})

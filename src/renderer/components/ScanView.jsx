@@ -1,30 +1,29 @@
-import React, { useState } from 'react'
+import React from 'react'
 
-export default function ScanView({ scanProgress, onCancel }) {
-  const label = scanProgress?.message ?? 'Starting…'
-  const scanPct = scanProgress?.progress ?? 0
-  const [cancelling, setCancelling] = useState(false)
-
-  function handleCancel() {
-    setCancelling(true)
-    onCancel?.()
-  }
-
+// Something being worked through that there is nothing to review in yet. A scan
+// can be left to run (`onLeave`) and come back to from its card; a batch of
+// moves gives no way out.
+export default function ScanView({ name, scanProgress, stopping = false, onCancel, onLeave }) {
   return (
     <div className="scan-view">
-      <h2>{label}</h2>
+      <div className="scan-heading">
+        {name && <p className="scan-name">{name}</p>}
+        <h2 role="status">{scanProgress?.message ?? 'Starting…'}</h2>
+      </div>
 
       <div className="progress-block">
-        <progress value={scanPct} max={1} />
+        <progress value={scanProgress?.progress ?? 0} max={1} />
       </div>
 
       {onCancel && (
         <div className="scan-actions">
-          <button onClick={handleCancel} disabled={cancelling}>
-            {cancelling ? 'Stopping…' : 'Cancel scan'}
+          {onLeave && <button onClick={onLeave}>← All libraries</button>}
+          <button onClick={onCancel} disabled={stopping}>
+            {stopping ? 'Stopping…' : 'Cancel scan'}
           </button>
         </div>
       )}
+      {onLeave && <p className="log-note">You can use your other libraries while this runs.</p>}
     </div>
   )
 }

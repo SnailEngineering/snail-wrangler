@@ -42,7 +42,7 @@ function BatchEntries({ entries }) {
   )
 }
 
-export default function HistoryView({ libraryId, onBack }) {
+export default function HistoryView({ libraryId, walking, onBack }) {
   const [batches, setBatches] = useState(null)
   const [busy, setBusy] = useState(null) // batchId currently being undone
   const [open, setOpen] = useState(() => new Set())
@@ -107,6 +107,10 @@ export default function HistoryView({ libraryId, onBack }) {
         </div>
       </div>
 
+      {walking && (
+        <div className="notice notice-info">This library is being scanned. Moves can be undone once that has finished.</div>
+      )}
+
       {error && <p className="error-msg library-error" role="alert">{error}</p>}
 
       {result && (
@@ -159,7 +163,7 @@ export default function HistoryView({ libraryId, onBack }) {
                     <ConfirmButton
                       onConfirm={() => handleUndo(b.batchId)}
                       busy={busy === b.batchId}
-                      disabled={!!busy}
+                      disabled={!!busy || walking}
                       busyLabel={undoProgress.label}
                       confirmLabel={`Confirm revert of ${b.counts.moved}`}
                     >
