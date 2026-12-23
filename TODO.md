@@ -180,6 +180,11 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
       (`src/main/media/audiobooks/detect.js`, `hasAudioFile`). *Verified:* `Author/._x.m4b` beside
       `Author/Book One/` and `Author/Book Two/` scans as one item, `Author`, and both books are lost
       from the list. Skip `._` files.
+- [ ] **A title that starts with dots is offered a new name without them** (`src/main/paths.js`,
+      `sanitizeSegment`). A correct album folder `1988 - ...And Justice for All` is safe, but a name
+      that opens with the title loses its dots, and an untouched folder reads as needing a rename.
+      Newly reachable, because such items are now scanned. Check where the dots go for each type
+      before choosing a fix; a name made only of dots must stay impossible.
 
 ### UX
 
