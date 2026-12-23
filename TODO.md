@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 849 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 860 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -234,7 +234,9 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 - [x] Keep hand edits and the "Edited" mark across a rescan. *Done:* an edit belongs to the item at
       its path, and follows a folder renamed outside the app only when the new name states the
       edit's own id, one folder alone does, nothing unedited had it and the old path is gone
-- [ ] "Ignore this item", remembered across scans
+- [x] "Ignore this item", remembered across scans. *Done:* the mark is on the row, by path, follows
+      moves, undo and re-casing, and waits out a discarded scan. An ignored item cannot be approved
+      or moved, and only the All and Ignored tabs list it
 - [ ] Split `src/main/ipc.js` by concern, with no behaviour change
 - [ ] One TMDB key shared by movie and TV libraries
 

@@ -1,5 +1,5 @@
 const { json, parseJson, nullable } = require('../index')
-const { NOT_IDENTIFIED } = require('../../filters')
+const { NOT_IDENTIFIED, IGNORED } = require('../../filters')
 
 function row(r) {
   if (!r) return null
@@ -79,16 +79,17 @@ function update(db, id, patch) {
 //
 // `issues` counts *items* with at least one issue, not issues, which is what
 // the review screen's "Needs attention" tab counts too. `unidentified` is its
-// "Not identified" tab, and `pending` what no lookup ever reached.
+// "Not identified" tab, and `pending` what no lookup ever reached. An ignored
+// item is in `items` and in none of the others.
 function overview(db, libraryId) {
   const r = db.prepare(`
     SELECT s.id, s.started_at, s.finished_at, s.status,
            (SELECT count(*) FROM item WHERE item.scan_id = s.id) AS items,
            (SELECT count(*) FROM item
-             WHERE item.scan_id = s.id
+             WHERE item.scan_id = s.id AND NOT (${IGNORED})
                AND EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)) AS issues,
-           (SELECT count(*) FROM item WHERE item.scan_id = s.id AND ${NOT_IDENTIFIED}) AS unidentified,
-           (SELECT count(*) FROM item WHERE item.scan_id = s.id AND item.pending = 1) AS pending
+           (SELECT count(*) FROM item WHERE item.scan_id = s.id AND ${NOT_IDENTIFIED} AND NOT (${IGNORED})) AS unidentified,
+           (SELECT count(*) FROM item WHERE item.scan_id = s.id AND item.pending = 1 AND NOT (${IGNORED})) AS pending
     FROM scan s
     WHERE s.library_id = ?
     ORDER BY s.started_at DESC, s.id DESC

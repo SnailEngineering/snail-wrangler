@@ -8,6 +8,7 @@ const { transaction } = require('./db')
 const itemsRepo = require('./db/repo/items')
 const movesRepo = require('./db/repo/moves')
 const scansRepo = require('./db/repo/scans')
+const session = require('./session')
 
 // Moves that moves.log announced and never settled: the app closed, or the
 // library went away, partway through a batch.
@@ -254,8 +255,13 @@ function recasedFolders(entry, root, list) {
 function followMoves(db, library, entries, { back = false } = {}) {
   const followed = new Set()
   const scan = scansRepo.latest(db, library.id)
-  if (!scan) return followed
   const rel = p => path.relative(library.rootPath, p)
+  const landed = e => look(e.to, e.kind) === 'there' && (look(e.from, e.kind) === 'gone' || sameEntry(e.from, e.to))
+  // Marks parked while there is no scan to hold them go with the item.
+  session.moveParkedIgnored(db, library.id, entries
+    .filter(e => isPrimary(e) && e.to && e.status === MOVED && isInsideRoot(e.to, library.rootPath) && landed(e))
+    .map(e => [rel(e.from), rel(e.to)]))
+  if (!scan) return followed
   const primaries = entries.filter(e => isPrimary(e) && e.to)
   const sets = new Map()
   for (const e of entries.filter(e => !isPrimary(e))) {
@@ -264,7 +270,7 @@ function followMoves(db, library, entries, { back = false } = {}) {
   }
   for (const e of primaries.filter(e => e.status === MOVED)) {
     if (itemsRepo.getByRelPath(db, scan.id, rel(e.to)) || !itemsRepo.getByRelPath(db, scan.id, rel(e.from))) continue
-    if (look(e.to, e.kind) !== 'there' || (look(e.from, e.kind) !== 'gone' && !sameEntry(e.from, e.to))) continue
+    if (!landed(e)) continue
     const companions = sets.get(`${e.batchId} ${e.from}`) ?? []
     itemsRepo.relocate(db, scan.id, rel(e.from), rel(e.to), {
       name: path.basename(e.to),

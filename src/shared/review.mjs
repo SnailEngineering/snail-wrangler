@@ -3,6 +3,7 @@
 
 // Where one item stands, as its card says it:
 //
+//   ignored       the user set it aside, whatever is true of it
 //   pending       its lookup has not run
 //   duplicate     another copy is the one being kept
 //   blocked       the kept copy, with another already where it would go
@@ -13,6 +14,7 @@
 //                 included
 //   correct       identified, and already where it belongs
 export function standing(item, { canFix = false, standDown = false, blocked = false } = {}) {
+  if (item.ignored) return 'ignored'
   if (item.pending) return 'pending'
   if (standDown) return 'duplicate'
   if (blocked) return 'unfixable'

@@ -8,6 +8,7 @@ const mediaTypes = require('./media')
 const { diffVocabulary, storedDiff } = require('./structure')
 const secrets = require('./secrets')
 const { relativeWithin } = require('./paths')
+const { transaction } = require('./db')
 
 // Library and scan state, and the translation between a database row and the
 // object shape the renderer works in.
@@ -289,6 +290,8 @@ function removeLibrary(db, libraryId) {
   if (!library) return false
 
   librariesRepo.remove(db, libraryId)
+  // SQLite gives a removed library's id to the next one.
+  dropParkedIgnored(db, libraryId)
   if (settingsRepo.get(db, ACTIVE_LIBRARY) === libraryId) {
     const next = librariesRepo.list(db)[0]
     if (next) setActive(db, next.id)
@@ -349,8 +352,32 @@ function describeScan(db, libraryId) {
 function clearScans(db, libraryId) {
   const library = libraryOr(db, libraryId)
   if (!library) return false
-  scansRepo.removeForLibrary(db, library.id)
+  const scan = scansRepo.latest(db, library.id)
+  transaction(db, () => {
+    // Discarding is for matches that came out wrong. What the user set aside is
+    // not one of those, and is parked until a scan is stored that can hold it.
+    if (scan) park(db, library.id, [...parkedIgnored(db, library.id), ...itemsRepo.ignoredPaths(db, scan.id)])
+    scansRepo.removeForLibrary(db, library.id)
+  })
   return true
+}
+
+// Ignored paths with no item to hold the mark: the scan was discarded, or the
+// one stored since found nothing.
+const ignoredKey = libraryId => `ignored_paths:${libraryId}`
+const parkedIgnored = (db, libraryId) => settingsRepo.get(db, ignoredKey(libraryId), [])
+const dropParkedIgnored = (db, libraryId) => settingsRepo.remove(db, ignoredKey(libraryId))
+const park = (db, libraryId, paths) => settingsRepo.set(db, ignoredKey(libraryId), [...new Set(paths)])
+
+// An undo needs no scan, so what is parked has to follow it on its own.
+// `moved` is [from, to] pairs, and `recased` the folders renamed by case alone.
+function moveParkedIgnored(db, libraryId, moved, recased = []) {
+  const parked = parkedIgnored(db, libraryId)
+  if (parked.length === 0) return
+  const to = new Map(moved)
+  park(db, libraryId, parked.map(p => recased.reduce(
+    (at, [from, now]) => (at.startsWith(from + path.sep) ? now + at.slice(from.length) : at),
+    to.get(p) ?? p)))
 }
 
 // --- row ↔ item ----------------------------------------------------------
@@ -390,6 +417,7 @@ function toItem(root, item, type = null) {
     pending: item.pending,
     edited: item.edited,
     approved: item.approved,
+    ignored: !!item.extra?.ignored,
   }
   if (item.extra?.multiDisc) {
     out.multiDisc = true
@@ -441,6 +469,7 @@ module.exports = {
   forRenderer, sealStoredCredentials,
   mediaTypeList, describeTypeFor, libraryCards, addLibrary, removeLibrary,
   currentScan, describeScan, clearScans, scanSummary,
+  parkedIgnored, dropParkedIgnored, moveParkedIgnored,
   toItem, toRecord, relativeWithin,
   MEDIA_TYPE, ACTIVE_LIBRARY,
 }

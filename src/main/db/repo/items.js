@@ -1,6 +1,6 @@
 const path = require('path')
 const { transaction, bool, nullable, json, parseJson } = require('../index')
-const { whereFor, searchText, likePattern, anyIssue, ALL } = require('../../filters')
+const { whereFor, searchText, likePattern, anyIssue, ALL, IGNORED } = require('../../filters')
 
 // One row per thing the scanner found. Everything here is relative to the
 // library root — see migration 001.
@@ -164,7 +164,7 @@ function listApproved(db, scanId) {
 function setApproved(db, scanId, relPaths) {
   return transaction(db, () => {
     db.prepare('UPDATE item SET approved = 0 WHERE scan_id = ? AND approved = 1').run(scanId)
-    const approve = db.prepare('UPDATE item SET approved = 1 WHERE scan_id = ? AND rel_path = ?')
+    const approve = db.prepare(`UPDATE item SET approved = 1 WHERE scan_id = ? AND rel_path = ? AND NOT (${IGNORED})`)
     for (const relPath of relPaths ?? []) approve.run(scanId, relPath)
   })
 }
@@ -313,10 +313,10 @@ function page(db, scanId, { filter = 'all', query = '', filters, searchFields, l
   return { items: rows.map(r => row(r, issues.get(r.id) ?? [])), total, offset }
 }
 
-// An item is offerable when it would actually move somewhere and is not a
-// duplicate copy that has been stood down. `exclude` carries those copies; there
+// An item is offerable when it would actually move somewhere, the user has not
+// ignored it, and it is not a duplicate copy that has been stood down. `exclude` carries those copies; there
 // is no column for them because which they are depends on the whole group.
-const FIXABLE = `COALESCE(json_extract(item.diff, '$.changed'), 0) = 1 AND item.proposed_rel_path IS NOT NULL`
+const FIXABLE = `COALESCE(json_extract(item.diff, '$.changed'), 0) = 1 AND item.proposed_rel_path IS NOT NULL AND NOT (${IGNORED})`
 
 // Some items are approvable one at a time but must never be swept up by a bulk
 // action: a television special, or a file holding two episodes that cannot be
@@ -399,8 +399,8 @@ function approveMatching(db, scanId, { filter = 'all', query = '', filters, sear
 }
 
 function setApprovedOne(db, scanId, relPath, approved) {
-  db.prepare('UPDATE item SET approved = ? WHERE scan_id = ? AND rel_path = ?')
-    .run(bool(approved), scanId, relPath)
+  db.prepare(`UPDATE item SET approved = ? WHERE scan_id = ? AND rel_path = ? AND (? = 0 OR NOT (${IGNORED}))`)
+    .run(bool(approved), scanId, relPath, bool(approved))
 }
 
 function approvedCount(db, scanId) {
@@ -408,7 +408,7 @@ function approvedCount(db, scanId) {
 }
 
 function listApprovedItems(db, scanId) {
-  const rows = db.prepare(`${SELECT} WHERE scan_id = ? AND approved = 1 ORDER BY rel_path`).all(scanId)
+  const rows = db.prepare(`${SELECT} WHERE scan_id = ? AND approved = 1 AND NOT (${IGNORED}) ORDER BY rel_path`).all(scanId)
   const issues = issuesFor(db, rows.map(r => r.id))
   return rows.map(r => row(r, issues.get(r.id) ?? []))
 }
@@ -419,7 +419,7 @@ function listApprovedItems(db, scanId) {
 function listForGrouping(db, scanId) {
   return db.prepare(`
     SELECT rel_path, name, external_id, metadata, diff, proposed_rel_path, pending,
-           json_extract(extra, '$.keptFor') AS kept_for
+           json_extract(extra, '$.keptFor') AS kept_for, ${IGNORED} AS ignored
     FROM item WHERE scan_id = ? AND pending = 0 ORDER BY rel_path
   `).all(scanId).map(r => ({
     relPath: r.rel_path,
@@ -430,6 +430,7 @@ function listForGrouping(db, scanId) {
     pending: !!r.pending,
     proposedRelPath: r.proposed_rel_path,
     keptFor: r.kept_for,
+    ignored: !!r.ignored,
   }))
 }
 
@@ -455,6 +456,28 @@ function carryKept(db, fromScanId, toScanId) {
     WHERE scan_id = ? AND json_extract(extra, '$.keptFor') IS NOT NULL
   `).all(fromScanId)
   for (const { rel_path: relPath, key } of kept) carry.run(key, toScanId, relPath)
+}
+
+// Items the user has set aside. Like the choice above, the mark is on the row,
+// belongs to whatever is at that path, and moves with it. Ignoring one takes its
+// approval away: nothing approved before may still be moved after.
+function setIgnored(db, scanId, relPath, ignored) {
+  const change = ignored ? "json_set(extra, '$.ignored', json('true')), approved = 0" : "json_remove(extra, '$.ignored')"
+  return db.prepare(`UPDATE item SET extra = ${change} WHERE scan_id = ? AND rel_path = ?`).run(scanId, relPath).changes > 0
+}
+
+function ignoredPaths(db, scanId) {
+  return db.prepare(`SELECT rel_path FROM item WHERE scan_id = ? AND ${IGNORED} ORDER BY rel_path`)
+    .all(scanId).map(r => r.rel_path)
+}
+
+// Exactly these are ignored in this scan. A partial scan's copied rows bring the
+// mark they had when the walk began, which may since have been taken back.
+function setIgnoredPaths(db, scanId, relPaths) {
+  return transaction(db, () => {
+    db.prepare(`UPDATE item SET extra = json_remove(extra, '$.ignored') WHERE scan_id = ? AND ${IGNORED}`).run(scanId)
+    for (const relPath of relPaths) setIgnored(db, scanId, relPath, true)
+  })
 }
 
 // A few identified items spread across a scan, for previewing a layout
@@ -511,6 +534,6 @@ module.exports = {
   insertMany, enrichMany, listForScan, getByRelPath, listApproved,
   setApproved, applyEdit, relocate, recaseFolder, relPathsByCase, STALE, countForScan,
   counts, page, actionCounts, approveMatching, setApprovedOne,
-  approvedCount, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, carryApprovals, approvedProposals,
+  approvedCount, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,
 }

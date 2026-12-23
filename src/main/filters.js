@@ -17,6 +17,23 @@ const anyIssue = codes =>
 // carries an issue of its own.
 const NOT_IDENTIFIED = 'item.pending = 0 AND item.metadata IS NULL AND item.lookup_error IS NULL'
 
+// Set aside by the user: never moved, and never counted as work.
+const IGNORED = `COALESCE(json_extract(item.extra, '$.ignored'), 0) = 1`
+
+const IGNORED_TAB = {
+  id: 'ignored',
+  label: 'Ignored',
+  help: 'What you chose to leave as it is. Never moved, not counted anywhere else, and remembered across scans.',
+  where: IGNORED,
+}
+
+// A type's filters as the review screen uses them. "All" is everything found,
+// ignored or not; every other tab is work, and an ignored item is not.
+const forReview = filters => [
+  ...(filters ?? [ALL]).map(f => (f.id === 'all' ? f : { ...f, where: `(${f.where}) AND NOT (${IGNORED})` })),
+  IGNORED_TAB,
+]
+
 // Every type needs an "everything" tab, and the repo needs something safe to
 // fall back on when asked for a filter that is not in the list.
 const ALL = { id: 'all', label: 'All', help: 'Everything found, including what is already filed correctly.', where: '1' }
@@ -61,4 +78,4 @@ function describe(filters) {
   return (filters ?? []).map(({ id, label, help }) => ({ id, label, help }))
 }
 
-module.exports = { NOT_IDENTIFIED, whereFor, describe, diffFlag, anyIssue, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }
+module.exports = { NOT_IDENTIFIED, IGNORED, forReview, whereFor, describe, diffFlag, anyIssue, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }

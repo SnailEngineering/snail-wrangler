@@ -25,7 +25,7 @@ function describeDiff(diff, type) {
 
 export default function ItemCard({
   item, type, approved, onToggle, onEdit, index, focused, onFocus,
-  fixable, duplicate, onChooseKeeper,
+  fixable, duplicate, onChooseKeeper, onIgnore,
 }) {
   const { metadata, issues, confidence, diff } = item
 
@@ -54,8 +54,9 @@ export default function ItemCard({
 
   let cardClass = 'item-card'
   if (focused) cardClass += ' focused'
-  if (standDown) cardClass += ' stood-down'
-  if (item.pending) cardClass += ' pending'
+  if (standDown || item.ignored) cardClass += ' stood-down'
+  if (item.ignored) cardClass += ' ignored'
+  else if (item.pending) cardClass += ' pending'
   else if (canFix && approved) cardClass += ' has-issues approved'
   else if (hasIssues) cardClass += ' has-issues'
   else if (state !== 'unidentified') cardClass += ' clean'
@@ -132,12 +133,14 @@ export default function ItemCard({
             {duplicate.others.map(other => (
               <div key={other.path} className="dup-other">
                 <code>{other.relativePath}</code>
-                <button
-                  className="link-btn"
-                  onClick={() => onChooseKeeper?.(duplicate.key, other.path)}
-                >
-                  Keep this one instead
-                </button>
+                {other.ignored ? <span className="no-fix-note">Ignored</span> : (
+                  <button
+                    className="link-btn"
+                    onClick={() => onChooseKeeper?.(duplicate.key, other.path)}
+                  >
+                    Keep this one instead
+                  </button>
+                )}
               </div>
             ))}
             <div className="dup-note">
@@ -148,6 +151,7 @@ export default function ItemCard({
       </div>
 
       <div className="card-right">
+        {state === 'ignored' && <span className="no-fix-note">Ignored</span>}
         {state === 'pending' && <span className="pending-note">Looking up…</span>}
         {state === 'correct' && <span className="clean-badge" title="Correctly filed">✓</span>}
         {state === 'duplicate' && <span className="no-fix-note">Duplicate — standing by</span>}
@@ -173,8 +177,17 @@ export default function ItemCard({
             </span>
           </>
         )}
-        {onEdit && !item.pending && (
+        {onEdit && !item.pending && !item.ignored && (
           <button className="card-edit-btn" onClick={onEdit}>Edit</button>
+        )}
+        {onIgnore && (
+          <button
+            className="card-edit-btn"
+            onClick={onIgnore}
+            title={item.ignored ? 'Count this item and offer to fix it again.' : 'Leave this item as it is. It is not counted or moved, and the choice is remembered across scans.'}
+          >
+            {item.ignored ? 'Stop ignoring' : 'Ignore'}
+          </button>
         )}
       </div>
     </div>

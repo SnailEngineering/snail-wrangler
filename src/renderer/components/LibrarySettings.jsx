@@ -187,8 +187,8 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
           )}
         </div>
         <p className="config-hint">
-          Discarding a scan drops what was found and everything approved in it. The library, its
-          settings, the metadata cache and <code>moves.log</code> are untouched.
+          Discarding a scan drops what was found and everything approved in it. What you chose to
+          ignore is remembered. The library, its settings, the metadata cache and <code>moves.log</code> are untouched.
           {walking && ' The scan running now is stopped too.'}
         </p>
         {refused && <p className="error-msg" role="alert">{refused}</p>}

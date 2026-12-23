@@ -92,7 +92,9 @@ export function stoodDown(groups) {
 
 // Returns a Map of key -> { key, items, suggested, chosen, occupied } for keys
 // held more than once. `chosen` is the copy marked as kept for this very group,
-// or null; `occupied` says another copy is already where the kept one would go. Books still being looked up are excluded: a pending record has no
+// or null; `occupied` says another copy is already where the kept one would go.
+// An ignored copy is in the group, since it is still there, and is never the one
+// kept; with every copy ignored there is no group. Books still being looked up are excluded: a pending record has no
 // metadata yet and would group everything unresolved together.
 export function findDuplicates(items, type = null) {
   const byKey = new Map()
@@ -109,10 +111,12 @@ export function findDuplicates(items, type = null) {
   for (const [key, list] of byKey) {
     if (list.length < 2) continue
     const sorted = [...list].sort(rankIn(list))
-    const chosen = sorted.filter(item => item.keptFor === key)
-    const kept = chosen.length === 1 ? chosen[0] : sorted[0]
+    const active = sorted.filter(item => !item.ignored)
+    if (active.length === 0) continue
+    const chosen = active.filter(item => item.keptFor === key)
+    const kept = chosen.length === 1 ? chosen[0] : active[0]
     groups.set(key, {
-      key, items: sorted, suggested: sorted[0].path, chosen: chosen.length === 1 ? kept.path : null,
+      key, items: sorted, suggested: active[0].path, chosen: chosen.length === 1 ? kept.path : null,
       occupied: sorted.some(item => occupies(item, kept)),
     })
   }
@@ -129,6 +133,7 @@ export function duplicateLead({ count, isKeeper, occupied }) {
 
 // Per-item view of the grouping, for rendering.
 export function duplicateInfoFor(item, groups, type = null) {
+  if (item.ignored) return null
   const key = duplicateKey(item, type)
   if (!key) return null
   const group = groups.get(key)

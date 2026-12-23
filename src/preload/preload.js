@@ -71,6 +71,8 @@ contextBridge.exposeInMainWorld('electron', {
   getDuplicates: scanId => invoke('items:duplicates', scanId),
   keepCopy: (scanId, key, itemPath) => invoke('items:keep-copy', scanId, key, itemPath),
 
+  ignoreItem: (scanId, itemPath, ignored) => invoke('items:ignore', scanId, itemPath, ignored),
+
   executeProposals: (scanId, approved) => invoke('proposals:execute', { scanId, approved }),
   previewProposal: (scanId, itemPath, overrides) =>
     invoke('proposals:preview', { scanId, itemPath, overrides }),

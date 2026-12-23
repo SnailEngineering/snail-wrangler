@@ -110,3 +110,7 @@ test('review: an undo cut short says what was put back and what was not', () => 
   assert.match(interruptedNotice({ ...none, moved: 1, undo: { undone: 1, split: 0, kept: 0, unknown: 0 } }), /^A batch of moves.*An undo in this library.*put back\.$/)
   assert.match(interruptedNotice({ ...none, undo: { undone: 0, split: 1, kept: 0, unknown: 0 } }), /put back without some of its companion files\./)
 })
+
+test('review: an ignored item is that before anything else', () => {
+  assert.equal(standing({ ignored: true, pending: true }, { canFix: true, standDown: true }), 'ignored')
+})

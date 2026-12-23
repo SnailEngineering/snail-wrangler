@@ -76,7 +76,8 @@ export default function RescanDialog({ libraryId, type, onCancel, onConfirm }) {
                 Forgets this library's scan, so every item is identified again from scratch — but
                 the {service} cache stays, so anything already cached still answers instantly.
                 Only lookups that were never cached hit {service}. Fixes a match that's stuck on
-                an old answer without paying to re-fetch everything else.
+                an old answer without paying to re-fetch everything else. Approvals and hand edits
+                go too; what you chose to ignore is remembered.
               </span>
             </span>
           </label>

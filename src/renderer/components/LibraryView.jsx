@@ -37,6 +37,8 @@ export default function LibraryView({
   const [groups, setGroups] = useState(new Map())
   const [editingPath, setEditingPath] = useState(null)
   const [exported, setExported] = useState(null)
+  // The item just ignored, so that a slip can be put right where it was made.
+  const [justIgnored, setJustIgnored] = useState(null)
   const [rescanning, setRescanning] = useState(false)
   // A folder being dragged over the window. Counted rather than flagged:
   // dragenter and dragleave fire for every child the pointer crosses, and a
@@ -164,7 +166,7 @@ export default function LibraryView({
   }, [scanId, activeFilter, search, loadCounts, loadActions, loadPage, loadDuplicates])
 
   const canFix = useCallback(
-    item => item.changed && !!item.proposedPath && !suppressed.has(item.path),
+    item => !item.ignored && item.changed && !!item.proposedPath && !suppressed.has(item.path),
     [suppressed]
   )
 
@@ -221,6 +223,17 @@ export default function LibraryView({
     await Promise.all([loadDuplicates(), refresh()])
   }
 
+  async function ignore(item, ignored = !item.ignored) {
+    setJustIgnored(null)
+    try {
+      await window.electron.ignoreItem(scanId, item.path, ignored)
+      if (ignored) setJustIgnored(item)
+    } catch (err) {
+      setDropError(err.message)
+    }
+    await Promise.all([loadDuplicates(), refresh()])
+  }
+
   async function exportPlan() {
     const res = await window.electron.exportPlan(scanId, {
       filter: activeFilter, query: search, exclude: excluded,
@@ -262,7 +275,7 @@ export default function LibraryView({
     onJumpToStart: jumpToStart,
     onJumpToEnd: jumpToEnd,
     onApprove: item => { if (canFix(item) || item.approved) toggle(item) },
-    onEdit: item => { if (!item.pending) setEditingPath(item.path) },
+    onEdit: item => { if (!item.pending && !item.ignored) setEditingPath(item.path) },
     onSearchFocus: () => searchRef.current?.focus(),
     resetKey: `${activeFilter}|${search}|${scanId}`,
   })
@@ -352,6 +365,12 @@ export default function LibraryView({
               </>}
               {issueCount === 0 && unidentified === 0 && 'Nothing needs attention · '}
               {actions.approved.toLocaleString()} approved
+              {counts.ignored > 0 && <>
+                {' · '}
+                <button className="link-btn" onClick={() => setActiveFilter('ignored')}>
+                  {counts.ignored.toLocaleString()} ignored
+                </button>
+              </>}
               {skipped?.length > 0 && <>
                 {' · '}
                 <button className="link-btn" onClick={() => setShowSkipped(s => !s)} aria-expanded={showSkipped}>
@@ -440,6 +459,14 @@ export default function LibraryView({
         </div>
       )}
 
+      {justIgnored && (
+        <div className="notice notice-info">
+          Ignoring <strong>{justIgnored.folderName}</strong>. It stays where it is, and the Ignored tab lists it.
+          <button className="link-btn" onClick={() => ignore(justIgnored, false)}>Undo</button>
+          <button className="link-btn" onClick={() => setJustIgnored(null)}>Dismiss</button>
+        </div>
+      )}
+
       {dropError && (
         <div className="notice notice-warning">
           {dropError}
@@ -504,6 +531,7 @@ export default function LibraryView({
             onToggle={() => toggle(item)}
             onFocus={() => setCursor(i)}
             onEdit={() => setEditingPath(item.path)}
+            onIgnore={() => ignore(item)}
           />
         ))}
         {hasMore && (

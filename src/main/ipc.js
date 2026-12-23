@@ -632,7 +632,10 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       done++
       if (run.pending.length >= WRITE_BATCH) flush(run)
 
-      send('metadata:item', { libraryId, scanId, item: enriched, done, total: items.length })
+      // Whether it is approved or ignored is the user's, and either may have
+      // changed since the walk read it.
+      const { approved: _a, ignored: _i, ...shown } = enriched
+      send('metadata:item', { libraryId, scanId, item: shown, done, total: items.length })
     }
 
     if (run.discarded) return
@@ -924,6 +927,13 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
         itemsRepo.carryApprovals(db, previous.id, id)
         itemsRepo.carryKept(db, previous.id, id)
       }
+      // Last, so that nothing carried above leaves an ignored item approved. A
+      // scan that found nothing cannot hold the parked marks, so they wait.
+      itemsRepo.setIgnoredPaths(db, id, [
+        ...(previous ? itemsRepo.ignoredPaths(db, previous.id) : []),
+        ...session.parkedIgnored(db, library.id),
+      ])
+      if (items.length + copied.length > 0) session.dropParkedIgnored(db, library.id)
       return id
     })
 
@@ -1022,7 +1032,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.
-  const filtersFor = library => mediaTypes.get(library?.mediaType)?.filters ?? [filters.ALL]
+  const filtersFor = library => filters.forReview(mediaTypes.get(library?.mediaType)?.filters)
   const searchFieldsFor = library => mediaTypes.get(library?.mediaType)?.searchFields
   // Which items are approvable one at a time but never in bulk — a television
   // special, a file holding two episodes.
@@ -1038,7 +1048,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     const library = scanLibrary(scanId)
     const type = mediaTypes.get(library.mediaType)
     const { items, total, offset } = itemsRepo.page(db, scanId, {
-      ...options, filters: type?.filters, searchFields: type?.searchFields,
+      ...options, filters: filtersFor(library), searchFields: type?.searchFields,
     })
     return { items: items.map(item => session.toItem(library.rootPath, item, type)), total, offset }
   })
@@ -1082,6 +1092,15 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
     return itemsRepo.listApprovedItems(db, scanId).map(item => session.toItem(library.rootPath, item, type))
   })
 
+  // Set an item aside, or take it back. Refused while files are being moved: the
+  // batch was checked with it in it, or without.
+  ipcMain.handle('items:ignore', (_, scanId, itemPath, ignored) => {
+    const library = scanLibrary(scanId)
+    work.assertIdle(library)
+    const relPath = session.relativeWithin(library.rootPath, itemPath)
+    return !!relPath && itemsRepo.setIgnored(db, scanId, relPath, !!ignored)
+  })
+
   // Duplicate grouping is scan-wide by nature — the second copy of an item is
   // rarely on the same page as the first — so it runs here over the whole scan
   // and returns only the groups.
@@ -1102,13 +1121,14 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       pending: item.pending,
       proposedRelativePath: item.proposedRelPath,
       keptFor: item.keptFor,
+      ignored: item.ignored,
     }))
     return [...findDuplicates(candidates, type).values()].map(group => ({
       key: group.key,
       suggested: group.suggested,
       chosen: group.chosen,
       occupied: group.occupied,
-      items: group.items.map(b => ({ path: b.path, relativePath: b.relativePath })),
+      items: group.items.map(b => ({ path: b.path, relativePath: b.relativePath, ignored: b.ignored })),
     }))
   }
   ipcMain.handle('items:duplicates', (_, scanId) => duplicatesIn(scanId))
@@ -1117,7 +1137,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // goes: it would send them to the same place.
   ipcMain.handle('items:keep-copy', (_, scanId, key, itemPath) => {
     const group = duplicatesIn(scanId).find(g => g.key === key)
-    const kept = group?.items.find(i => i.path === itemPath)
+    const kept = group?.items.find(i => i.path === itemPath && !i.ignored)
     if (!kept) return false
     itemsRepo.keepCopy(db, scanId, {
       key, relPath: kept.relativePath,
@@ -1395,7 +1415,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       limit: Number.MAX_SAFE_INTEGER,
     })
       .items
-      .filter(i => !excluded.has(i.relPath) && i.diff?.changed && i.proposedRelPath)
+      .filter(i => !excluded.has(i.relPath) && !i.extra?.ignored && i.diff?.changed && i.proposedRelPath)
 
     // What the user has selected, if anything; otherwise everything the current
     // filter offers to fix.
@@ -1546,6 +1566,10 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
         }
         recaseSiblings(current.scan.id, libraryPath, undone)
       }
+      const inLibrary = p => path.relative(libraryPath, p)
+      session.moveParkedIgnored(db, library.id,
+        undone.map(r => [inLibrary(r.undoFrom), inLibrary(r.undoTo)]),
+        undone.flatMap(r => r.recased ?? []).map(r => [inLibrary(r.from), inLibrary(r.to)]))
 
       // The log settles the original move as `undone` so it stops counting as
       // reversible, then records the reversal under its own batch. The mirror
