@@ -920,7 +920,10 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       // A selection made over a long review survives the rescan that follows
       // it — for as long as each proposal stays the one that was approved.
       // Enrichment revokes any whose proposal comes out different.
-      if (previous) itemsRepo.carryApprovals(db, previous.id, id)
+      if (previous) {
+        itemsRepo.carryApprovals(db, previous.id, id)
+        itemsRepo.carryKept(db, previous.id, id)
+      }
       return id
     })
 
@@ -1082,7 +1085,7 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   // Duplicate grouping is scan-wide by nature — the second copy of an item is
   // rarely on the same page as the first — so it runs here over the whole scan
   // and returns only the groups.
-  ipcMain.handle('items:duplicates', (_, scanId) => {
+  function duplicatesIn(scanId) {
     const library = scanLibrary(scanId)
     const type = mediaTypes.get(library.mediaType)
     const root = library.rootPath
@@ -1097,12 +1100,28 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
       metadata: item.metadata,
       diff: item.diff,
       pending: item.pending,
+      keptFor: item.keptFor,
     }))
     return [...findDuplicates(candidates, type).values()].map(group => ({
       key: group.key,
       suggested: group.suggested,
+      chosen: group.chosen,
       items: group.items.map(b => ({ path: b.path, relativePath: b.relativePath })),
     }))
+  }
+  ipcMain.handle('items:duplicates', (_, scanId) => duplicatesIn(scanId))
+
+  // Keep this copy. The others are stood down, so whatever approval they had
+  // goes: it would send them to the same place.
+  ipcMain.handle('items:keep-copy', (_, scanId, key, itemPath) => {
+    const group = duplicatesIn(scanId).find(g => g.key === key)
+    const kept = group?.items.find(i => i.path === itemPath)
+    if (!kept) return false
+    itemsRepo.keepCopy(db, scanId, {
+      key, relPath: kept.relativePath,
+      others: group.items.filter(i => i !== kept).map(i => i.relativePath),
+    })
+    return true
   })
 
   // --- lookups and edits ---------------------------------------------------

@@ -69,6 +69,7 @@ contextBridge.exposeInMainWorld('electron', {
   approveMatching: (scanId, options) => invoke('items:approve-matching', scanId, options),
   getApproved: scanId => invoke('items:approved', scanId),
   getDuplicates: scanId => invoke('items:duplicates', scanId),
+  keepCopy: (scanId, key, itemPath) => invoke('items:keep-copy', scanId, key, itemPath),
 
   executeProposals: (scanId, approved) => invoke('proposals:execute', { scanId, approved }),
   previewProposal: (scanId, itemPath, overrides) =>

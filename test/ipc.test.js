@@ -2867,3 +2867,44 @@ test('ipc: an edit follows its id to neither of two folders that both state it',
   assert.deepEqual((await settled(invoke, next)).map(i => [i.edited, i.metadata.title]), [[false, 'One'], [false, 'One']])
   db.close()
 })
+
+test('ipc: the copy chosen to be kept is remembered across a rescan and a move', async () => {
+  const { db, invoke } = harness()
+  const w = book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')
+  const { library, scanId, root } = await audiobookLibrary(invoke, db, [
+    [path.join('Brandon Sanderson', 'OLD warbreaker [B003EZYDBO]'), w], [path.join('Books', 'Warbreaker [B003EZYDBO]'), w],
+  ])
+  const [group] = await invoke('items:duplicates', scanId)
+  const other = group.items.find(i => i.path !== group.suggested)
+  assert.equal(group.chosen, null)
+  await invoke('items:approve', scanId, group.suggested, true)
+  assert.equal(await invoke('items:keep-copy', scanId, group.key, other.path), true)
+  assert.equal((await invoke('items:approved', scanId)).length, 0)
+  const { scanId: next } = await invoke('library:scan', library.id)
+  await settled(invoke, next)
+  assert.equal((await invoke('items:duplicates', next))[0].chosen, other.path)
+
+  // Its own move takes the choice with it, and so does putting it back.
+  await invoke('items:keep-copy', next, group.key, path.join(root, 'Books', 'Warbreaker [B003EZYDBO]'))
+  fs.rmSync(path.join(root, 'Brandon Sanderson'), { recursive: true })
+  const { batchId } = await moveOne(invoke, next, path.join(root, 'Books', 'Warbreaker [B003EZYDBO]'))
+  const row = async () => (await invoke('items:page', next, { filter: 'all' })).items.filter(i => i.keptFor).map(i => i.relativePath)
+  assert.deepEqual(await row(), [path.join('Brandon Sanderson', 'Warbreaker [B003EZYDBO]')])
+  await invoke('history:undo', library.id, batchId)
+  assert.deepEqual(await row(), [path.join('Books', 'Warbreaker [B003EZYDBO]')])
+  db.close()
+})
+
+test('ipc: a choice made while the last one was out of the group replaces it', async () => {
+  const { db, invoke } = harness()
+  const w = book('B003EZYDBO', 'Warbreaker', 'Brandon Sanderson')
+  const { scanId } = await audiobookLibrary(invoke, db, ['A', 'B', 'C'].map(n => [path.join(n, 'Warbreaker [B003EZYDBO]'), w]))
+  const [group] = await invoke('items:duplicates', scanId)
+  const [a, b] = group.items
+  await invoke('items:keep-copy', scanId, group.key, a.path)
+  db.prepare('UPDATE item SET pending = 1 WHERE scan_id = ? AND rel_path = ?').run(scanId, a.relativePath)
+  await invoke('items:keep-copy', scanId, group.key, b.path)
+  db.prepare('UPDATE item SET pending = 0 WHERE scan_id = ?').run(scanId)
+  assert.equal((await invoke('items:duplicates', scanId))[0].chosen, b.path)
+  db.close()
+})

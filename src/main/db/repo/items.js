@@ -314,8 +314,8 @@ function page(db, scanId, { filter = 'all', query = '', filters, searchFields, l
 }
 
 // An item is offerable when it would actually move somewhere and is not a
-// duplicate copy the user has stood down. `exclude` carries those stood-down
-// copies; there is no column for them because the choice lives in the UI.
+// duplicate copy that has been stood down. `exclude` carries those copies; there
+// is no column for them because which they are depends on the whole group.
 const FIXABLE = `COALESCE(json_extract(item.diff, '$.changed'), 0) = 1 AND item.proposed_rel_path IS NOT NULL`
 
 // Some items are approvable one at a time but must never be swept up by a bulk
@@ -418,7 +418,7 @@ function listApprovedItems(db, scanId) {
 // the handful of columns the grouping needs, and only in the main process.
 function listForGrouping(db, scanId) {
   return db.prepare(`
-    SELECT rel_path, name, external_id, metadata, diff, pending
+    SELECT rel_path, name, external_id, metadata, diff, pending, json_extract(extra, '$.keptFor') AS kept_for
     FROM item WHERE scan_id = ? AND pending = 0 ORDER BY rel_path
   `).all(scanId).map(r => ({
     relPath: r.rel_path,
@@ -427,7 +427,32 @@ function listForGrouping(db, scanId) {
     metadata: parseJson(r.metadata),
     diff: parseJson(r.diff),
     pending: !!r.pending,
+    keptFor: r.kept_for,
   }))
+}
+
+// Which copy of a duplicate the user chose to keep: the group's key, on the row
+// that is kept. One row per key, so a copy that has dropped out of the group for
+// now cannot come back still claiming it. The row it is on moves with the item, and goes when it does. A
+// copy whose identity changes is in another group, and the choice lapses.
+function keepCopy(db, scanId, { key, relPath, others }) {
+  return transaction(db, () => {
+    db.prepare("UPDATE item SET extra = json_remove(extra, '$.keptFor') WHERE scan_id = ? AND json_extract(extra, '$.keptFor') = ?")
+      .run(scanId, key)
+    const standDown = db.prepare('UPDATE item SET approved = 0 WHERE scan_id = ? AND rel_path = ?')
+    for (const other of others) standDown.run(scanId, other)
+    db.prepare("UPDATE item SET extra = json_set(extra, '$.keptFor', ?) WHERE scan_id = ? AND rel_path = ?")
+      .run(key, scanId, relPath)
+  })
+}
+
+function carryKept(db, fromScanId, toScanId) {
+  const carry = db.prepare("UPDATE item SET extra = json_set(extra, '$.keptFor', ?) WHERE scan_id = ? AND rel_path = ?")
+  const kept = db.prepare(`
+    SELECT rel_path, json_extract(extra, '$.keptFor') AS key FROM item
+    WHERE scan_id = ? AND json_extract(extra, '$.keptFor') IS NOT NULL
+  `).all(fromScanId)
+  for (const { rel_path: relPath, key } of kept) carry.run(key, toScanId, relPath)
 }
 
 // A few identified items spread across a scan, for previewing a layout
@@ -484,6 +509,6 @@ module.exports = {
   insertMany, enrichMany, listForScan, getByRelPath, listApproved,
   setApproved, applyEdit, relocate, recaseFolder, relPathsByCase, STALE, countForScan,
   counts, page, actionCounts, approveMatching, setApprovedOne,
-  approvedCount, listApprovedItems, listForGrouping, spread, carryApprovals, approvedProposals,
+  approvedCount, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,
 }

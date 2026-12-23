@@ -79,19 +79,19 @@ test('duplicateInfoFor: exactly one copy is the keeper, and the choice can be ov
   const tidy = book({ relativePath: 'A/One [B001]', metadata: meta('B001', 'One', 'A'), diff: { changed: false } })
   const groups = findDuplicates([messy, tidy])
 
-  const auto = [messy, tidy].map(b => duplicateInfoFor(b, groups, new Map()))
+  const auto = [messy, tidy].map(b => duplicateInfoFor(b, groups))
   assert.deepEqual(auto.map(i => i.isKeeper), [false, true])
   assert.equal(auto[0].count, 2)
   assert.deepEqual(auto[0].others.map(o => o.path), [tidy.path])
 
-  const chosen = new Map([['asin:B001', messy.path]])
-  const overridden = [messy, tidy].map(b => duplicateInfoFor(b, groups, chosen))
+  const chosen = findDuplicates([{ ...messy, keptFor: 'asin:B001' }, tidy])
+  const overridden = [messy, tidy].map(b => duplicateInfoFor(b, chosen))
   assert.deepEqual(overridden.map(i => i.isKeeper), [true, false])
 })
 
 test('duplicateInfoFor: returns null for a book with no duplicates', () => {
   const only = book({ relativePath: 'A/One [B001]', metadata: meta('B001', 'One', 'A') })
-  assert.equal(duplicateInfoFor(only, findDuplicates([only]), new Map()), null)
+  assert.equal(duplicateInfoFor(only, findDuplicates([only])), null)
 })
 
 // --- a second media type --------------------------------------------------

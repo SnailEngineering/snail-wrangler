@@ -61,8 +61,11 @@ function rank(a, b) {
   return a.relativePath.localeCompare(b.relativePath)
 }
 
-// Returns a Map of key -> { key, items, suggested } for keys held more than
-// once. Books still being looked up are excluded: a pending record has no
+// The copy that is kept: the one the user chose, or failing that the suggestion.
+export const keptPath = group => group.chosen ?? group.suggested
+
+// Returns a Map of key -> { key, items, suggested, chosen } for keys held more
+// than once. `chosen` is the copy marked as kept for this very group, or null. Books still being looked up are excluded: a pending record has no
 // metadata yet and would group everything unresolved together.
 export function findDuplicates(items, type = null) {
   const byKey = new Map()
@@ -79,19 +82,19 @@ export function findDuplicates(items, type = null) {
   for (const [key, list] of byKey) {
     if (list.length < 2) continue
     const sorted = [...list].sort(rank)
-    groups.set(key, { key, items: sorted, suggested: sorted[0].path })
+    const kept = sorted.filter(item => item.keptFor === key)
+    groups.set(key, { key, items: sorted, suggested: sorted[0].path, chosen: kept.length === 1 ? kept[0].path : null })
   }
   return groups
 }
 
-// Per-item view of the grouping, for rendering. `chosen` is the user's
-// override map of key -> path; anything unset falls back to the suggestion.
-export function duplicateInfoFor(item, groups, chosen, type = null) {
+// Per-item view of the grouping, for rendering.
+export function duplicateInfoFor(item, groups, type = null) {
   const key = duplicateKey(item, type)
   if (!key) return null
   const group = groups.get(key)
   if (!group) return null
-  const keepPath = chosen?.get(key) ?? group.suggested
+  const keepPath = keptPath(group)
   return {
     key,
     count: group.items.length,

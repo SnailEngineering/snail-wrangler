@@ -4,7 +4,7 @@ import EditDrawer from './EditDrawer'
 import RescanDialog from './RescanDialog'
 import useListNavigation from './useListNavigation'
 import FilterBar from './FilterBar'
-import { duplicateInfoFor } from '../../shared/duplicates.mjs'
+import { duplicateInfoFor, keptPath } from '../../shared/duplicates.mjs'
 import { openingFilter, bulkButtons, fixButton, interruptedNotice } from '../../shared/review.mjs'
 
 // The review list.
@@ -35,7 +35,6 @@ export default function LibraryView({
   const [window_, setWindow] = useState({ offset: 0, items: [], total: 0 })
   const [actions, setActions] = useState({ fixable: 0, unselectedSafe: 0, approved: 0, of: null })
   const [groups, setGroups] = useState(new Map())
-  const [keepChoices, setKeepChoices] = useState(() => new Map())
   const [editingPath, setEditingPath] = useState(null)
   const [exported, setExported] = useState(null)
   const [rescanning, setRescanning] = useState(false)
@@ -65,11 +64,11 @@ export default function LibraryView({
   const suppressed = useMemo(() => {
     const out = new Set()
     for (const group of groups.values()) {
-      const keep = keepChoices.get(group.key) ?? group.suggested
+      const keep = keptPath(group)
       for (const b of group.items) if (b.path !== keep) out.add(b.path)
     }
     return out
-  }, [groups, keepChoices])
+  }, [groups])
 
   const excluded = useMemo(() => [...suppressed], [suppressed])
   view.current = { scanId, filter: activeFilter, query: search, exclude: excluded }
@@ -225,17 +224,10 @@ export default function LibraryView({
   }
 
   async function chooseKeeper(key, itemPath) {
-    setKeepChoices(prev => new Map(prev).set(key, itemPath))
-    // Standing a copy down must also unselect it, or a stale approval sails
-    // through into the batch.
-    const group = groups.get(key)
-    if (!group) return
-    await Promise.all(
-      group.items
-        .filter(b => b.path !== itemPath)
-        .map(b => window.electron.approveItem(scanId, b.path, false))
-    )
-    await refresh()
+    // Remembered with the item, across rescans. The copies stood down lose any
+    // approval they had, or a stale one would sail through into the batch.
+    await window.electron.keepCopy(scanId, key, itemPath)
+    await Promise.all([loadDuplicates(), refresh()])
   }
 
   async function exportPlan() {
@@ -516,7 +508,7 @@ export default function LibraryView({
             focused={cursor === i}
             approved={!!item.approved}
             fixable={canFix(item)}
-            duplicate={duplicateInfoFor(item, groups, keepChoices, type)}
+            duplicate={duplicateInfoFor(item, groups, type)}
             onChooseKeeper={chooseKeeper}
             onToggle={() => toggle(item)}
             onFocus={() => setCursor(i)}
