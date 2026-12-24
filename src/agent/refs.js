@@ -63,4 +63,4 @@ function indexAfter(rows, keyOf, cursor, scan) {
   return at + 1
 }
 
-module.exports = { referenceTo, resolveItem, pathAfter, cursorAt, indexAfter, CHANGED }
+module.exports = { REFERENCE, referenceTo, resolveItem, pathAfter, cursorAt, indexAfter, CHANGED }

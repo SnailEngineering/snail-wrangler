@@ -386,6 +386,8 @@ function pruneEmptyAncestors(dir, libraryPath) {
 // declared it. Audiobooks never will: AudioBookshelf re-identifies moved
 // folders by content hash, and renaming what is inside one breaks that.
 const REFUSED = 'this media type does not rename files'
+// Of an item that was neither moved as a whole nor left as it was.
+const APART = 'its files are not all in one place now'
 
 async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false } = {}) {
   const { path: from, proposedPath: to } = proposal
@@ -431,11 +433,16 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
     // moved, so that undo can still reach it.
     const stranded = []
     for (const move of done.reverse()) {
-      try { disk.rename(move.to, move.from) } catch { stranded.push(move.from) }
+      try { disk.rename(move.to, move.from) } catch { stranded.push(move) }
     }
     restoreCase(recased)
-    settleAll('failed', err.message, stranded)
-    return { from, to, status: 'error', reason: err.message }
+    settleAll('failed', err.message, stranded.map(move => move.from))
+    if (stranded.length === 0) return { from, to, status: 'error', reason: err.message }
+    const left = stranded.map(move => path.basename(move.from)).join(', ')
+    return {
+      from, to, status: 'error', stranded,
+      reason: `${err.message}; ${APART}: ${left} ${stranded.length === 1 ? 'was' : 'were'} moved and could not be put back`,
+    }
   }
 
   const timestamp = new Date().toISOString()
@@ -457,5 +464,5 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 module.exports = {
   move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, parseLog, readEvents, foldEvents, appendEvents, moveLogPath,
   newBatchId,
-  pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED,
+  pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED, APART,
 }

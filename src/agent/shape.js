@@ -23,10 +23,13 @@ const QUERY = /(\bhttps?:\/\/[^\s?#'"]*)(?:[?#][^\s'"]*)?/gi
 const KEY = /(api_?key=)[^\s&'"]+/gi
 
 function clean(value) {
-  const text = String(value).replace(BREAKS, ' ').replace(UNSEEN, '').replace(QUERY, '$1').replace(KEY, '$1…')
-  // By character, so that a cut never leaves half of one.
-  const characters = text.length > MAX_TEXT ? [...text] : []
-  return characters.length > MAX_TEXT ? `${characters.slice(0, MAX_TEXT - 1).join('')}…` : text
+  return cut(String(value).replace(BREAKS, ' ').replace(UNSEEN, '').replace(QUERY, '$1').replace(KEY, '$1…'), MAX_TEXT)
+}
+
+// By character, so that a cut never leaves half of one.
+function cut(text, most) {
+  const characters = text.length > most ? [...text] : []
+  return characters.length > most ? `${characters.slice(0, most - 1).join('')}…` : text
 }
 
 // `roots` are where the libraries are. That is nobody's business but the owner's,
@@ -63,4 +66,4 @@ function fitting(rows, room, shaped) {
   return out
 }
 
-module.exports = { createShape, clean, fitting, sizeOf, MAX_TEXT, MAX_RESULT }
+module.exports = { createShape, clean, cut, fitting, sizeOf, MAX_TEXT, MAX_RESULT }

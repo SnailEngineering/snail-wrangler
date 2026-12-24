@@ -307,6 +307,14 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
       a folder of its own loses that folder with the number
 - [ ] **A pair of episodes the old drawer cut to one** cannot be put back in the drawer
 - [ ] Tests: typing another id over a picked record, `trackTotal` from one, a required field that began empty
+- [ ] **A bare number ignores its season folder.** *Verified:* `Season 2/01.mkv` is proposed as S01E01 at 90%,
+      since the number is counted from the start of the show (`placeEpisode` in `tmdb-tv.js`)
+- [ ] **What is filed correctly can read as "No fix found",** and as `unfixable` to an agent, for having only a
+      remark: music filed from its tags, a special, a file of two episodes
+- [ ] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
+- [ ] **Undoing past a rescan leaves a row for a folder that is gone,** where a loose film had been given one
+- [ ] The summary offers no Undo when the only film in a batch was parted from its files. Move history does
+
 - [ ] **TMDB is not credited.** Its terms ask for its name and "This product uses the TMDB API but is not
       endorsed or certified by TMDB". Neither the app nor the README has it
 - [ ] **TMDB records can be kept too long.** Its terms allow six months. An entry is refreshed after 90 days,

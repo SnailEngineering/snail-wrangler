@@ -25,6 +25,7 @@ const session = require('../src/main/session')
 const cacheRepo = require('../src/main/db/repo/cache')
 const itemsRepo = require('../src/main/db/repo/items')
 const scansRepo = require('../src/main/db/repo/scans')
+const { reach } = require('./support/reach')
 
 const MARKER = '.snail-wrangler-sandbox'
 const windows = process.platform === 'win32'
@@ -475,6 +476,97 @@ test('sandbox moves: a source or a destination that leads outside is refused', a
   assert.deepEqual({ ...h.files(), 'Ann Author': 'link' }, before)
 })
 
+test('sandbox moves: what was approved for a call is not approved after it, and what was before still is', async t => {
+  const h = await shelf(t)
+  const approved = () => h.operations.getApproved(h.scanId).map(item => item.relativePath)
+  fs.mkdirSync(h.at('Ann Author/One [B000000001]'), { recursive: true })
+  h.operations.approveItem(h.scanId, h.at(TWO), true)
+  const { results } = await h.moves.move(h.library.id, [ONE])
+  assert.deepEqual(results.map(r => [r.status, r.reason]), [['error', 'destination already exists']])
+  assert.ok(fs.existsSync(h.at(TWO)), 'nor was the one approved before swept up')
+  assert.deepEqual(approved(), [TWO])
+
+  // Nor when the whole batch is refused, or stops before it is through.
+  fs.rmSync(h.at('Ann Author'), { recursive: true })
+  const real = h.operations.executeProposals
+  h.operations.executeProposals = async () => { throw new Error('not now') }
+  await assert.rejects(h.moves.move(h.library.id, [ONE]), /not now/)
+  assert.deepEqual(approved(), [TWO])
+  await assert.rejects(h.moves.move(h.library.id, [ONE, TWO]), /not now/)
+  h.operations.executeProposals = real
+  assert.deepEqual(approved(), [])
+})
+
+test('sandbox moves: an approval from before goes with an item whose folder is re-cased', async t => {
+  const h = await shelf(t)
+  fs.renameSync(h.at('Books'), h.at('ann author'))
+  await h.scan()
+  const [one, two] = [ONE, TWO].map(p => p.replace('Books', 'ann author'))
+  const { scanId } = h.operations.getScan(h.library.id)
+  // Somewhere else altogether, so that the re-casing does not see to it.
+  h.operations.rebuildProposal({ scanId, itemPath: h.at(two), overrides: { author: 'Bea Writer' } })
+  h.operations.approveItem(scanId, h.at(two), true)
+  await h.moves.move(h.library.id, [one])
+  assert.equal(h.operations.getApproved(scanId).length, 1)
+  assert.equal(path.basename(h.operations.getApproved(scanId)[0].path), path.basename(TWO))
+  assert.ok(fs.existsSync(h.operations.getApproved(scanId)[0].path))
+})
+
+// It is written while the sandbox is open, so nothing that is done at startup sees it.
+test('sandbox moves: nothing is looked at through a link that moves.log names', async t => {
+  const h = await shelf(t)
+  const real = outside(t, { 'Real/keep.m4b': 'theirs' })
+  linkFolder(real, h.at('link'))
+  const line = event => `${JSON.stringify({ event, batchId: 'old', from: 'Books/Gone', to: 'link/Real', kind: 'folder', timestamp: '2020-01-01T00:00:00.000Z' })}\n`
+  for (const event of ['planned', 'moved']) {
+    fs.writeFileSync(h.at('moves.log'), line(event))
+    const looked = []
+    for (const name of ['lstatSync', 'statSync', 'existsSync', 'readdirSync']) {
+      const was = fs[name]
+      t.mock.method(fs, name, (p, ...rest) => {
+        // The sandbox itself asks where a path leads, and is the one that may.
+        if (!new Error().stack.includes('isWithin')) looked.push(`${name} ${p}`)
+        return was(p, ...rest)
+      })
+    }
+    assert.throws(() => h.moves.assertScannable(h.library.id), /something in moves\.log is outside the sandbox/)
+    await assert.rejects(h.moves.move(h.library.id, [ONE]), /something in moves\.log is outside the sandbox/)
+    await assert.rejects(h.moves.undo(h.library.id, 'old'), /something in moves\.log is outside the sandbox/)
+    t.mock.restoreAll()
+    assert.deepEqual(looked.filter(l => l.includes('Real')), [])
+    assert.equal(fs.readFileSync(h.at('moves.log'), 'utf8'), line(event))
+  }
+})
+
+test('sandbox moves: a library that leads outside is not looked at for moves that were cut short', async t => {
+  t.mock.method(console, 'error', () => {})
+  const h = await shelf(t)
+  const line = entry => `${JSON.stringify({ event: 'planned', batchId: 'old', kind: 'folder', timestamp: '2020-01-01T00:00:00.000Z', ...entry })}\n`
+  const real = outside(t, { 'moves.log': line({ from: 'Books/Gone', to: 'Real' }), 'Real/keep.m4b': 'theirs' })
+  const looked = []
+  const watch = () => {
+    for (const [on, name] of [[fs, 'lstatSync'], [fs, 'readFileSync'], [fs.promises, 'lstat'], [fs.promises, 'readFile'], [fs.promises, 'access']]) {
+      const was = on[name]
+      t.mock.method(on, name, (p, ...rest) => { looked.push(`${name} ${p}`); return was.call(on, p, ...rest) })
+    }
+  }
+  // Its log looks through a link inside it, and then it is a link itself.
+  linkFolder(real, h.at('link'))
+  fs.writeFileSync(h.at('moves.log'), line({ from: 'Books/Gone', to: 'link/Real' }))
+  watch()
+  await h.moves.settleInterrupted()
+  t.mock.restoreAll()
+  t.mock.method(console, 'error', () => {})
+  assert.equal(fs.readFileSync(h.at('moves.log'), 'utf8'), line({ from: 'Books/Gone', to: 'link/Real' }))
+  fs.renameSync(h.root, `${h.root}-away`)
+  linkFolder(real, h.root)
+  looked.length = 0
+  watch()
+  await h.moves.settleInterrupted()
+  t.mock.restoreAll()
+  assert.deepEqual(looked.filter(l => /moves\.log|Real/.test(l)), [], 'the case this is about: its log was never opened')
+})
+
 // A film beside its subtitles, as a scan stored them.
 function loose(h, sidecars) {
   const root = path.join(h.sandbox.libraries, 'films')
@@ -704,23 +796,6 @@ test('http: offline, nothing is asked', async t => {
 })
 
 // --- reach ---------------------------------------------------------------------------
-
-// Every file `entry` can load, by the `require` and `import` calls written in it.
-function reach(entry) {
-  const seen = new Set()
-  const visit = file => {
-    if (seen.has(file)) return
-    seen.add(file)
-    if (!/\.m?js$/.test(file)) return
-    const source = fs.readFileSync(file, 'utf8').replace(/^\s*\/\/.*$/gm, '')
-    assert.doesNotMatch(source, /\b(?:require|import)\s*\(\s*(?!['"])/, `${file} loads something by a name worked out as it runs`)
-    for (const [, name] of source.matchAll(/(?:\brequire\s*\(|\bimport\s*\(|\bfrom|\bimport)\s*['"]([^'"]+)['"]/g)) {
-      if (name.startsWith('.')) visit(require.resolve(path.resolve(path.dirname(file), name)))
-    }
-  }
-  visit(entry)
-  return [...seen].map(file => path.relative(path.join(__dirname, '../src'), file).split(path.sep).join('/'))
-}
 
 test('sandbox: the app cannot reach it, nor confine itself', () => {
   const src = path.join(__dirname, '../src')

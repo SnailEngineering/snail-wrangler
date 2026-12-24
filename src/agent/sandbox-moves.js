@@ -1,7 +1,11 @@
+const fs = require('fs')
 const path = require('path')
 const { isSandbox } = require('./sandbox')
+const { vouchFor } = require('./genuine')
+const { sandboxTools } = require('./tools/sandbox')
 const { isPlainFile } = require('../main/disk-writes')
-const { moveLogPath } = require('../main/executor')
+const { moveLogPath, readLog } = require('../main/executor')
+const { isInsideRoot } = require('../main/paths')
 const { fileMoves } = require('../shared/sidecars.mjs')
 
 // Adding a library, moving and undoing with nobody watching: only for a sandbox
@@ -32,6 +36,11 @@ function createSandboxMoves(operations, sandbox) {
     const log = moveLogPath(library.rootPath)
     assertHeld(log, 'moves.log')
     if (!isPlainFile(log)) throw new Error('Refused: moves.log is a link, or not an ordinary file.')
+    // Scanning, moving and undoing all settle what the log has open, and look on the
+    // disk to do it. What is not in the library is never looked at.
+    for (const p of readLog(library.rootPath).flatMap(entry => [entry.from, entry.to])) {
+      if (p && isInsideRoot(p, library.rootPath)) assertHeld(p, 'something in moves.log')
+    }
     return library
   }
 
@@ -63,8 +72,14 @@ function createSandboxMoves(operations, sandbox) {
     if (top != null) assertHeld(path.join(library.rootPath, top), 'the folder')
   }
 
+  // By row, since a batch can move an item, or re-case the folder it is in.
+  const setApproved = (scanId, { id }, approved) => {
+    const now = operations.getItem(scanId, id)?.item
+    if (now) operations.approveItem(scanId, now.path, approved)
+  }
+
   // `paths` are relative to the library, as its newest scan has them. Exactly
-  // those are approved and moved.
+  // those are moved, approved for this one call. What was approved before stays so.
   async function move(libraryId, paths) {
     const library = libraryIn(libraryId)
     const { scanId } = operations.getScan(library.id) ?? {}
@@ -89,33 +104,78 @@ function createSandboxMoves(operations, sandbox) {
     }
 
     const chosen = new Set(wanted.map(item => item.path))
-    for (const { path: p } of operations.getApproved(scanId)) {
-      if (!chosen.has(p)) operations.approveItem(scanId, p, false)
+    const before = everything.filter(item => item.approved && !chosen.has(item.path))
+    try {
+      for (const item of wanted) setApproved(scanId, item, true)
+      const approved = operations.getApproved(scanId).filter(item => chosen.has(item.path))
+      const taken = new Set(approved.map(item => item.path))
+      const { results, batchId } = await operations.executeProposals({ scanId, approved })
+      // A batch leaves nothing approved but what it did not get to. Not one that is
+      // where it should be now, since its folder was re-cased.
+      for (const item of before) {
+        const now = operations.getItem(scanId, item.id)?.item
+        if (now?.changed && now.proposedPath === item.proposedPath) setApproved(scanId, item, true)
+      }
+      // One that was set aside cannot be approved, and is not passed over in silence.
+      const left = wanted.filter(item => !taken.has(item.path)).map(item => ({
+        from: item.path, to: item.proposedPath ?? null, status: 'error', reason: 'it could not be approved',
+      }))
+      return { results: [...results, ...left], batchId }
+    } finally {
+      for (const item of wanted) setApproved(scanId, item, false)
     }
-    for (const p of chosen) operations.approveItem(scanId, p, true)
-    const approved = operations.getApproved(scanId).filter(item => chosen.has(item.path))
-    const taken = new Set(approved.map(item => item.path))
-    const { results, batchId } = await operations.executeProposals({ scanId, approved })
-    // One that was set aside cannot be approved, and is not passed over in silence.
-    const left = wanted.filter(item => !taken.has(item.path)).map(item => ({
-      from: item.path, to: item.proposedPath ?? null, status: 'error', reason: 'it could not be approved',
-    }))
-    return { results: [...results, ...left], batchId }
   }
 
   // moves.log is a file like any other, and can name anywhere.
   async function undo(libraryId, batchId) {
     const library = libraryIn(libraryId)
+    // First, because it settles what the log missed: this batch may be in that.
+    const batches = operations.listHistory(library.id)
     const plan = operations.planUndo(library.id, batchId)
-    if (plan.length === 0) throw new Error('There is nothing to undo in that batch.')
+    if (plan.length === 0) {
+      // The batches there are, for whoever never heard of one: the process that was
+      // moving it may have died before it could answer.
+      const undoable = batches
+        .filter(batch => batch.undoable && /^[\w-]{1,60}$/.test(batch.batchId)).slice(0, 5).map(batch => batch.batchId)
+      throw new Error(['There is nothing to undo in that batch.',
+        ...(undoable.length > 0 ? [`These have something, the newest first: ${undoable.join(', ')}.`] : [])].join(' '))
+    }
     for (const { entry } of plan.flatMap(item => item.files)) {
       assertHeld(entry.to, 'a file to put back')
       assertHeld(entry.from, 'the place to put it')
     }
-    return operations.undoBatch(library.id, batchId)
+    const results = await operations.undoBatch(library.id, batchId)
+    // One that was not put back may have been taken further since, and then nobody here
+    // knows where it is.
+    return results.map(result => ({ ...result, there: fs.existsSync(result.entry.to) }))
   }
 
-  return Object.freeze({ libraries: sandbox.libraries, addLibrary, assertScannable, move, undo })
+  // What the app does when it starts: a batch or an undo that a process died in the
+  // middle of is settled from what is on the disk. Only where the library is still in
+  // the sandbox, and so is everything its log would have looked at. Nobody but an agent
+  // approves anything in a sandbox, and only for one call, so what is still approved is
+  // left over from one that was cut short.
+  async function settleInterrupted() {
+    assertOpen()
+    await operations.checkAllInterrupted(({ id }) => {
+      try {
+        return !!libraryIn(id)
+      } catch (err) {
+        console.error(`[moves] library ${id} was not checked for moves that were cut short: ${err.message}`)
+        return false
+      }
+    })
+    for (const { id } of operations.listLibraries()) {
+      const { scanId } = operations.getScan(id) ?? {}
+      if (scanId == null) continue
+      for (const { path: p } of operations.getApproved(scanId)) operations.approveItem(scanId, p, false)
+    }
+  }
+
+  return vouchFor(
+    Object.freeze({ libraries: sandbox.libraries, addLibrary, assertScannable, move, undo, settleInterrupted }),
+    { operations, toolsFor: sandboxTools }
+  )
 }
 
 module.exports = { createSandboxMoves }

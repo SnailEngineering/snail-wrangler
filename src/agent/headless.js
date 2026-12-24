@@ -58,7 +58,7 @@ function options() {
   }
 }
 
-function start() {
+async function start() {
   const { dir, offline, keep } = options()
   if (offline) http.setOffline(true)
   // Everything here is for an agent, scans included. What is in the cache of a kept
@@ -90,7 +90,11 @@ function start() {
   // An empty host: with no `saveFile`, nothing can be written past the sandbox.
   const events = createEvents()
   const operations = createOperations({ db: sandbox.db, work: createDiskWork(), host: {}, events })
-  const server = createAgentServer({ operations, events, sandboxMoves: createSandboxMoves(operations, sandbox) })
+  const sandboxMoves = createSandboxMoves(operations, sandbox)
+  // Nor is anything moving. Waited for, since what is on the disk may not be what a
+  // batch that was cut off left in the database. A client's first words keep.
+  await sandboxMoves.settleInterrupted()
+  const server = createAgentServer({ operations, events, sandboxMoves })
   server.connect({
     input: process.stdin,
     output: process.stdout,
@@ -103,9 +107,7 @@ function start() {
   console.error(`Sandbox: ${sandbox.dir}`)
 }
 
-try {
-  start()
-} catch (err) {
+start().catch(err => {
   console.error(err.message)
   process.exit(1)
-}
+})

@@ -422,8 +422,26 @@ test('move file: one that cannot be put back after a failure is logged as moved'
     if (++renames > 1) throw new Error('the share went away')
     real(a, b)
   })
-  assert.equal((await executor.moveFile(p, root, batchId, ALLOWED)).status, 'error')
+  const result = await executor.moveFile(p, root, batchId, ALLOWED)
   t.mock.restoreAll()
+  assert.equal(result.status, 'error')
   assert.deepEqual(executor.readLog(root).map(e => [path.basename(e.from), e.status]),
     [['h.mkv', 'moved'], ['h.srt', 'failed']])
+  // What the window shows for it: not that it is where it was.
+  assert.equal(result.reason, 'the share went away; its files are not all in one place now: h.mkv was moved and could not be put back')
+  assert.deepEqual(result.stranded, [{ from: p.path, to: p.proposedPath }])
+})
+
+test('move file: one that failed and was put back is reported as it always was', async t => {
+  const root = fixture(['h.mkv', 'h.srt'])
+  const p = { kind: 'file', path: here(root, 'h.mkv'), proposedPath: here(root, 'H', 'H.mkv'), sidecars: ['h.srt'] }
+  const real = fs.renameSync
+  let renames = 0
+  t.mock.method(fs, 'renameSync', (a, b) => {
+    if (++renames === 2) throw new Error('busy')
+    real(a, b)
+  })
+  const result = await executor.moveFile(p, root, executor.planBatch(root, [p]), ALLOWED)
+  t.mock.restoreAll()
+  assert.deepEqual(result, { from: p.path, to: p.proposedPath, status: 'error', reason: 'busy' })
 })

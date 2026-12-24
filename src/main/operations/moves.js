@@ -31,6 +31,9 @@ function moveOperations(app) {
   const companionNames = (primary, paths) =>
     paths?.filter(p => p !== primary).map(p => path.basename(p)).sort()
 
+  // Whether the item itself is at its destination, however the move came out.
+  const landed = r => r.status === 'moved' || !!r.stranded?.some(m => m.from === r.from)
+
   // Which row an undo is about. moves.log spells a path as it was when the
   // move ran, and a folder above it may have been re-cased since, taking the
   // row with it. Only a row with nothing else at its path can be that one: on a
@@ -163,7 +166,10 @@ function moveOperations(app) {
       // First, while every row still has the path it was approved under.
       itemsRepo.setApproved(db, scanId, toRelative(libraryPath, unmoved.map(p => p.path)))
       for (const result of results) {
-        if (result.status !== 'moved') continue
+        if (!landed(result)) continue
+        // One that failed and could not be put back is followed too, with whichever of
+        // its companions went along.
+        const files = result.stranded ?? result.files
         itemsRepo.relocate(
           db, scanId,
           path.relative(libraryPath, result.from),
@@ -171,7 +177,8 @@ function moveOperations(app) {
           {
             name: path.basename(result.to),
             // Only a file move reports the files it renamed.
-            sidecars: companionNames(result.to, result.files?.map(m => m.to)),
+            sidecars: companionNames(result.to, files?.map(m => m.to)),
+            issues: result.stranded ? [itemsRepo.STALE] : [],
           }
         )
       }
@@ -182,7 +189,7 @@ function moveOperations(app) {
       movesRepo.settle(db, batchId, results.map(r => ({
         fromRel: path.relative(libraryPath, r.from),
         toRel: r.to ? path.relative(libraryPath, r.to) : null,
-        status: r.status === 'error' ? 'failed' : r.status,
+        status: landed(r) ? 'moved' : r.status === 'error' ? 'failed' : r.status,
         reason: r.reason ?? null,
       })))
     }
@@ -316,8 +323,11 @@ function moveOperations(app) {
   //
   // The disk is looked at first, while the app can be used. Everything is asked
   // again after that, and what was seen is only believed if nothing has moved.
-  function checkAllInterrupted() {
+  //
+  // `mayLook` is for a sandbox, which looks at no library that leads out of it.
+  function checkAllInterrupted(mayLook = () => true) {
     return Promise.all(session.listLibraries(db).map(async ({ id, rootPath }) => {
+      if (!mayLook({ id, rootPath })) return
       try { await fs.promises.access(executor.moveLogPath(rootPath)) } catch { return }
       const current = () => {
         const library = session.libraryOr(db, id)
