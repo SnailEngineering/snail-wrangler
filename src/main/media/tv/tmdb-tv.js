@@ -1,7 +1,7 @@
 const path = require('path')
 const { getJson, rateLimiter } = require('../../http')
 const { similarity, sharesPrefix, round } = require('../../match')
-const { render } = require('../../templates')
+const { render, parse, TemplateError } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 
 const BASE_URL = 'https://api.themoviedb.org/3'
@@ -182,14 +182,17 @@ function episodeRange(metadata, pad = 2) {
   return numbers.map((n, i) => (i === 0 ? `E${at(n)}` : `-E${at(n)}`)).join('')
 }
 
+// How a file is referred to in one token — "S01E03", or "S01E01-E02" for one
+// holding two. The review card shows it beside the title, where a season and an
+// episode as separate fields would read as two numbers.
+const slugFor = (season, episode, episodes) =>
+  (season == null || episode == null ? '' : `S${pad2(season)}${episodeRange({ episode, episodes })}`)
+
 function normalize(show, placed, episode, item) {
   const episodes = item.episodes?.length > 1 ? item.episodes : [placed.episode]
   return {
     episodeId: `${show.showId}-s${placed.season}e${placed.episode}`,
-    // How this file is referred to in one token — "S01E03", or "S01E01-E02"
-    // for a file holding two. The review card shows it beside the title, where
-    // a season and an episode as separate fields would read as two numbers.
-    slug: `S${pad2(placed.season)}${episodeRange({ episode: placed.episode, episodes })}`,
+    slug: slugFor(placed.season, placed.episode, episodes),
     showId: show.showId,
     showName: show.showName,
     originalName: show.originalName ?? null,
@@ -315,6 +318,11 @@ function scoreConfidence(item, metadata, matchScore) {
 
 function buildProposal(item, metadata, libraryRoot, options = {}) {
   const pattern = options.pattern || DEFAULT_PATTERN
+  // Neither is guessed at, and a name made without one would be some other episode's.
+  const needed = new Set(parse(pattern).flat().map(node => node.name))
+  if (['season', 'episode'].some(id => needed.has(id) && metadata[id] == null)) {
+    throw new TemplateError('It takes both a season and an episode number to say where this goes.')
+  }
   const segments = render(pattern, layoutValues(metadata, options), { tokens: TOKENS })
 
   // The last segment is the episode's name; the file keeps its own extension.
@@ -333,7 +341,7 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
 }
 
 module.exports = {
-  fetchMetadata, buildProposal, layoutValues, episodeRange,
+  fetchMetadata, buildProposal, layoutValues, episodeRange, slugFor,
   normalizeShow, normalizeEpisodes, findShow, seasonEpisodes, fromAbsolute,
   scoreShow, searchTitleMulti, fetchOneById, refresh,
   MIN_AUTO_MATCH_SCORE, IMAGE_BASE, NO_KEY,

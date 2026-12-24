@@ -307,7 +307,7 @@ function describeType(type) {
   if (!type) return null
   const {
     id, label, kind, service, status, unit, metric, icon, settings, roles, names,
-    capabilities, idLabel, idField, templates, tokens, card, editFields, searchWith, dupeFields, dupeId, dupeSplit, dupeNote, searchHint, notForAgents,
+    capabilities, idLabel, idField, templates, tokens, card, editFields, record, searchFrom, searchWith, dupeFields, dupeId, dupeSplit, dupeNote, searchHint, notForAgents,
   } = type
   return {
     id, label, kind, service, status, unit, metric, icon, settings, idLabel, idField,
@@ -318,6 +318,10 @@ function describeType(type) {
     // without ever having been told what a film is.
     card: card ?? null,
     editFields: editFields ?? [],
+    // What one of its provider's records is known by, and what is taken from it
+    // beside the fields of the form.
+    record: record ?? null,
+    searchFrom: searchFrom ?? null,
     searchWith: searchWith ?? null,
     dupeFields: dupeFields ?? [],
     dupeId: dupeId ?? idField ?? null,

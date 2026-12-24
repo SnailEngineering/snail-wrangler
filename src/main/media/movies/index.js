@@ -9,6 +9,7 @@ const { FILTERS } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { compact } = require('../../match')
+const { editOf } = require('../edit')
 
 // The movie media type. Everything TMDB-shaped lives in this directory; the
 // core asks through this object and never reaches past it.
@@ -62,22 +63,28 @@ const movies = {
     byline: 'directors.0',
   },
 
+  // `known` is where the scan has a field nothing else says: read off the name.
   editFields: [
-    { id: 'title', label: 'Title', required: true },
+    { id: 'title', label: 'Title', required: true, known: 'nameTitle' },
     {
-      id: 'year', label: 'Year', placeholder: '(none)',
+      id: 'year', label: 'Year', placeholder: '(none)', known: 'year',
       pattern: '^\\d{4}$', patternHelp: 'Four digits, e.g. 2010',
     },
-    { id: 'edition', label: 'Edition', placeholder: "(none) e.g. Director's Cut" },
+    // The folder's own, which no record can supply: TMDB has one for every cut.
+    { id: 'edition', label: 'Edition', ofItem: true, known: 'edition', placeholder: "(none) e.g. Director's Cut" },
     {
-      id: 'imdbId', label: 'IMDb ID', placeholder: '(none)',
+      // A search result leaves it out, whether or not there is one.
+      id: 'imdbId', label: 'IMDb ID', placeholder: '(none)', known: 'imdbId', sparse: true,
       pattern: '^tt\\d{6,10}$', patternHelp: 'Looks like tt1375666',
     },
     {
-      id: 'tmdbId', label: 'TMDB ID', placeholder: '(none)',
+      id: 'tmdbId', label: 'TMDB ID', placeholder: '(none)', known: 'tmdbId',
       pattern: '^\\d+$', patternHelp: 'Numbers only, e.g. 27205',
     },
   ],
+  // What a picked record is known by, and what comes with it beside the form.
+  record: { id: 'tmdbId', facts: ['originalTitle', 'directors', 'coverUrl', 'releaseDate'] },
+  searchFrom: 'title',
   searchWith: 'year',
 
   // Title *and* year: a title alone would call a remake a duplicate of its
@@ -162,7 +169,7 @@ const movies = {
     const current = parseMovieFolder(item.folderName).title
     const accepted = [metadata.title, metadata.originalTitle]
       .filter(Boolean).some(t => compact(t) === compact(current))
-    return accepted ? build({ keepTitle: current }) : first
+    return accepted ? { ...build({ keepTitle: current }), keptTitle: current } : first
   },
 
   // What the edit drawer's fields mean, laid over what the item already has.
@@ -171,25 +178,27 @@ const movies = {
   // on the merged record for the layout to read.
   mergeOverrides(item, overrides = {}) {
     const current = item.metadata ?? {}
-    const blank = value => (value === '' ? null : value)
+    const { value, facts } = editOf(movies, item, overrides)
+    const tmdbId = value('tmdbId')
+    const { directors, ...rest } = facts(tmdbId)
     return {
-      tmdbId: blank(overrides.tmdbId ?? current.tmdbId ?? null),
-      imdbId: blank(overrides.imdbId ?? current.imdbId ?? null),
-      title: overrides.title ?? current.title ?? parseMovieFolder(item.folderName).title,
-      originalTitle: current.originalTitle ?? null,
-      year: overrides.year !== undefined ? blank(overrides.year) : (current.year ?? null),
-      edition: overrides.edition !== undefined ? blank(overrides.edition) : (current.edition ?? item.edition ?? null),
-      directors: current.directors ?? [],
-      coverUrl: overrides.coverUrl ?? current.coverUrl ?? null,
-      releaseDate: current.releaseDate ?? null,
+      ...current,
+      ...rest,
+      directors: directors ?? [],
+      tmdbId,
+      imdbId: value('imdbId'),
+      title: value('title') ?? '',
+      year: value('year'),
+      edition: value('edition'),
       source: current.source ?? 'tmdb',
     }
   },
 
   // A hand-entered match is an explicit instruction, so no title is kept back
-  // from it.
+  // from it. One nobody touched stays as the folder had it: `keptTitle`, from
+  // `propose`.
   rebuild(item, metadata, root, { pattern } = {}) {
-    const proposal = tmdb.buildProposal(item, metadata, root, { pattern })
+    const proposal = tmdb.buildProposal(item, metadata, root, { pattern, keepTitle: metadata.keptTitle })
     const proposedRelativePath = path.relative(root, proposal.proposedPath)
     return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, movies) }
   },

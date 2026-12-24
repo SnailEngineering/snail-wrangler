@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { valueAt, fieldsFrom, validate } from '../../shared/fields.mjs'
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { valueAt, startOf, editFrom, pickedFrom, validate } from '../../shared/fields.mjs'
 
 // Override an item's metadata by hand, or by picking a different match from the
 // provider. Typing only ever previews — nothing is written until Apply — so
@@ -9,9 +9,9 @@ import { valueAt, fieldsFrom, validate } from '../../shared/fields.mjs'
 // Which fields the form has is the media type's answer, down to what a valid
 // one looks like: a book is edited by author, series and ASIN, a film by year,
 // edition and IMDb id. Nothing here names any of them.
-
-const initialFields = (item, editFields) =>
-  fieldsFrom(item.metadata ?? {}, editFields, item.folderName)
+//
+// What is sent, to preview and to apply alike, is what was changed and nothing
+// else: see `editFrom`.
 
 // A pasted provider URL ends in the id's own path segment
 // (.../Honourbound-Audiobook/B01HIRMCAI) and a pasted bare id is just that
@@ -34,15 +34,18 @@ const GONE = 'This item is not in the current scan any more. Re-scan, then try a
 
 export default function EditDrawer({ item, type, libraryId, scanId, onClose, onApplied }) {
   const editFields = type?.editFields ?? []
-  const [fields, setFields] = useState(() => initialFields(item, editFields))
-  const [baseline] = useState(() => initialFields(item, editFields))
+  const [start] = useState(() => startOf(item, editFields))
+  const [fields, setFields] = useState(start)
+  // What was taken from a search result, if one was picked.
+  const [picked, setPicked] = useState(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchResults, setSearchResults] = useState(null)
   const [searchError, setSearchError] = useState(null)
 
-  const [preview, setPreview] = useState(item.proposedPath ?? item.path)
+  const unchanged = item.proposedPath ?? item.path
+  const [preview, setPreview] = useState(unchanged)
   const [previewing, setPreviewing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [previewError, setPreviewError] = useState(null)
@@ -60,9 +63,10 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
     return detail ? `${pill} ${card.pillDetail.prefix ?? ''}${detail}` : String(pill)
   }
 
-  const errors = validate(fields, editFields)
+  const errors = validate(fields, editFields, start)
   const hasErrors = Object.keys(errors).length > 0
-  const dirty = Object.keys(fields).some(k => fields[k] !== baseline[k])
+  const edit = useMemo(() => editFrom(start, fields, picked), [start, fields, picked])
+  const dirty = Object.keys(edit).length > 0
 
   function set(key, value) {
     setFields(f => ({ ...f, [key]: value }))
@@ -77,11 +81,16 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   // leaves the saved proposal exactly as it was.
   useEffect(() => {
     if (hasErrors) return
+    if (!dirty) {
+      setPreview(unchanged)
+      setPreviewError(null)
+      return
+    }
     let cancelled = false
     const t = setTimeout(async () => {
       setPreviewing(true)
       try {
-        const result = await window.electron.previewProposal(scanId, item.path, fields)
+        const result = await window.electron.previewProposal(scanId, item.path, edit)
         if (cancelled) return
         // No answer is an item the scan no longer holds. The destination
         // already on show must not stand as though it were this one's.
@@ -94,7 +103,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
       }
     }, 250)
     return () => { cancelled = true; clearTimeout(t); setPreviewing(false) }
-  }, [item.path, fields, hasErrors])
+  }, [item.path, unchanged, edit, dirty, hasErrors])
 
   useEffect(() => {
     function onKey(e) {
@@ -111,6 +120,8 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   // right one themselves. Detection needs no network call: the id field's own
   // `pattern` (already sent for its own validation) says what one looks like.
   const idPattern = editFields.find(f => f.id === type?.idField)?.pattern
+
+  const searchFrom = fields[type?.searchFrom] ?? ''
 
   async function runSearch() {
     // Enter in the box gets here too, whatever the button says.
@@ -141,9 +152,9 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
       return
     }
 
-    const q = raw || fields.title
-    // What narrows the search beside the title is the type's — an author for a
-    // book, a year for a film.
+    const q = raw || searchFrom
+    // What it starts from is the type's: a show or an album, where the item is part
+    // of one. So is what narrows it — an author for a book, a year for a film.
     const narrow = type?.searchWith ? (fields[type.searchWith] || null) : null
     const res = await window.electron.searchMetadata(libraryId, q, narrow)
     setSearchError(res.error)
@@ -151,7 +162,9 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   }
 
   function pickResult(r) {
-    setFields(fieldsFrom(r, editFields))
+    const taken = pickedFrom(r, item, type)
+    setPicked(taken)
+    setFields(f => ({ ...f, ...taken.fields }))
   }
 
   async function handleApply() {
@@ -159,7 +172,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
     setSaving(true)
     setSaveError(null)
     try {
-      const updated = await window.electron.rebuildProposal(scanId, item.path, fields)
+      const updated = await window.electron.rebuildProposal(scanId, item.path, edit)
       if (!updated) throw new Error(GONE)
       onApplied?.(updated)
       onClose()
@@ -198,8 +211,8 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
               onChange={e => setSearchQuery(e.target.value)}
               placeholder={
                 idPattern
-                  ? `Search, or paste a link / ${type.idLabel}… (default: "${fields.title}")`
-                  : `Search… (default: "${fields.title}")`
+                  ? `Search, or paste a link / ${type.idLabel}… (default: "${searchFrom}")`
+                  : `Search… (default: "${searchFrom}")`
               }
               onKeyDown={e => e.key === 'Enter' && runSearch()}
             />

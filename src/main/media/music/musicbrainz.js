@@ -2,7 +2,7 @@ const path = require('path')
 const { getJson, rateLimiter } = require('../../http')
 const { similarity, sharesPrefix, round } = require('../../match')
 const { render } = require('../../templates')
-const { complete: tagsComplete, identifiesAlbum } = require('./tags')
+const { complete: tagsComplete, identifiesAlbum, empty: noTags } = require('./tags')
 const { titleAgrees, placeDisagrees, sameTitle, ownTitle } = require('./title')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 
@@ -415,7 +415,12 @@ async function fetchOneById(id) {
 
 // --- the proposal ---------------------------------------------------------
 
+// The number a track is filed under. One cleared by hand is none, whatever the file
+// says; one that is merely missing is the file's.
+const numberOf = (metadata, item) => metadata.track ?? (metadata.unnumbered ? null : item?.track) ?? null
+
 function layoutValues(metadata, item, { keepTitle } = {}) {
+  const track = numberOf(metadata, item)
   return {
     albumArtist: metadata.albumArtist ?? null,
     artist: metadata.artist ?? metadata.albumArtist ?? null,
@@ -423,9 +428,10 @@ function layoutValues(metadata, item, { keepTitle } = {}) {
     year: metadata.year ?? null,
     edition: metadata.edition ?? null,
     // Written only where the record has more than one, which is what keeps a
-    // single-disc album's tracks from all being called "1-01".
-    disc: (metadata.discTotal ?? 1) > 1 ? (metadata.disc ?? 1) : null,
-    track: metadata.track ?? item?.track ?? null,
+    // single-disc album's tracks from all being called "1-01". By itself it would
+    // be read as the track's number.
+    disc: track != null && (metadata.discTotal ?? 1) > 1 ? (metadata.disc ?? 1) : null,
+    track,
     title: keepTitle || metadata.title || null,
   }
 }
@@ -435,6 +441,8 @@ function layoutValues(metadata, item, { keepTitle } = {}) {
 const ASSUMED_DISC = 0.6
 // A match called something other than the file is: another song, for all anyone knows.
 const OTHER_TITLE = 0.4
+// Placed by its folders alone, or with no number to place it by.
+const PATH_ALONE = 0.5
 
 // This is where a match is kept from being safe. `NOT_SAFE` in filters.js does the
 // same for one stored by a version that did not.
@@ -452,6 +460,7 @@ function scoreConfidence(item, metadata, matchScore) {
 
 function howSure(item, metadata, matchScore) {
   // The tags said all of it and they were written by whatever ripped the disc.
+  if (metadata.source === 'tags' && (noTags(item.tags) || numberOf(metadata, item) == null)) return PATH_ALONE
   if (metadata.source === 'tags' && item.tags?.releaseId) return 1
   if (metadata.source === 'tags') return 0.9
   if (typeof matchScore === 'number' && matchScore > 0) return Math.max(0, Math.min(1, matchScore))

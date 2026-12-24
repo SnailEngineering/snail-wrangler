@@ -1,6 +1,8 @@
 const session = require('../session')
 const mediaTypes = require('../media')
 const itemsRepo = require('../db/repo/items')
+const { TemplateError } = require('../templates')
+const { noted, editedConfidence } = require('../media/edit')
 
 // The edit drawer: searching a provider, and proposing an item again.
 function editOperations(app) {
@@ -29,10 +31,25 @@ function editOperations(app) {
     return type.fetchById(id, options)
   }
 
+  // The title an item's name has and its proposal keeps, though the provider words
+  // it otherwise. An edit of something else keeps it too, and says so in what is
+  // stored, since the next one and a rescan go by that.
+  function keptTitle(type, item, root, pattern) {
+    if (item.edited || !item.metadata) return item.metadata?.keptTitle ?? null
+    try {
+      return type.propose(item, item.metadata, root, { pattern }).keptTitle ?? null
+    } catch (err) {
+      // Nowhere to go as it is, which may be what the edit is for.
+      if (err instanceof TemplateError) return null
+      throw err
+    }
+  }
+
   // Apply the edit drawer's overrides on top of an item's existing metadata and
-  // work out where it would land. Pure: no write, so it is safe to call on
-  // every keystroke for the live preview.
-  function computeOverride(scanId, itemPath, overrides) {
+  // work out where it would land. `overrides` is what was changed and nothing
+  // else: an empty text clears a field, and one left out stays as it is. Pure: no
+  // write, so it is safe to call on every keystroke for the live preview.
+  function computeOverride(scanId, itemPath, overrides = {}) {
     const library = libraryOfScan(scanId)
     const type = typeFor(library)
     const root = library.rootPath
@@ -43,10 +60,14 @@ function editOperations(app) {
     if (!row) return null
 
     const item = session.toItem(root, row, type)
-    const merged = type.mergeOverrides(item, overrides)
     const pattern = mediaTypes.patternFor(type, library.layout)
+    const merged = noted(type, item, overrides, type.mergeOverrides(item, overrides), {
+      keptTitle: overrides.title === undefined ? keptTitle(type, item, root, pattern) : null,
+      safe: itemsRepo.SAFE_CONFIDENCE,
+    })
     const { proposal, proposedRelativePath, diff } = type.rebuild(item, merged, root, { pattern })
-    return { root, type, item, merged, rebuilt: proposal, diff, proposedRelativePath }
+    const rebuilt = { ...proposal, confidence: editedConfidence(merged, proposal.confidence) }
+    return { root, type, item, merged, rebuilt, diff, proposedRelativePath }
   }
 
   // Preview only — deliberately does not write. The drawer used to reach for

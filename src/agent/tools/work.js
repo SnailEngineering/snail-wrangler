@@ -2,7 +2,7 @@ const path = require('path')
 const { fitting } = require('../shape')
 const { resolveItem, referenceTo, CHANGED } = require('../refs')
 const { relativeWithin } = require('../../main/paths')
-const { fieldsFrom, validate } = require('../../shared/fields.mjs')
+const { startOf, changedFrom, editFrom, pickedFrom, validate } = require('../../shared/fields.mjs')
 const { LIST_ROOM, LIBRARY_ID, ITEM, closed, libraryIn, shown, fixedBy, matchOf, fieldsOf } = require('./common')
 
 // Working on a library without changing anything in it: scanning it, asking its
@@ -140,13 +140,13 @@ function workTools(operations, { progress, limits, assertScannable }) {
     if (pattern && !new RegExp(pattern, 'i').test(id)) throw new Error(`That is not an id this provider has. ${patternHelp ?? ''}`.trim())
     const { metadata } = await lookUp(type, () => operations.fetchMetadataById({ libraryId, id }))
     if (!metadata) throw new Error('The provider has nothing with that id.')
-    return { metadata, overrides: fieldsFrom(metadata, stated(type)) }
+    return metadata
   }
 
   const previewCorrection = {
     name: 'preview_correction',
     title: 'Preview a correction',
-    description: 'Where an item would go if it were something else: either with some of its fields changed, or as the provider\'s record with an id search_provider gave. Nothing is stored, and the item stays as it is. proposed_path is null when it would stay where it is; proposed_now is where it is to go without the correction. changes are the fields that would be different.',
+    description: 'Where an item would go if it were something else: either with some of its fields changed, or as the provider\'s record with an id search_provider gave. What is not given stays as it is, and so does what a record cannot say, such as which track of an album this is. Nothing is stored, and the item stays as it is. proposed_path is null when it would stay where it is; proposed_now is where it is to go without the correction. changes are the fields that would be different.',
     inputSchema: closed({
       item: ITEM,
       fields: {
@@ -161,18 +161,21 @@ function workTools(operations, { progress, limits, assertScannable }) {
       if ((fields == null) === (id == null)) throw new Error('Give either fields or provider_id.')
       const { scan: { libraryId } } = resolveItem(operations, reference)
       const type = operations.getMediaType(libraryId)
-      const { metadata = null, overrides } = fields ? { overrides: given(type, fields) } : await fetched(type, libraryId, id)
+      const typed = fields ? given(type, fields) : {}
+      const metadata = fields ? null : await fetched(type, libraryId, id)
 
       // Again, since the provider may have taken its time.
       const { scan, item } = resolveItem(operations, reference)
-      const now = fieldsFrom(item.metadata, type.editFields)
-      // Held to what the edit drawer would let through.
-      const wrong = validate({ ...fieldsFrom(item.metadata, type.editFields, item.folderName), ...overrides }, type.editFields)
+      // The edit the drawer would make of it, and held to what that would let through.
+      const now = startOf(item, type.editFields)
+      const picked = metadata && pickedFrom(metadata, item, type)
+      const after = { ...now, ...picked?.fields, ...typed }
+      const wrong = validate(after, type.editFields, now)
       const labels = new Map(type.editFields.map(field => [field.id, field.label]))
       const complaints = Object.entries(wrong).map(([field, why]) => `${labels.get(field)}: ${why}`)
       if (complaints.length > 0) throw new Error(`That cannot be used. ${complaints.join('. ')}.`)
 
-      const preview = operations.previewProposal({ scanId: scan.scanId, itemPath: item.path, overrides })
+      const preview = operations.previewProposal({ scanId: scan.scanId, itemPath: item.path, overrides: editFrom(now, after, picked) })
       if (!preview) throw new Error(CHANGED)
       return {
         item: referenceTo(scan, item),
@@ -181,7 +184,7 @@ function workTools(operations, { progress, limits, assertScannable }) {
         proposed_now: item.changed ? shape.text(item.proposedRelativePath) : null,
         confidence: shown(preview.confidence),
         would_fix: preview.changed ? fixedBy(preview.diff, type) : [],
-        changes: Object.entries(overrides).filter(([field, value]) => value !== now[field])
+        changes: Object.entries(changedFrom(now, after))
           .map(([field, value]) => ({ field, from: shape.value(now[field]), to: shape.value(value) })),
         record: metadata && recordOf(metadata, type, shape),
       }

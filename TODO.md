@@ -294,11 +294,19 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [ ] **An album with no titles in its tags and a hidden first track** is numbered one song out, and is safe.
       More files in the folder than on the record would show it
 
-- [ ] **The edit drawer changes what nobody edited.** *Verified,* four ways: picking a music search result puts
-      the album's name in the track title and blanks its disc and number; any edit to a film drops an
-      edition known only from its folder; any edit to a two-episode file makes it one episode; and on an
-      unidentified item every required field starts as the file's name, "Album artist" and "Show" included.
-      A blank season or episode also becomes 0
+- [x] **The edit drawer changed what nobody edited.** *Verified,* four ways: a picked music record's name went
+      into the track title and blanked its number; any edit dropped a film's edition known only from its folder,
+      and an episode pair's second half; and an unidentified item's fields all started as the file's name.
+      The drawer sends only what changed now, and typing makes nothing safe that was not
+- [ ] **An id typed over a safe match is not marked `unconfirmed`,** so once the item is moved and scanned again,
+      with that id in its name, it counts as sure though nobody looked it up
+- [ ] **An id cleared or changed and then typed back** leaves the item at 50% until its record is picked
+- [ ] **A harmless edit of a book or film matched by title, or of any episode, drops it to 40-60%:** the match
+      score is not used when an edited item is proposed again
+- [ ] **A track with no number is named with a dash in front,** `- Some Song.mp3`; and a layout that gives the disc
+      a folder of its own loses that folder with the number
+- [ ] **A pair of episodes the old drawer cut to one** cannot be put back in the drawer
+- [ ] Tests: typing another id over a picked record, `trackTotal` from one, a required field that began empty
 - [ ] **TMDB is not credited.** Its terms ask for its name and "This product uses the TMDB API but is not
       endorsed or certified by TMDB". Neither the app nor the README has it
 - [ ] **TMDB records can be kept too long.** Its terms allow six months. An entry is refreshed after 90 days,

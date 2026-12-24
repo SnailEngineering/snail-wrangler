@@ -26,8 +26,8 @@ function looksLikeItemFolder(entries, folderName = '') {
 // The fields this type reads off a folder name, so an item rebuilt from its
 // stored row carries what a fresh scan would have given it.
 function fieldsFromName(name) {
-  const { year, imdbId, tmdbId, edition } = parseMovieFolder(name)
-  return { year, imdbId, tmdbId, edition }
+  const { title, year, imdbId, tmdbId, edition } = parseMovieFolder(name)
+  return { nameTitle: title, year, imdbId, tmdbId, edition }
 }
 
 // One folder, one verdict.

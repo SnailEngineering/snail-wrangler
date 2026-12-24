@@ -16,7 +16,7 @@ const { createAgentServer } = require('../src/agent/server')
 const { createProgress } = require('../src/agent/progress')
 const { createLimits, IN_APP, NONE } = require('../src/agent/limits')
 const { clean, MAX_RESULT } = require('../src/agent/shape')
-const { fieldsFrom, validate } = require('../src/shared/fields.mjs')
+const { startOf, editFrom, validate } = require('../src/shared/fields.mjs')
 const { connect } = require('./support/mcp')
 const { withProvider } = require('./support/providers')
 const { id3 } = require('./support/scanned')
@@ -467,9 +467,31 @@ test('work: a release says which album a track is on, and not which track it is'
   }))
 })
 
+test('work: a correction is what the drawer would make of the same change', async t => {
+  const h = await working(t, { mediaType: 'movies', files: ["Un Film (1999) {edition-Director's Cut}/a.mkv"] })
+  const film = { tmdbId: '7', imdbId: 'tt0000007', title: 'A Film', originalTitle: 'Un Film', year: '1999', directors: [], coverUrl: null, source: 'tmdb' }
+  cacheRepo.forProvider(h.db, 'tmdb').setBySearch('Un Film', '1999', { metadata: film, matchScore: 1 })
+  await h.scan()
+  const [{ item }] = await h.items()
+  const { scanId } = h.operations.getScan(h.id)
+  const [stored] = h.operations.getPage(scanId, { filter: 'all', limit: 10 }).items
+  const { editFields } = h.operations.getMediaType(h.id)
+  const start = startOf(stored, editFields)
+  // What is as it was already is no change, however it is put.
+  for (const fields of [{ year: '2000' }, { year: '2000', title: ' A Film ', edition: "Director's Cut" }, { edition: '' }, { title: 'Mine' }]) {
+    const { proposed_path: proposed, changes } = await h.ask('preview_correction', { item, fields })
+    const overrides = editFrom(start, { ...start, ...fields })
+    const drawer = h.operations.previewProposal({ scanId, itemPath: stored.path, overrides })
+    assert.equal(proposed, drawer.proposedRelativePath)
+    assert.deepEqual(changes.map(change => change.field), Object.keys(overrides))
+  }
+  assert.equal((await h.ask('preview_correction', { item, fields: { year: '2000' } })).proposed_path, "Un Film (2000) {edition-Director's Cut}")
+  assert.deepEqual((await h.ask('preview_correction', { item, fields: { edition: '' } })).changes, [{ field: 'edition', from: "Director's Cut", to: null }])
+})
+
 test('work: the edit fields of a record, and what is wrong with them', () => {
   const fields = audiobooks.editFields
-  assert.deepEqual(fieldsFrom({ authors: ['A'], seriesPosition: 2 }, fields, 'Folder'), { author: 'A', title: 'Folder', seriesName: '', seriesPosition: '2', asin: '' })
+  assert.deepEqual(startOf({ metadata: { authors: ['A'], seriesPosition: 2 }, nameTitle: 'Folder' }, fields), { author: 'A', title: 'Folder', seriesName: '', seriesPosition: '2', asin: '' })
   assert.deepEqual(validate({ title: '', seriesPosition: 'x', asin: 'b003p2wo5e' }, fields), { title: 'Required', seriesPosition: 'Must be a number, e.g. 1 or 2.5' })
   assert.deepEqual(validate({ title: 'T', seriesPosition: '1' }, fields), { seriesName: 'Needed for a numbered item' })
 })

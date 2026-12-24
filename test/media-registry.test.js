@@ -140,6 +140,7 @@ test('media types: a ready type says what its edit drawer asks for', () => {
       }
     }
     assert.ok(type.editFields.some(f => f.required), `${type.id} has something it cannot do without`)
+    assert.ok(ids.has(type.searchFrom), `${type.id} searches from a field it actually has`)
     if (type.searchWith) {
       assert.ok(ids.has(type.searchWith), `${type.id} narrows a search by a field it actually has`)
     }

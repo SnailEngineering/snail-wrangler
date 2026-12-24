@@ -9,6 +9,7 @@ const { FILTERS, NOT_SAFE } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { compact } = require('../../match')
+const { editOf } = require('../edit')
 
 // The music media type.
 //
@@ -75,15 +76,17 @@ const music = {
   },
 
   // `ofItem` is what a record found by its id says nothing about: it has a track
-  // list, and which of them this file is stays as it was.
+  // list, and which of them this file is stays as it was. `known` is where the scan
+  // has a field for a track nothing was found for, and `orKnown` marks what is taken
+  // from there too when a record leaves it out, as it is in a scan.
   editFields: [
-    { id: 'albumArtist', label: 'Album artist', required: true },
-    { id: 'album', label: 'Album', required: true },
-    { id: 'year', label: 'Year', placeholder: '(none)', pattern: '^\\d{4}$', patternHelp: 'Four digits, e.g. 1969' },
-    { id: 'disc', label: 'Disc', ofItem: true, placeholder: '(single disc)', pattern: '^\\d{1,2}$', patternHelp: 'A number, e.g. 2' },
-    { id: 'track', label: 'Track', ofItem: true, pattern: '^\\d{1,3}$', patternHelp: 'A number, e.g. 1' },
-    { id: 'title', label: 'Track title', ofItem: true, placeholder: '(none)' },
-    { id: 'edition', label: 'Edition', placeholder: '(none)' },
+    { id: 'albumArtist', label: 'Album artist', required: true, known: 'album.albumArtist', orKnown: true },
+    { id: 'album', label: 'Album', required: true, known: 'album.album' },
+    { id: 'year', label: 'Year', known: 'album.year', orKnown: true, placeholder: '(none)', pattern: '^\\d{4}$', patternHelp: 'Four digits, e.g. 1969' },
+    { id: 'disc', label: 'Disc', ofItem: true, known: 'disc', placeholder: '(single disc)', pattern: '^\\d{1,2}$', patternHelp: 'A number, e.g. 2' },
+    { id: 'track', label: 'Track', ofItem: true, known: 'track', pattern: '^\\d{1,3}$', patternHelp: 'A number, e.g. 1' },
+    { id: 'title', label: 'Track title', ofItem: true, known: 'trackTitle', placeholder: '(none)' },
+    { id: 'edition', label: 'Edition', known: 'album.edition', orKnown: true, placeholder: '(none)' },
     {
       id: 'releaseId',
       label: 'MusicBrainz release ID',
@@ -92,7 +95,10 @@ const music = {
       patternHelp: 'A UUID, e.g. 1b022e01-4da6-387b-8658-8678046e4cef',
     },
   ],
+  // What a picked record is known by, and what comes with it beside the form.
+  record: { id: 'releaseId', facts: ['releaseGroupId', 'coverUrl', 'discTotal', 'trackTotal'] },
   // A record is searched for by its title, narrowed by who it is by.
+  searchFrom: 'album',
   searchWith: 'albumArtist',
 
   // Two tracks are the same track only if they are the same number of the same
@@ -199,7 +205,7 @@ const music = {
     if (!current || compact(current) !== compact(metadata.title)) return first
     // Kept, then, only when that leaves nothing to rename.
     const kept = build({ keepTitle: current })
-    return first.diff.trackTitle || !kept.diff.name ? kept : first
+    return first.diff.trackTitle || !kept.diff.name ? { ...kept, keptTitle: current } : first
   },
 
   stillHolds: musicbrainz.stillHolds,
@@ -214,49 +220,55 @@ const music = {
 
   mergeOverrides(item, overrides = {}) {
     const current = item.metadata ?? {}
-    const album = item.album ?? {}
-    const blank = value => (value === '' ? null : value)
-    const asNumber = value => {
-      const n = Number(value)
+    const { given, value, taken, facts } = editOf(music, item, overrides)
+    const asNumber = text => {
+      const n = Number(text)
       return Number.isInteger(n) && n > 0 ? n : null
     }
 
-    const disc = overrides.disc !== undefined
-      ? asNumber(overrides.disc)
-      : (current.disc ?? item.disc ?? null)
-    const track = overrides.track !== undefined
-      ? asNumber(overrides.track)
-      : (current.track ?? item.track ?? null)
-    const releaseId = overrides.releaseId !== undefined
-      ? blank(overrides.releaseId)
-      : (current.releaseId ?? null)
+    const disc = value('disc', asNumber)
+    const track = value('track', asNumber)
+    const releaseId = value('releaseId')
+    const { releaseGroupId, coverUrl } = facts(releaseId)
+    const record = taken(releaseId)
 
-    const discTotal = disc != null && disc > 1 ? Math.max(disc, current.discTotal ?? 1) : (current.discTotal ?? 1)
+    // How many discs the record has, which decides whether a name says which. Only
+    // of a track whose disc is known: the rest would all be named for the first.
+    // Naming a disc by hand says there are that many, and clearing it that there is one.
+    const counted = (disc != null ? record?.discTotal : null) ?? current.discTotal ?? (disc != null ? item.album?.discTotal : null) ?? 1
+    const discTotal = given('disc') && disc == null ? 1 : Math.max(disc ?? 1, counted)
 
+    const { discAssumed, titleElsewhere, unnumbered, ...kept } = current
     return music.withOwnId({
+      ...kept,
+      // Still only assumed, until somebody says.
+      ...(discAssumed && !given('disc') ? { discAssumed } : {}),
+      ...(titleElsewhere && !['title', 'track', 'disc', 'releaseId'].some(given) ? { titleElsewhere } : {}),
+      // Cleared on purpose. Without this the number the file has is used: earlier
+      // versions stored none for tracks whose number nobody had touched.
+      ...((given('track') ? track == null : unnumbered) ? { unnumbered: true } : {}),
       trackId: null,
       slug: musicbrainz.slugFor(disc, discTotal, track),
       releaseId,
-      releaseGroupId: current.releaseGroupId ?? null,
-      albumArtist: overrides.albumArtist ?? current.albumArtist ?? album.albumArtist ?? '',
-      album: overrides.album ?? current.album ?? album.album ?? '',
-      year: overrides.year !== undefined ? blank(overrides.year) : (current.year ?? album.year ?? null),
-      edition: overrides.edition !== undefined ? blank(overrides.edition) : (current.edition ?? null),
+      releaseGroupId,
+      albumArtist: value('albumArtist') ?? '',
+      album: value('album') ?? '',
+      year: value('year'),
+      edition: value('edition'),
       disc,
-      // Naming a disc by hand says the record has more than one, so the layout
-      // writes it into every track's name.
       discTotal,
       track,
-      trackTotal: current.trackTotal ?? null,
-      title: overrides.title !== undefined ? (overrides.title || '') : (current.title ?? item.trackTitle ?? ''),
+      trackTotal: record?.trackTotal ?? current.trackTotal ?? null,
+      title: value('title') ?? '',
       artist: current.artist ?? null,
-      coverUrl: current.coverUrl ?? musicbrainz.coverFor(releaseId),
+      coverUrl: coverUrl ?? musicbrainz.coverFor(releaseId),
       source: current.source ?? 'tags',
     })
   },
 
+  // A title nobody touched stays as the file had it: `keptTitle`, from `propose`.
   rebuild(item, metadata, root, { pattern } = {}) {
-    const proposal = musicbrainz.buildProposal(item, metadata, root, { pattern })
+    const proposal = musicbrainz.buildProposal(item, metadata, root, { pattern, keepTitle: metadata.keptTitle })
     const proposedRelativePath = path.relative(root, proposal.proposedPath)
     return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, music) }
   },

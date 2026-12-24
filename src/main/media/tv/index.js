@@ -9,6 +9,7 @@ const { FILTERS } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { compact } = require('../../match')
+const { editOf } = require('../edit')
 
 // The television media type. An episode is a *file*: the show and season
 // folders above it are containers whose names an episode's own move corrects,
@@ -59,13 +60,20 @@ const tv = {
     byline: 'showName',
   },
 
+  // `ofItem` is what a record cannot supply: it is of a show, and which of its
+  // episodes this file is stays as it was. `known` is where the scan has a field
+  // for an episode nothing was found for.
   editFields: [
-    { id: 'showName', label: 'Show', required: true },
-    { id: 'season', label: 'Season', pattern: '^\\d{1,4}$', patternHelp: 'A number — 0 is specials' },
-    { id: 'episode', label: 'Episode', pattern: '^\\d{1,4}$', patternHelp: 'A number, e.g. 1' },
-    { id: 'title', label: 'Episode title', placeholder: '(none)' },
+    { id: 'showName', label: 'Show', required: true, known: 'show' },
+    { id: 'season', label: 'Season', ofItem: true, known: 'season', pattern: '^\\d{1,4}$', patternHelp: 'A number — 0 is specials' },
+    { id: 'episode', label: 'Episode', ofItem: true, known: 'episodes.0', pattern: '^\\d{1,4}$', patternHelp: 'A number, e.g. 1' },
+    { id: 'title', label: 'Episode title', ofItem: true, known: 'episodeTitle', placeholder: '(none)' },
     { id: 'showId', label: 'TMDB show ID', placeholder: '(none)', pattern: '^\\d+$', patternHelp: 'Numbers only, e.g. 136315' },
   ],
+  // What a picked record is known by, and what comes with it beside the form.
+  record: { id: 'showId', facts: ['originalName', 'showYear', 'coverUrl'] },
+  // A show is what is searched for, and never one of its episodes.
+  searchFrom: 'showName',
   searchWith: null,
 
   // Two episodes of one show in the same season are the same episode only if
@@ -148,7 +156,7 @@ const tv = {
     if (!current || compact(current) !== compact(metadata.title)) return first
     // Kept, then, only when that leaves nothing to rename.
     const kept = build({ keepTitle: current })
-    return first.diff.episodeTitle || !kept.diff.name ? kept : first
+    return first.diff.episodeTitle || !kept.diff.name ? { ...kept, keptTitle: current } : first
   },
 
   // The id is made of the other three, so it is of the show it is now said to be.
@@ -160,35 +168,38 @@ const tv = {
 
   mergeOverrides(item, overrides = {}) {
     const current = item.metadata ?? {}
-    const blank = value => (value === '' ? null : value)
-    const asNumber = value => {
-      const n = Number(value)
-      return Number.isInteger(n) ? n : null
-    }
+    const { given, value, standing, facts } = editOf(tv, item, overrides)
+    // Blank is unknown. It is not nought, which is the specials.
+    const asNumber = text => (/^\d+$/.test(String(text ?? '').trim()) ? Number(text) : null)
 
-    const season = overrides.season !== undefined ? asNumber(overrides.season) : (current.season ?? item.season ?? null)
-    const episode = overrides.episode !== undefined ? asNumber(overrides.episode) : (current.episode ?? item.episodes?.[0] ?? null)
+    const season = value('season', asNumber)
+    const episode = value('episode', asNumber)
+    // A hand-edited episode number is one episode, not a range: saying which one it
+    // is settles it. The number it had already says nothing new.
+    const renumbered = given('episode') && episode !== standing('episode')
+    const held = current.episodes ?? item.episodes ?? []
+    const episodes = renumbered || held.length === 0 ? [episode] : held
+    const showId = value('showId')
 
     return tv.withOwnId({
-      showId: blank(overrides.showId ?? current.showId ?? null),
-      showName: overrides.showName ?? current.showName ?? item.show ?? '',
-      originalName: current.originalName ?? null,
-      showYear: current.showYear ?? null,
+      ...current,
+      ...facts(showId),
+      showId,
+      showName: value('showName') ?? '',
       season,
       episode,
-      // A hand-edited episode number is one episode, not a range: saying which
-      // one it is settles it.
-      episodes: overrides.episode !== undefined ? [episode] : (current.episodes ?? [episode]),
-      title: overrides.title !== undefined ? (overrides.title || '') : (current.title ?? ''),
+      episodes,
+      slug: tmdbTv.slugFor(season, episode, episodes),
+      title: value('title') ?? '',
       airDate: current.airDate ?? null,
-      coverUrl: current.coverUrl ?? null,
       episodeId: null,
       source: current.source ?? 'tmdb-tv',
     })
   },
 
+  // A title nobody touched stays as the file had it: `keptTitle`, from `propose`.
   rebuild(item, metadata, root, { pattern } = {}) {
-    const proposal = tmdbTv.buildProposal(item, metadata, root, { pattern })
+    const proposal = tmdbTv.buildProposal(item, metadata, root, { pattern, keepTitle: metadata.keptTitle })
     const proposedRelativePath = path.relative(root, proposal.proposedPath)
     return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, tv) }
   },

@@ -3,12 +3,12 @@ const audnexus = require('./audnexus')
 const classifier = require('./classifier')
 const detect = require('./detect')
 const { names, parseBookFolder } = require('./folder-name')
-const { extractAsin } = require('./asin')
 const { computeIssues } = require('./issues')
 const { FILTERS } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { compact } = require('../../match')
+const { editOf } = require('../edit')
 
 // The audiobook media type. Everything Audible-shaped lives in this directory;
 // the core asks through this object and never reaches past it.
@@ -85,10 +85,11 @@ const audiobooks = {
 
   // The edit drawer's form. `from` is the metadata field the value starts at
   // when it differs from the field's own name; `requires` is a field that has
-  // to be filled in for this one to mean anything.
+  // to be filled in for this one to mean anything. `known` is where the scan has
+  // it, for an item nothing was found for.
   editFields: [
     { id: 'author', label: 'Author', from: 'authors.0' },
-    { id: 'title', label: 'Title', required: true },
+    { id: 'title', label: 'Title', required: true, known: 'nameTitle' },
     { id: 'seriesName', label: 'Series', placeholder: '(none)' },
     {
       id: 'seriesPosition', label: 'Series #', placeholder: '(none)',
@@ -96,12 +97,16 @@ const audiobooks = {
       requires: 'seriesName', requiresHelp: 'Needed for a numbered item',
     },
     {
-      id: 'asin', label: 'ASIN', placeholder: '(none)',
+      id: 'asin', label: 'ASIN', placeholder: '(none)', known: 'asin',
       // Both B-prefixed and numeric (ISBN-style) Audible IDs are valid.
       pattern: '^(B[A-Z0-9]{9}|\\d{9}[\\dX])$', patternHelp: 'Looks like B003P2WO5E or 1478948000',
     },
   ],
-  // Which edit field narrows a search, beside the title.
+  // What a picked record is known by, and what comes with it that the form does
+  // not show.
+  record: { id: 'asin', facts: ['title', 'authors', 'subtitle', 'narrators', 'coverUrl'] },
+  // Which edit field a search starts from, and which narrows it.
+  searchFrom: 'title',
   searchWith: 'author',
 
   // What identifies one book when no Audible ID is known, for duplicate
@@ -141,7 +146,7 @@ const audiobooks = {
   // `detectItem` puts on a freshly scanned item, so an item rebuilt from its
   // stored row carries them too. The core merges them without knowing that
   // `asin` is what an Audible ID is called.
-  fieldsFromName: name => ({ asin: extractAsin(name) }),
+  fieldsFromName: detect.fieldsFromName,
 
   // How this type recognises the same item across two scans, so a rescan does
   // not re-fetch a book it already resolved.
@@ -199,7 +204,7 @@ const audiobooks = {
 
     const current = parseBookFolder(item.folderName).title
     const accepted = audnexus.acceptableTitles(metadata).some(t => compact(t) === compact(current))
-    return accepted ? build({ keepTitle: current }) : first
+    return accepted ? { ...build({ keepTitle: current }), keptTitle: current } : first
   },
 
   // What the edit drawer's fields mean, laid over whatever the item already
@@ -207,24 +212,40 @@ const audiobooks = {
   // reading them is this type's job too.
   mergeOverrides(item, overrides = {}) {
     const current = item.metadata ?? {}
+    const { given, value, taken, facts } = editOf(audiobooks, item, overrides)
+    const asin = value('asin')
+    const { narrators, coverUrl } = facts(asin)
+
+    // Which part of a title is its subtitle is said of that title, whatever the id
+    // is. One typed by hand has none.
+    const title = value('title') ?? ''
+    const { record } = overrides
+    const its = title === current.title ? current.subtitle ?? null : null
+    const subtitle = record && title === record.title ? record.subtitle ?? its : its
+
+    // The form has the first author only. The others stay with the book.
+    const authors = taken(asin)?.authors ?? current.authors ?? []
+    const author = given('author') ? value('author') : authors[0]
+    const seriesName = value('seriesName')
     return {
-      asin: overrides.asin ?? current.asin ?? null,
-      title: overrides.title ?? current.title ?? item.folderName,
-      authors: overrides.author ? [overrides.author] : (current.authors ?? []),
-      seriesName: overrides.seriesName !== undefined
-        ? (overrides.seriesName || null)
-        : current.seriesName ?? null,
-      seriesPosition: overrides.seriesPosition !== undefined
-        ? (overrides.seriesPosition === '' ? null : overrides.seriesPosition)
-        : current.seriesPosition ?? null,
-      coverUrl: overrides.coverUrl ?? current.coverUrl ?? null,
+      ...current,
+      asin,
+      title,
+      subtitle,
+      authors: author ? [author, ...authors.slice(1).filter(other => other !== author)] : [],
+      narrators: narrators ?? [],
+      seriesName,
+      // A number in a series that was taken away is a number of nothing.
+      seriesPosition: given('seriesName') && !seriesName ? null : value('seriesPosition'),
+      coverUrl,
     }
   },
 
   // The edit drawer's version: a hand-entered match is an explicit
-  // instruction, so no title is kept back from it.
+  // instruction, so no title is kept back from it. One nobody touched stays as the
+  // folder had it: `keptTitle`, from `propose`.
   rebuild(item, metadata, root, { pattern } = {}) {
-    const proposal = audnexus.buildProposal(item, metadata, root, { pattern })
+    const proposal = audnexus.buildProposal(item, metadata, root, { pattern, keepTitle: metadata.keptTitle })
     const proposedRelativePath = path.relative(root, proposal.proposedPath)
     return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, audiobooks) }
   },

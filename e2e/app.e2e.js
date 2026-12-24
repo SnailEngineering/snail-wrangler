@@ -15,6 +15,16 @@ const card = text => ({ selector: '.item-card', text })
 const library = text => ({ selector: '.library-card', text })
 const dialog = { selector: '[role=dialog]' }
 
+// Types in the edit drawer's box with that label.
+const type = (app, label, value) => app.until(`(() => {
+  const box = [...document.querySelectorAll('[role=dialog] label')].find(l => l.firstChild.textContent === ${JSON.stringify(label)})
+  if (!box) return false
+  const input = box.querySelector('input')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ${JSON.stringify(value)})
+  input.dispatchEvent(new Event('input', { bubbles: true }))
+  return true
+})()`, `the box for ${label}`)
+
 test('a library is added, scanned, moved and put back from its window', LIMIT, async t => {
   const f = fixture(t)
   const root = f.library('Audio', [
@@ -136,6 +146,67 @@ test('an edit that makes an item a copy of another says so at once', LIMIT, asyn
   await app.click('Apply', dialog)
   await app.see(/2 copies of this item/)
   await app.see(/Approve all matching \(1\)/)
+  await app.close()
+})
+
+test('an edit changes the one thing that was typed, and clears what was cleared', LIMIT, async t => {
+  const f = fixture(t)
+  const cut = "Heat (1995) {edition-Director's Cut}"
+  const root = f.library('Films', [`${cut}/film.mkv`])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'movies', rootPath: root, name: 'Films', options: { tmdbApiKey: 'not-a-key' } })
+    cache('tmdb').setBySearch('heat', '1995', {
+      metadata: { tmdbId: '949', imdbId: 'tt0113277', title: 'Heat', originalTitle: 'Heat', year: '1995', releaseDate: '1995-12-15', directors: ['Michael Mann'], coverUrl: null, source: 'tmdb' },
+      matchScore: 1,
+    })
+  })
+  const app = await launch(f)
+  const shows = name => app.until(`document.querySelector('.drawer-path.to')?.textContent.endsWith(${JSON.stringify(`${path.sep}${name}`)})`, `${name} as the destination`)
+  const apply = async () => {
+    await app.click('Apply', dialog)
+    await app.until(`!document.querySelector('[role=dialog]')`, 'the drawer closed')
+  }
+  await app.click('Scan library', library('Films'))
+  await app.see(/1 films?|1 movies?/i)
+  await app.click(/^All/)
+
+  await app.click(/^Edit/, card('Heat'))
+  await shows(cut)
+  assert.equal(await app.run(`[...document.querySelectorAll('[role=dialog] button')].find(b => b.textContent === 'Apply').disabled`), true, 'nothing to apply yet')
+  await type(app, 'Year', '1996')
+  await shows("Heat (1996) {edition-Director's Cut}")
+  await type(app, 'Year', '1995')
+  await shows(cut)
+  await type(app, 'Year', '1996')
+  await shows("Heat (1996) {edition-Director's Cut}")
+  await apply()
+  await app.see(/Heat \(1996\) \{edition-Director's Cut\}/)
+
+  await app.click(/^Edit/, card('Heat'))
+  await type(app, 'Edition', '')
+  await shows('Heat (1996)')
+  await apply()
+  await app.click('Approve', card('Heat'))
+  await app.click('Fix 1 item')
+  await app.click(/^Move 1 /, dialog)
+  await app.see(/Done\s*1\s*moved/)
+  assert.deepEqual(filesIn(root), { 'Heat (1996)/film.mkv': `${cut}/film.mkv` })
+  await app.close()
+})
+
+test('a search in the drawer starts from the show, and not from its episode', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Shows', ['Made Up/Season 01/Made Up - S01E02 - Part 2.mkv'])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'tv', rootPath: root, name: 'Shows', options: { tmdbApiKey: 'not-a-key' } })
+    cache('tmdb-tv').setBySearch('Made Up', null, { metadata: { showId: '1', showName: 'Made Up', showYear: '2020', coverUrl: null, seasons: [] }, matchScore: 1 })
+    cache('tmdb-tv').setById('1:s1', { metadata: { episodes: [{ episode: 2, title: 'Part 2', airDate: null }] } })
+  })
+  const app = await launch(f)
+  await app.click('Scan library', library('Shows'))
+  await app.click(/^All/)
+  await app.click(/^Edit/, card('Part 2'))
+  await app.until(`document.querySelector('[role=dialog] input')?.placeholder.includes('(default: "Made Up")')`, 'the show as what is searched for')
   await app.close()
 })
 

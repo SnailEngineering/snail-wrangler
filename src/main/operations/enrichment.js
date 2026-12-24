@@ -3,6 +3,7 @@ const templates = require('../templates')
 const scansRepo = require('../db/repo/scans')
 const itemsRepo = require('../db/repo/items')
 const { transaction } = require('../db')
+const { editedConfidence } = require('../media/edit')
 
 // How many enriched books to gather before writing them. Each write is an
 // indexed UPDATE, so the batch is only about amortising transaction overhead
@@ -115,7 +116,11 @@ function createEnrichment(app) {
     if (here) return here
     const identity = run.type.identityOf?.(item) ?? null
     const known = identity && carriedOver.get(identity)
-    return known?.editedAt && !run.present.has(known.editedAt) && run.claims.get(identity) === 1 ? known : null
+    if (!known?.editedAt || run.present.has(known.editedAt) || run.claims.get(identity) !== 1) return null
+    // The title it kept was the one in its name, which it may not have any longer.
+    if (item.nameTitle === known.metadata.keptTitle) return known
+    const { keptTitle: _, ...metadata } = known.metadata
+    return { ...known, metadata }
   }
 
   // What a scan found, as `editFor` asks about it.
@@ -136,7 +141,7 @@ function createEnrichment(app) {
       return {
         stale: false, refresh: null, matchScore: 0, usedApi: false, lookupError: null,
         item: {
-          ...proposal, proposedRelativePath, diff,
+          ...proposal, proposedRelativePath, diff, confidence: editedConfidence(metadata, proposal.confidence),
           changed: diff.changed, structural: diff.structural, cosmetic: false,
           issues: run.type.computeIssues(item, metadata, diff),
           lookupError: null, pending: false, edited: true,
