@@ -1,0 +1,107 @@
+const path = require('path')
+const { isSandbox } = require('./sandbox')
+const { isPlainFile } = require('../main/disk-writes')
+const { moveLogPath } = require('../main/executor')
+const { fileMoves } = require('../shared/sidecars.mjs')
+
+// Adding a library, moving and undoing with nobody watching: only for a sandbox
+// that is open, and only on paths inside it.
+//
+// Everything is checked here before anything is begun, so that a batch with one
+// bad path in it moves nothing. That is not the last check: `disk-writes` asks
+// about each path again as it is used.
+//
+// The library is looked up through the operations that will act on it, never in
+// the sandbox's own database: they are handed over separately, and one library's
+// id is another's in a different database.
+function createSandboxMoves(operations, sandbox) {
+  const assertOpen = () => {
+    if (!isSandbox(sandbox)) throw new Error('Files are only moved in a sandbox, and this is not one that is open.')
+  }
+  assertOpen()
+
+  const assertHeld = (p, what) => {
+    if (!sandbox.holds(p)) throw new Error(`Refused: ${what} is outside the sandbox (${p}).`)
+  }
+
+  function libraryIn(libraryId) {
+    assertOpen()
+    const library = operations.listLibraries().find(l => l.id === libraryId)
+    if (!library) throw new Error('There is no such library.')
+    assertHeld(library.rootPath, 'the library')
+    const log = moveLogPath(library.rootPath)
+    assertHeld(log, 'moves.log')
+    if (!isPlainFile(log)) throw new Error('Refused: moves.log is a link, or not an ordinary file.')
+    return library
+  }
+
+  // `folder` is a full path, or one relative to where the sandbox keeps its
+  // libraries.
+  function addLibrary({ mediaType, folder, name, options } = {}) {
+    assertOpen()
+    if (typeof folder !== 'string' || !folder.trim()) throw new Error('Choose a folder.')
+    // Joined as it was written: resolving a `..` would hide it from the check.
+    const written = path.isAbsolute(folder) ? folder : `${sandbox.libraries}${path.sep}${folder}`
+    assertHeld(written, 'the folder')
+    // And as it will be stored, with the spaces around it gone.
+    const rootPath = path.resolve(written).trim()
+    assertHeld(rootPath, 'the folder')
+    return operations.addLibrary({ mediaType, rootPath, name, options })
+  }
+
+  // `paths` are relative to the library, as its newest scan has them. Exactly
+  // those are approved and moved.
+  async function move(libraryId, paths) {
+    const library = libraryIn(libraryId)
+    const { scanId } = operations.getScan(library.id) ?? {}
+    if (scanId == null) throw new Error('Scan the library before moving anything in it.')
+
+    const everything = operations.getPage(scanId, { filter: 'all', limit: Number.MAX_SAFE_INTEGER }).items
+    const byPath = new Map(everything.map(item => [item.relativePath, item]))
+    const wanted = [...new Set(paths)].map(p => {
+      const item = byPath.get(p)
+      if (!item) throw new Error(`Nothing was moved: ${p} is not in the library's newest scan.`)
+      return item
+    })
+    for (const item of wanted) {
+      const renames = item.kind === 'file'
+        ? fileMoves({ from: item.path, to: item.proposedPath, sidecars: item.sidecars })
+        : [{ from: item.path, to: item.proposedPath }]
+      for (const { from, to } of renames) {
+        assertHeld(from, 'an item')
+        // One with nowhere to go is refused by preflight, in its own words.
+        if (to) assertHeld(to, 'a destination')
+      }
+    }
+
+    const chosen = new Set(wanted.map(item => item.path))
+    for (const { path: p } of operations.getApproved(scanId)) {
+      if (!chosen.has(p)) operations.approveItem(scanId, p, false)
+    }
+    for (const p of chosen) operations.approveItem(scanId, p, true)
+    const approved = operations.getApproved(scanId).filter(item => chosen.has(item.path))
+    const taken = new Set(approved.map(item => item.path))
+    const { results, batchId } = await operations.executeProposals({ scanId, approved })
+    // One that was set aside cannot be approved, and is not passed over in silence.
+    const left = wanted.filter(item => !taken.has(item.path)).map(item => ({
+      from: item.path, to: item.proposedPath ?? null, status: 'error', reason: 'it could not be approved',
+    }))
+    return { results: [...results, ...left], batchId }
+  }
+
+  // moves.log is a file like any other, and can name anywhere.
+  async function undo(libraryId, batchId) {
+    const library = libraryIn(libraryId)
+    const plan = operations.planUndo(library.id, batchId)
+    if (plan.length === 0) throw new Error('There is nothing to undo in that batch.')
+    for (const { entry } of plan.flatMap(item => item.files)) {
+      assertHeld(entry.to, 'a file to put back')
+      assertHeld(entry.from, 'the place to put it')
+    }
+    return operations.undoBatch(library.id, batchId)
+  }
+
+  return Object.freeze({ addLibrary, move, undo })
+}
+
+module.exports = { createSandboxMoves }

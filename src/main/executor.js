@@ -1,5 +1,6 @@
 const fs = require('fs')
 const path = require('path')
+const disk = require('./disk-writes')
 const { isInsideRoot } = require('./paths')
 const { fileMoves } = require('../shared/sidecars.mjs')
 const { sameEntry } = require('./preflight')
@@ -165,7 +166,7 @@ function appendEvents(libraryPath, events) {
   const payload = (endsMidLine(libraryPath) ? '\n' : '') + lines.join('\n') + '\n'
   // One append of one complete buffer: the kernel will not interleave it with
   // another writer, and a failure leaves prior lines untouched.
-  fs.appendFileSync(moveLogPath(libraryPath), payload)
+  disk.append(moveLogPath(libraryPath), payload)
 }
 
 // Whether the log stops partway through a line: a write a crash cut short, or
@@ -292,7 +293,7 @@ function matchCase(from, to, libraryPath) {
         const names = fs.readdirSync(dir)
         if (!names.includes(want[i])) {
           const current = path.join(dir, names.find(n => fold(n) === fold(want[i])) ?? have[i])
-          fs.renameSync(current, wanted)
+          disk.rename(current, wanted)
           renamed.push({ from: current, to: wanted })
         }
       }
@@ -307,7 +308,7 @@ function matchCase(from, to, libraryPath) {
 
 function restoreCase(renamed) {
   for (const r of [...renamed].reverse()) {
-    try { fs.renameSync(r.to, r.from) } catch { /* best effort */ }
+    try { disk.rename(r.to, r.from) } catch { /* best effort */ }
   }
 }
 
@@ -321,7 +322,7 @@ async function moveFolder(proposal, libraryPath, batchId) {
 
   let recased = []
   try {
-    fs.mkdirSync(path.dirname(to), { recursive: true })
+    disk.makeFolder(path.dirname(to))
 
     // On a case-insensitive volume, `to` can already exist and be `from`
     // itself — that is exactly the capitalisation fix this tool proposes, not
@@ -332,7 +333,7 @@ async function moveFolder(proposal, libraryPath, batchId) {
     }
 
     recased = matchCase(from, to, libraryPath)
-    fs.renameSync(from, to)
+    disk.rename(from, to)
   } catch (err) {
     restoreCase(recased)
     record(libraryPath, batchId, { event: 'failed', from, to, kind: 'folder', reason: err.message })
@@ -370,8 +371,8 @@ function pruneEmptyAncestors(dir, libraryPath) {
   try {
     const entries = fs.readdirSync(dir, { withFileTypes: true })
     if (!entries.every(e => e.isFile() && isOsJunk(e.name))) return
-    for (const e of entries) fs.unlinkSync(path.join(dir, e.name))
-    fs.rmdirSync(dir)
+    for (const e of entries) disk.removeFile(path.join(dir, e.name))
+    disk.removeEmptyFolder(dir)
   } catch {
     return // dir may already be gone or protected
   }
@@ -411,7 +412,7 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
   let recased = []
 
   try {
-    fs.mkdirSync(path.dirname(to), { recursive: true })
+    disk.makeFolder(path.dirname(to))
     recased = matchCase(from, to, libraryPath)
     for (const move of moves) {
       // Checked again here rather than trusted from preflight: a sidecar's
@@ -420,7 +421,7 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
       if (fs.existsSync(move.to) && !sameEntry(move.from, move.to)) {
         throw new Error(`destination already exists: ${path.basename(move.to)}`)
       }
-      fs.renameSync(move.from, move.to)
+      disk.rename(move.from, move.to)
       done.push(move)
     }
   } catch (err) {
@@ -430,7 +431,7 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
     // moved, so that undo can still reach it.
     const stranded = []
     for (const move of done.reverse()) {
-      try { fs.renameSync(move.to, move.from) } catch { stranded.push(move.from) }
+      try { disk.rename(move.to, move.from) } catch { stranded.push(move.from) }
     }
     restoreCase(recased)
     settleAll('failed', err.message, stranded)

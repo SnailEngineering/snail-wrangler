@@ -75,6 +75,9 @@ function saveShared(db, name, value) {
   settingsRepo.set(db, SHARED_CREDENTIALS, value ? { ...rest, [name]: secrets.seal(value) } : rest)
 }
 
+// For a key that comes from somewhere other than a library's settings.
+const saveSharedCredential = (db, name, value) => saveShared(db, name, trimmed(value))
+
 // Whose key each of a library's shareable credentials is: its 'own', the
 // 'shared' one, or null for neither.
 function credentialSources(db, row) {
@@ -604,7 +607,7 @@ function toRecord(item, { matchScore = 0, type = null } = {}) {
 module.exports = {
   globalSettings, saveGlobalSettings,
   activeLibrary, setActive, ensureLibrary, updateLibrary, listLibraries, libraryOr,
-  forRenderer, sealStoredCredentials, sharedCredentials, forgetSharedCredential, adoptSharedCredentials,
+  forRenderer, sealStoredCredentials, sharedCredentials, forgetSharedCredential, saveSharedCredential, adoptSharedCredentials,
   mediaTypeList, describeTypeFor, libraryCards, addLibrary, removeLibrary,
   currentScan, describeScan, clearScans, scanSummary,
   parkedIgnored, dropParkedIgnored, moveParkedIgnored,

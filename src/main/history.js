@@ -1,5 +1,6 @@
 const fs = require('fs')
 const path = require('path')
+const disk = require('./disk-writes')
 const { readLog, appendEvents, pruneEmptyAncestors, matchCase, restoreCase, STOPPED } = require('./executor')
 const { isInsideRoot } = require('./paths')
 const { sameEntry } = require('./preflight')
@@ -188,8 +189,8 @@ function undoOne(item, libraryPath) {
     // spelling it had. One operation's files share a folder, so once is enough.
     recased = matchCase(item.undoFrom, item.undoTo, libraryPath)
     for (const f of item.files) {
-      fs.mkdirSync(path.dirname(f.undoTo), { recursive: true })
-      fs.renameSync(f.undoFrom, f.undoTo)
+      disk.makeFolder(path.dirname(f.undoTo))
+      disk.rename(f.undoFrom, f.undoTo)
       done.push(f)
     }
   } catch (err) {
@@ -197,7 +198,7 @@ function undoOne(item, libraryPath) {
     // film's files leaves exactly the mess undo was asked to clear up.
     const stranded = []
     for (const f of done.reverse()) {
-      try { fs.renameSync(f.undoTo, f.undoFrom) } catch { stranded.push(f) }
+      try { disk.rename(f.undoTo, f.undoFrom) } catch { stranded.push(f) }
     }
     restoreCase(recased)
     return { ...item, ...said, ok: false, announced, stranded, reason: err.message }
