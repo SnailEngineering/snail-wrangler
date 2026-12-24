@@ -11,12 +11,14 @@ const { connect } = require('./support/mcp')
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'sw-headless-test-')))
 const HEADLESS = path.join(__dirname, '../src/agent/headless.js')
 const MARK = 'MARKER-7f3a9c'
-const env = { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp, SNAIL_TMDB_KEY: MARK }
+const env = { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp, TMDB_API_KEY: MARK }
 const sandboxes = () => fs.readdirSync(temp).filter(name => name.startsWith('sw-headless-'))
 test.after(() => fs.rmSync(temp, { recursive: true, force: true }))
 
-function start(t, ...args) {
-  const child = spawn(process.execPath, [HEADLESS, '--offline', ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
+const start = (t, ...args) => run(t, [], ['--offline', ...args])
+
+function run(t, before, args) {
+  const child = spawn(process.execPath, [...before, HEADLESS, ...args], { env, stdio: ['pipe', 'pipe', 'pipe'] })
   t.after(() => child.kill('SIGKILL'))
   let errors = ''
   child.stderr.setEncoding('utf8').on('data', chunk => { errors += chunk })
@@ -111,6 +113,7 @@ test('headless: a sandbox from before is opened again, with a scan that was cut 
   await server.open()
   const { libraries: [library] } = await server.ask('list_libraries')
   assert.equal(library.scanning, false)
+  assert.notEqual(library.state, 'scanning', 'which it says until the scan is settled')
   assert.equal((await server.ask('scan_summary', { library_id: library.id })).status, 'stopped')
   const { items } = await server.ask('find_items', { library_id: library.id, fixable_only: true })
   assert.deepEqual(items.map(item => item.proposed_path), ['One [B000000001]', 'Two [B000000002]'].map(name => path.join('Ann Author', name)))
@@ -132,11 +135,13 @@ test('headless: a new sandbox is kept when asked, and goes when the process is t
 
   // Windows ends a process outright, and nothing in it gets to tidy up.
   if (process.platform === 'win32') return
-  const stopped = start(t)
-  await stopped.open()
-  stopped.child.kill('SIGTERM')
-  assert.equal((await stopped.ended).code, 128 + os.constants.signals.SIGTERM)
-  assert.deepEqual(sandboxes(), [])
+  for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP', 'SIGQUIT']) {
+    const stopped = start(t)
+    await stopped.open()
+    stopped.child.kill(signal)
+    assert.equal((await stopped.ended).code, 128 + os.constants.signals[signal])
+    assert.deepEqual(sandboxes(), [], signal)
+  }
 })
 
 test('headless: what it cannot start on it says on stderr', async t => {
@@ -146,4 +151,39 @@ test('headless: what it cannot start on it says on stderr', async t => {
     assert.match(server.errors(), why)
     assert.deepEqual([server.lines, server.unread()], [[], ''])
   }
+})
+
+test('headless: offline it asks nobody, and it says which it is', async t => {
+  // Asks as a provider's client would once the server is up, with nothing behind
+  // `https.get`, so that the answer is not the network's either way.
+  const probe = path.join(temp, 'probe.js')
+  fs.writeFileSync(probe, `
+    require('https').get = () => { throw new Error('asked') }
+    const { getJson } = require(${JSON.stringify(path.join(__dirname, '../src/main/http.js'))})
+    setTimeout(() => getJson('https://provider.test/x').then(r => r.error, e => e.message).then(said => console.error('probe: ' + said)), 200)`)
+  for (const [args, says, probed] of [[['--offline'], /^offline/, 'offline'], [[], /^online/, 'asked']]) {
+    const server = run(t, ['--require', probe], args)
+    await server.open()
+    while (!server.errors().includes('probe:')) await new Promise(resolve => setTimeout(resolve, 20))
+    assert.match(server.errors(), says)
+    assert.match(server.errors(), new RegExp(`probe: ${probed}$`, 'm'))
+    server.child.stdin.end()
+    await server.ended
+  }
+})
+
+test('headless: it ends when its client has gone, with answers nobody read', async t => {
+  const server = start(t)
+  await server.open()
+  server.child.stdout.pause()
+  server.child.stdout.removeAllListeners('data')
+  // Far more than a pipe holds.
+  for (let id = 100; id < 600; id++) server.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list' })}\n`)
+  await new Promise(resolve => setTimeout(resolve, 500))
+  server.child.stdin.end()
+  const code = new Promise(resolve => server.child.on('exit', resolve))
+  const late = new Promise(resolve => setTimeout(resolve, 10000, 'still running').unref())
+  assert.equal(await Promise.race([code, late]), 0)
+  assert.deepEqual(sandboxes(), [])
+  server.child.stdout.destroy()
 })

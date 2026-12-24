@@ -114,3 +114,18 @@ test('review: an undo cut short says what was put back and what was not', () => 
 test('review: an ignored item is that before anything else', () => {
   assert.equal(standing({ ignored: true, pending: true }, { canFix: true, standDown: true }), 'ignored')
 })
+
+test('standingInputs: an item stood down, set aside or in no need of a move is not fixable', async () => {
+  const { standingInputs } = await import('../src/shared/review.mjs')
+  const item = { path: '/l/a', changed: true, proposedPath: '/l/b', ignored: false }
+  const all = (over, more) => Object.values(standingInputs({ ...item, ...over }, more))
+  assert.deepEqual(Object.keys(standingInputs(item)), ['canFix', 'standDown', 'blocked'])
+  assert.deepEqual(all(), [true, false, false])
+  assert.deepEqual(all({ ignored: true }), [false, false, false])
+  assert.deepEqual(all({ changed: false }), [false, false, false])
+  assert.deepEqual(all({ proposedPath: null }), [false, false, false])
+  const suppressed = new Set(['/l/a'])
+  assert.deepEqual(all({}, { suppressed, duplicate: { isKeeper: false, occupied: true } }), [false, true, false])
+  assert.deepEqual(all({}, { suppressed, duplicate: { isKeeper: true, occupied: true } }), [false, false, true])
+  assert.deepEqual(all({ changed: false }, { duplicate: { isKeeper: true, occupied: true } }), [false, false, false])
+})

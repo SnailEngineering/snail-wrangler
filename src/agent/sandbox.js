@@ -221,7 +221,7 @@ function openSandbox(options = {}) {
     confineProcess()
     secrets.useBackend(memoryBackend)
     db = open(path.join(dir, 'profile', DATABASE))
-    const tmdbKey = process.env.SNAIL_TMDB_KEY?.trim()
+    const tmdbKey = process.env.TMDB_API_KEY?.trim()
     if (tmdbKey) session.saveSharedCredential(db, 'tmdb', tmdbKey)
   } catch (err) {
     letGo(db, dir, made)

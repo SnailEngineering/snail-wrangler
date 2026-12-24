@@ -5,7 +5,7 @@ import RescanDialog from './RescanDialog'
 import useListNavigation from './useListNavigation'
 import FilterBar from './FilterBar'
 import { duplicateInfoFor, stoodDown } from '../../shared/duplicates.mjs'
-import { openingFilter, bulkButtons, fixButton, interruptedNotice } from '../../shared/review.mjs'
+import { openingFilter, bulkButtons, fixButton, interruptedNotice, standingInputs } from '../../shared/review.mjs'
 
 // The review list.
 //
@@ -165,10 +165,7 @@ export default function LibraryView({
     }
   }, [scanId, activeFilter, search, loadCounts, loadActions, loadPage, loadDuplicates])
 
-  const canFix = useCallback(
-    item => !item.ignored && item.changed && !!item.proposedPath && !suppressed.has(item.path),
-    [suppressed]
-  )
+  const canFix = useCallback(item => standingInputs(item, { suppressed }).canFix, [suppressed])
 
   // Re-read the window that is currently on screen, keeping its size and
   // position, rather than snapping the user back to the first page.
@@ -533,7 +530,7 @@ export default function LibraryView({
             index={i}
             focused={cursor === i}
             approved={!!item.approved}
-            fixable={canFix(item)}
+            suppressed={suppressed}
             duplicate={duplicateInfoFor(item, groups, type)}
             onChooseKeeper={chooseKeeper}
             onToggle={() => toggle(item)}

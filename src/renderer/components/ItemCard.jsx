@@ -2,7 +2,7 @@ import React from 'react'
 import PathDiff from './PathDiff'
 import { valueAt } from '../../shared/fields.mjs'
 import { fileMoves } from '../../shared/sidecars.mjs'
-import { standing } from '../../shared/review.mjs'
+import { standing, standingInputs } from '../../shared/review.mjs'
 import { duplicateLead } from '../../shared/duplicates.mjs'
 
 const SEVERITY_CLASS = { error: 'sev-error', warning: 'sev-warning', info: 'sev-info' }
@@ -25,7 +25,7 @@ function describeDiff(diff, type) {
 
 export default function ItemCard({
   item, type, approved, onToggle, onEdit, index, focused, onFocus,
-  fixable, duplicate, onChooseKeeper, onIgnore,
+  suppressed, duplicate, onChooseKeeper, onIgnore,
 }) {
   const { metadata, issues, confidence, diff } = item
 
@@ -45,12 +45,9 @@ export default function ItemCard({
     ? fileMoves({ from: item.relativePath, to: item.proposedRelativePath, sidecars: item.sidecars })
     : []
   const hasIssues = issues?.length > 0
-  const canFix = fixable ?? (item.changed && !!item.proposedPath)
-  const standDown = !!duplicate && !duplicate.isKeeper
-  // Kept, and waiting for the copy in its way: not correctly filed, whatever
-  // else is or is not wrong with it.
-  const blocked = !!duplicate?.occupied && duplicate.isKeeper && item.changed
-  const state = standing(item, { canFix, standDown, blocked })
+  const inputs = standingInputs(item, { duplicate, suppressed })
+  const { canFix, standDown } = inputs
+  const state = standing(item, inputs)
 
   let cardClass = 'item-card'
   if (focused) cardClass += ' focused'

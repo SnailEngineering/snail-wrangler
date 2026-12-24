@@ -47,7 +47,10 @@
     "files": [
       "src/**/*",
       "dist/**/*",
-      "package.json"
+      "package.json",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.d.{cts,mts}",
+      "!node_modules/zod/src/**"
     ],
     "directories": {
       "output": "release",

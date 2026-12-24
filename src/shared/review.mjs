@@ -24,6 +24,18 @@ export function standing(item, { canFix = false, standDown = false, blocked = fa
   return 'correct'
 }
 
+// What `standing` has to be told that the item alone does not say. `duplicate` is
+// what `duplicateInfoFor` says of it, and `suppressed` the paths `stoodDown` gives.
+export function standingInputs(item, { duplicate = null, suppressed = null } = {}) {
+  return {
+    canFix: !item.ignored && !!item.changed && !!item.proposedPath && !suppressed?.has(item.path),
+    standDown: !!duplicate && !duplicate.isKeeper,
+    // Kept, and waiting for the copy in its way: not correctly filed, whatever
+    // else is or is not wrong with it.
+    blocked: !!duplicate?.occupied && duplicate.isKeeper && !!item.changed,
+  }
+}
+
 // The tab a scan opens on: what needs a decision, before everything that is
 // already in order.
 export function openingFilter(counts = {}) {

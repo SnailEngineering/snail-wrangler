@@ -12,6 +12,7 @@ const itemsRepo = require('../src/main/db/repo/items')
 const scansRepo = require('../src/main/db/repo/scans')
 const { createAgentServer, AGENT_OPERATIONS } = require('../src/agent/server')
 const { createShape, fitting, MAX_RESULT, MAX_TEXT } = require('../src/agent/shape')
+const mediaTypes = require('../src/main/media')
 const { connect } = require('./support/mcp')
 
 const temp = name => fs.mkdtempSync(path.join(os.tmpdir(), `sw-look-${name}-`))
@@ -33,8 +34,8 @@ async function server(t, { era } = {}) {
   const library = (mediaType = 'audiobooks', name = 'Shelf', options) =>
     operations.addLibrary({ mediaType, rootPath: temp('root'), name, options }).library
   // Rows as a scan leaves them, without the scan.
-  const store = (libraryId, items, skipped = []) => {
-    const scanId = scansRepo.start(db, libraryId, { status: 'done', discovered: items.length })
+  const store = (libraryId, items, skipped = [], startedAt = undefined) => {
+    const scanId = scansRepo.start(db, libraryId, { startedAt, status: 'done', discovered: items.length })
     const ids = itemsRepo.insertMany(db, {
       libraryId, scanId,
       items: items.map(item => ({ name: item.relPath.split(path.sep).pop(), depth: 1, pending: false, ...item })),
@@ -236,6 +237,7 @@ test('agent: one item with too much of everything is still sent', async t => {
     issues: Array.from({ length: 30 }, (_, i) => ({ code: `code_${i}`, severity: 'info', label: long })),
     extra: { sidecars: Array.from({ length: 200 }, (_, i) => `${name(n)}.${i}${long}.lrc`) },
   })
+  // Eighty copies of one track: one `trackId` between them.
   store(id, Array.from({ length: 80 }, (_, n) => track(n)))
   const { items: [first] } = await ask('find_items', { library_id: id })
   const item = await ask('explain_item', { item: first.item })
@@ -392,4 +394,173 @@ test('agent: text is cut by the character, and a list by the byte', () => {
   assert.deepEqual([value(''), value(NaN), value({ a: 1 }), value(['a', { b: 1 }, 'c']), value(3), value(false)], [null, null, null, 'a, c', 3, false])
   assert.deepEqual(fitting([1, 2, 3], 4, n => n), [1, 2])
   assert.deepEqual(fitting(['far too long'], 1, s => s), ['far too long'])
+})
+
+// --- a scan that is gone, and one that is not finished ---------------------
+
+const MORNING = '2026-01-01T08:00:00.000Z'
+const EVENING = '2026-01-01T20:00:00.000Z'
+const twin = (n, folder) => found(n, { relPath: inLibrary(folder, `Title ${n}`) })
+
+test('agent: a cursor is no good for the scan that was given its own scan\'s id', async t => {
+  const { ask, library, store, operations } = await server(t)
+  const { id } = library()
+  const items = [1, 2, 3].flatMap(n => [twin(n, 'Books'), twin(n, 'Shelf')])
+  const skipped = [1, 2, 3].map(n => ({ relPath: `x${n}`, reason: 'no' }))
+  const first = store(id, items, skipped, MORNING)
+  const lists = ['find_items', 'list_duplicates', 'list_skipped']
+  const cursors = []
+  for (const tool of lists) cursors.push((await ask(tool, { library_id: id, limit: 1 })).next_cursor)
+  assert.ok(cursors.every(Boolean))
+  operations.clearScan(id)
+  assert.deepEqual(store(id, items, skipped, EVENING), first, 'the same ids, and the same paths')
+  for (const [i, tool] of lists.entries()) {
+    await assert.rejects(ask(tool, { library_id: id, limit: 1, cursor: cursors[i] }), /has changed. Start the list again/, tool)
+  }
+  await assert.rejects(ask('list_skipped', { library_id: id, cursor: cursors[0] }), /not a cursor/)
+  await assert.rejects(ask('find_items', { library_id: id, cursor: cursors[2] }), /not a cursor/)
+})
+
+test('agent: a reference is no good for another library\'s item with the same ids and path', async t => {
+  const { ask, library, store, operations } = await server(t)
+  const one = library('audiobooks', 'One')
+  const two = library('audiobooks', 'Two')
+  const first = store(one.id, [found(1)], [], MORNING)
+  const { items: [{ item }] } = await ask('find_items', { library_id: one.id })
+  assert.equal((await ask('explain_item', { item })).library_id, one.id)
+  operations.clearScan(one.id)
+  assert.deepEqual(store(two.id, [found(1)], [], EVENING), first)
+  await assert.rejects(ask('explain_item', { item }), /library has changed/)
+})
+
+test('agent: a list read while lookups finish leaves nothing out', async t => {
+  const { db, ask, library, store } = await server(t)
+  const { id } = library()
+  const issue = [{ code: 'wrong_author', severity: 'warning', label: 'Wrong author' }]
+  const { scanId } = store(id, Array.from({ length: 10 }, (_, n) => found(n, { issues: issue })))
+  const args = { library_id: id, issue: 'wrong_author', limit: 3 }
+  const first = await ask('find_items', args)
+  // Two of those just read turn out to be in order, the last one among them.
+  itemsRepo.enrichMany(db, scanId, [1, 2].map(n => ({ ...found(n), diff: null, issues: [] })))
+  const second = await ask('find_items', { ...args, cursor: first.next_cursor })
+  assert.deepEqual(pathsOf(second), ['Title 0003', 'Title 0004', 'Title 0005'])
+  assert.equal(second.total, 8, 'of everything, and not of what is left')
+  const third = await ask('find_items', { ...args, limit: 4, cursor: second.next_cursor })
+  assert.deepEqual([pathsOf(third).length, third.next_cursor], [4, null], 'the last page is known to be the last')
+  // The one it left off at has been moved.
+  itemsRepo.relocate(db, scanId, found(5).relPath, found(5).proposedRelPath, { name: 'Title 5' })
+  await assert.rejects(ask('find_items', { ...args, cursor: second.next_cursor }), /Start the list again/)
+})
+
+test('agent: a group of copies that gains one between two pages is still given', async t => {
+  const { db, ask, library, store } = await server(t)
+  const { id } = library()
+  const { scanId } = store(id, [
+    found(3, { relPath: 'A late one', pending: true, metadata: null }),
+    ...[1, 2, 3].flatMap(n => [twin(n, 'Books'), twin(n, 'Shelf')]),
+  ])
+  const first = await ask('list_duplicates', { library_id: id, limit: 1 })
+  itemsRepo.enrichMany(db, scanId, [found(3, { relPath: 'A late one' })])
+  const rest = await ask('list_duplicates', { library_id: id, cursor: first.next_cursor })
+  assert.deepEqual([...first.groups, ...rest.groups].map(group => [group.key, group.copies_total]),
+    [['asin:B000000001', 2], ['asin:B000000002', 2], ['asin:B000000003', 3]])
+  assert.equal(rest.next_cursor, null)
+})
+
+test('agent: how sure a match is reads the same as it is counted', async t => {
+  const { ask, library, store } = await server(t)
+  const { id } = library()
+  store(id, [0.8996, 0.9, 0.57, 0.7, 0.6999, 1, 0].map((confidence, n) => found(n, { confidence })))
+  const shown = (await ask('find_items', { library_id: id })).items.map(item => item.confidence)
+  assert.deepEqual(shown, [0.899, 0.9, 0.57, 0.7, 0.699, 1, 0])
+  const { confidence: bands } = await ask('scan_summary', { library_id: id })
+  for (const { from, below, count } of bands) {
+    assert.equal(shown.filter(n => n >= from && (below == null || n < below)).length, count, `shown from ${from}`)
+    const { total } = await ask('find_items', { library_id: id, min_confidence: from, ...(below != null && { below_confidence: below }) })
+    assert.equal(total, count, `asked for from ${from}`)
+  }
+  for (const limit of [0, 0.57, 0.699, 0.6995, 0.7, 0.899, 0.8996, 0.9, 1]) {
+    const total = async args => (await ask('find_items', { library_id: id, ...args })).total
+    assert.equal(await total({ max_confidence: limit }), shown.filter(n => n <= limit).length, `at most ${limit}`)
+    assert.equal(await total({ min_confidence: limit }), shown.filter(n => n >= limit).length, `at least ${limit}`)
+    assert.equal(await total({ below_confidence: limit }), shown.filter(n => n < limit).length, `below ${limit}`)
+  }
+  assert.equal((await ask('find_items', { library_id: id, max_confidence: 0.9, below_confidence: 0.6 })).total, 2, 'both hold')
+})
+
+for (const era of ['handshake', 'newest']) {
+  test(`agent: what the SDK says back is cleaned and cut too (${era})`, async t => {
+    const { call, request, client, library } = await server(t, { era })
+    const { id } = library()
+    const name = `no\nsuch\u001b[31m\u202Etool ${'x'.repeat(5000)}`
+    const { error } = await call(name)
+    assert.match(error.message, /^Tool no such\[31mtool x+…$/)
+    assert.equal([...error.message].length, MAX_TEXT)
+    const refused = await call('scan_summary', { library_id: id, [name]: 1 })
+    assert.equal(refused.isError, true)
+    assert.ok([...refused.content[0].text].length <= MAX_TEXT)
+    await request(name)
+    assert.ok(client.lines.slice(1).every(line => line.length < 2000 && !/\\u001b|\u202e/i.test(line)))
+  })
+}
+
+test('agent: a message of more than a megabyte ends the connection, and one of less does not', async t => {
+  const quiet = t.mock.method(console, 'error', () => {})
+  const db = open(path.join(temp('db'), 'a.db'))
+  t.after(() => db.close())
+  const operations = createOperations({ db, work: createDiskWork(), host: {} })
+  const [input, output] = [new PassThrough(), new PassThrough()]
+  let closed = false
+  const handle = createAgentServer({ operations }).connect({ input, output, onClose: () => { closed = true } })
+  t.after(() => handle.close())
+  const client = connect({ send: input, receive: output })
+  await client.open()
+  assert.equal((await client.call('list_libraries', { x: 'x'.repeat(1000 * 1024) })).isError, true, 'read, and answered')
+  assert.equal(closed, false)
+  input.write('x'.repeat(1024 * 1024 + 1))
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(closed, true)
+  assert.match(quiet.mock.calls.at(-1).arguments[1], /maximum size/)
+})
+
+test('agent: a scan whose lookups are still running says so', async t => {
+  const { ask, events, operations, library } = await server(t)
+  const { id, rootPath } = library()
+  fs.mkdirSync(path.join(rootPath, 'Books', 'One'), { recursive: true })
+  fs.writeFileSync(path.join(rootPath, 'Books', 'One', 'a.m4b'), 'x')
+  let answer
+  t.mock.method(mediaTypes.get('audiobooks'), 'identify', () => new Promise(resolve => {
+    answer = () => resolve({ metadata: null, error: null, fromCache: true, matchScore: 0 })
+  }))
+  const done = new Promise(resolve => events.on(channel => { if (channel === 'metadata:done') resolve() }))
+  await operations.scanLibrary(id)
+  assert.equal((await ask('scan_summary', { library_id: id })).status, 'looking_up')
+  assert.equal((await ask('list_libraries')).libraries[0].scanning, true)
+  answer()
+  await done
+  assert.equal((await ask('scan_summary', { library_id: id })).status, 'done')
+})
+
+test('agent: the kept copy is not called correct while another is where it would go', async t => {
+  const { ask, library, store, operations } = await server(t)
+  const { id, rootPath } = library()
+  const there = found(1, { relPath: inLibrary('Ann Author', 'Title 1'), proposedRelPath: null, diff: null, structural: false })
+  const { scanId } = store(id, [there, found(1)])
+  const [group] = operations.getDuplicates(scanId)
+  operations.keepCopy(scanId, group.key, path.join(rootPath, found(1).relPath))
+  const { items } = await ask('find_items', { library_id: id })
+  assert.deepEqual(items.map(item => item.standing), ['duplicate', 'unfixable'])
+  const kept = await ask('explain_item', { item: items[1].item })
+  assert.deepEqual([kept.standing, kept.duplicate.kept, kept.duplicate.destination_taken], ['unfixable', true, true])
+})
+
+test('agent: the score of a match the owner has corrected is not given', async t => {
+  const { ask, library, store, operations } = await server(t)
+  const { id, rootPath } = library()
+  const { scanId } = store(id, [found(1, { matchScore: 0.8 })])
+  const explained = async () => ask('explain_item', { item: (await ask('find_items', { library_id: id })).items[0].item })
+  assert.equal((await explained()).match.score, 0.8)
+  operations.rebuildProposal({ scanId, itemPath: path.join(rootPath, found(1).relPath), overrides: { title: 'Another' } })
+  const { edited, match } = await explained()
+  assert.deepEqual([edited, match.title, match.score], [true, 'Another', null])
 })

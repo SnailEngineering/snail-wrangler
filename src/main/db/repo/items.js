@@ -290,7 +290,7 @@ const MATCHED = `item.pending = 0 AND item.metadata IS NOT NULL AND NOT (${IGNOR
 
 function conditions({
   filter = 'all', query = '', filters = [ALL], searchFields,
-  issue = null, minConfidence = null, maxConfidence = null, fixableOnly = false, without = [],
+  issue = null, minConfidence = null, belowConfidence = null, fixableOnly = false, without = [],
 } = {}) {
   const clauses = [`(${whereFor(filters, filter)})`]
   const params = []
@@ -307,9 +307,9 @@ function conditions({
     clauses.push(`(${MATCHED} AND item.confidence >= ?)`)
     params.push(minConfidence)
   }
-  if (maxConfidence != null) {
-    clauses.push(`(${MATCHED} AND item.confidence <= ?)`)
-    params.push(maxConfidence)
+  if (belowConfidence != null) {
+    clauses.push(`(${MATCHED} AND item.confidence < ?)`)
+    params.push(belowConfidence)
   }
   if (fixableOnly) clauses.push(`(${FIXABLE})`)
   // One parameter however many there are: SQLite has a limit on those.
@@ -352,15 +352,17 @@ function confidenceBands(db, scanId) {
 }
 
 // The visible slice, plus how many there are in total so the list can say
-// "showing 60 of 812" and the keyboard can jump to the end.
-function page(db, scanId, { limit = 60, offset = 0, ...wanted } = {}) {
+// "showing 60 of 812" and the keyboard can jump to the end. `after` starts the
+// slice past that path, whether or not what is there still matches; the total is
+// of everything all the same.
+function page(db, scanId, { limit = 60, offset = 0, after = null, ...wanted } = {}) {
   const { sql, params } = conditions(wanted)
   const total = db.prepare(`SELECT count(*) AS n FROM item WHERE scan_id = ? AND ${sql}`)
     .get(scanId, ...params).n
 
   const rows = db.prepare(`
-    ${SELECT} WHERE scan_id = ? AND ${sql} ORDER BY rel_path LIMIT ? OFFSET ?
-  `).all(scanId, ...params, limit, offset)
+    ${SELECT} WHERE scan_id = ? AND ${sql}${after == null ? '' : ' AND rel_path > ?'} ORDER BY rel_path LIMIT ? OFFSET ?
+  `).all(scanId, ...params, ...(after == null ? [] : [after]), limit, offset)
 
   const issues = issuesFor(db, rows.map(r => r.id))
   return { items: rows.map(r => row(r, issues.get(r.id) ?? [])), total, offset }

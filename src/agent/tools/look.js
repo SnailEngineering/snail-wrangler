@@ -1,7 +1,7 @@
 const { clean, fitting, MAX_RESULT } = require('../shape')
-const { referenceTo, resolveItem, cursorAt, offsetFrom } = require('../refs')
+const { referenceTo, resolveItem, pathAfter, cursorAt, indexAfter } = require('../refs')
 const { valueAt } = require('../../shared/fields.mjs')
-const { standing } = require('../../shared/review.mjs')
+const { standing, standingInputs } = require('../../shared/review.mjs')
 const { stoodDown, keptPath, duplicateInfoFor } = require('../../shared/duplicates.mjs')
 const { fileMoves } = require('../../shared/sidecars.mjs')
 
@@ -22,12 +22,19 @@ const INNER_ROOM = 5 * 1024
 const LIBRARY_ID = { type: 'integer', minimum: 1, description: 'An id list_libraries gave.' }
 const PAGING = {
   limit: { type: 'integer', minimum: 1, maximum: LIST.most, default: LIST.default },
-  cursor: { type: 'string', maxLength: 40, description: 'The next_cursor of the page before, with everything else the same.' },
+  cursor: { type: 'string', maxLength: 60, description: 'The next_cursor of the page before, with everything else the same.' },
 }
 
 const closed = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 
+// How sure a match is, to three places and never rounded up: 0.8996 is under 0.9
+// wherever it is counted, so it must not be shown as 0.9. A limit is held to what is
+// shown, too. For `shown(n) >= limit` that is `n >= upTo(limit)`.
 const round = n => Math.round(n * 1000) / 1000
+const shown = n => (round(n) > n ? round(round(n) - 0.001) : round(n))
+const upTo = n => (shown(n) < n ? round(shown(n) + 0.001) : shown(n))
+const justOver = n => round(shown(n) + 0.001)
+
 const basename = p => p.split(/[\\/]/).pop()
 
 const STANDINGS = 'standing is one of: fixable (a move is proposed), correct (already where it belongs), unfixable (something is wrong and no move is offered), unidentified (looked up and not found), pending (not looked up yet), duplicate (another copy is the one being kept), ignored (the owner set it aside).'
@@ -56,14 +63,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
 
     function judge(item) {
       const duplicate = duplicateInfoFor(item, byKey, type)
-      const canFix = !item.ignored && item.changed && !!item.proposedPath && !suppressed.has(item.path)
-      return {
-        duplicate,
-        standing: standing(item, {
-          canFix, standDown: !!duplicate && !duplicate.isKeeper,
-          blocked: !!duplicate?.occupied && duplicate.isKeeper && item.changed,
-        }),
-      }
+      return { duplicate, standing: standing(item, standingInputs(item, { duplicate, suppressed })) }
     }
     return { type, suppressed, judge }
   }
@@ -72,7 +72,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
     fitting(item.issues, room, ({ code, severity, label }) => ({ code: shape.text(code), severity: shape.text(severity), label: shape.text(label) }))
 
   // Null where nothing was found: the 0 that is stored then is not an opinion.
-  const confidenceOf = item => (item.metadata && !item.pending ? round(item.confidence) : null)
+  const confidenceOf = item => (item.metadata && !item.pending ? shown(item.confidence) : null)
   // Null where nothing would change.
   const proposedFor = (item, shape) => (item.changed ? shape.text(item.proposedRelativePath) : null)
 
@@ -90,11 +90,12 @@ function lookTools(operations, { librariesFolder = null } = {}) {
     }
   }
 
-  // One page of rows already at hand.
-  function pageOf(rows, { limit = LIST.default, cursor }, scanId, shaped) {
-    const offset = offsetFrom(cursor, scanId)
-    const page = fitting(rows.slice(offset, offset + limit), LIST_ROOM, shaped)
-    return { page, total: rows.length, next: cursorAt(scanId, offset + page.length, rows.length) }
+  // One page of rows already at hand, which are in the order of `keyOf`.
+  function pageOf(rows, keyOf, { limit = LIST.default, cursor }, scan, shaped) {
+    const from = indexAfter(rows, keyOf, cursor, scan)
+    const page = fitting(rows.slice(from, from + limit), LIST_ROOM, shaped)
+    const end = from + page.length
+    return { page, total: rows.length, next: end < rows.length ? cursorAt(scan, keyOf(rows[end - 1])) : null }
   }
 
   // --- the tools ------------------------------------------------------------
@@ -131,7 +132,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
   const scanSummary = {
     name: 'scan_summary',
     title: 'Summarise a scan',
-    description: 'What the newest scan of a library found: how many items are under each filter, have each issue, and were matched how surely. The filter ids and issue codes are what find_items takes. Items the owner ignored count only towards total and the filters "all" and "ignored".',
+    description: 'What the newest scan of a library found: how many items are under each filter, have each issue, and were matched how surely. The filter ids and issue codes are what find_items takes. A confidence band runs from its from up to its below and does not include that, which is what find_items takes as min_confidence and below_confidence. Items the owner ignored count only towards total and the filters "all" and "ignored".',
     inputSchema: closed({ library_id: LIBRARY_ID }, ['library_id']),
     run({ library_id: libraryId }, shape) {
       const scan = scanIn(libraryId)
@@ -166,27 +167,34 @@ function lookTools(operations, { librariesFolder = null } = {}) {
       issue: { type: 'string', maxLength: 60, description: 'An issue code from scan_summary.' },
       query: { type: 'string', maxLength: 200, description: 'Text to look for in the path and in what the item was matched to.' },
       min_confidence: { type: 'number', minimum: 0, maximum: 1 },
-      max_confidence: { type: 'number', minimum: 0, maximum: 1 },
+      max_confidence: { type: 'number', minimum: 0, maximum: 1, description: 'This sure or less.' },
+      below_confidence: { type: 'number', minimum: 0, maximum: 1, description: 'Less sure than this.' },
       fixable_only: { type: 'boolean', description: 'Only items with a move the owner could approve.' },
       ...PAGING,
     }, ['library_id']),
     run(args, shape) {
       const { library_id: libraryId, filter = 'all', limit = LIST.default } = args
-      const { scanId } = scanIn(libraryId)
+      const scan = scanIn(libraryId)
+      const { scanId } = scan
       const filters = operations.getFilters(libraryId).map(({ id }) => id)
       // Left to itself, an unknown one is taken for "all".
       if (!filters.includes(filter)) throw new Error(`There is no such filter. This library has: ${filters.join(', ')}.`)
 
       const { type, suppressed, judge } = reviewOf(libraryId, scanId)
-      const offset = offsetFrom(args.cursor, scanId)
+      const ceilings = [
+        ...(args.max_confidence == null ? [] : [justOver(args.max_confidence)]),
+        ...(args.below_confidence == null ? [] : [upTo(args.below_confidence)]),
+      ]
       const { items, total } = operations.getPage(scanId, {
         filter, query: args.query, issue: args.issue,
-        minConfidence: args.min_confidence, maxConfidence: args.max_confidence,
+        minConfidence: args.min_confidence == null ? null : upTo(args.min_confidence),
+        belowConfidence: ceilings.length > 0 ? Math.min(...ceilings) : null,
         fixableOnly: args.fixable_only, exclude: args.fixable_only ? [...suppressed] : [],
-        limit, offset,
+        // One more than is given, to know whether there is one.
+        limit: limit + 1, after: pathAfter(operations, args.cursor, scan),
       })
-      const page = fitting(items, LIST_ROOM, item => ({
-        item: referenceTo(scanId, item),
+      const page = fitting(items.slice(0, limit), LIST_ROOM, item => ({
+        item: referenceTo(scan, item),
         path: shape.text(item.relativePath),
         proposed_path: proposedFor(item, shape),
         standing: judge(item).standing,
@@ -195,7 +203,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
         issues: issuesOf(item, shape),
         match: matchOf(item, type, shape),
       }))
-      return { items: page, total, next_cursor: cursorAt(scanId, offset + page.length, total) }
+      return { items: page, total, next_cursor: page.length < items.length ? page.at(-1).item : null }
     },
   }
 
@@ -207,16 +215,17 @@ function lookTools(operations, { librariesFolder = null } = {}) {
       item: { type: 'string', maxLength: 60, description: 'A reference find_items gave.' },
     }, ['item']),
     run({ item: reference }, shape) {
-      const { libraryId, scanId, item } = resolveItem(operations, reference)
+      const { scan, item } = resolveItem(operations, reference)
+      const { libraryId } = scan
       libraryIn(libraryId)
-      const { type, judge } = reviewOf(libraryId, scanId)
+      const { type, judge } = reviewOf(libraryId, scan.scanId)
       const { duplicate, standing: state } = judge(item)
       const match = matchOf(item, type, shape)
       const names = item.kind === 'file' ? item.sidecars ?? [] : []
       const others = duplicate?.others ?? []
 
       return {
-        item: referenceTo(scanId, item),
+        item: referenceTo(scan, item),
         library_id: libraryId,
         kind: item.kind,
         path: shape.text(item.relativePath),
@@ -231,7 +240,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
           source: shape.value(item.metadata.source),
           // How alike the names were, where that is how it was found. The score
           // of a match the owner has since corrected is not this one's.
-          score: item.matchScore > 0 && !item.edited ? round(item.matchScore) : null,
+          score: item.matchScore > 0 && !item.edited ? shown(item.matchScore) : null,
           // Under the names the edit drawer has for them.
           fields: Object.fromEntries(type.editFields.map(field => [field.id, shape.value(valueAt(item.metadata, field.from ?? field.id))])),
         },
@@ -245,7 +254,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
           kept: duplicate.isKeeper,
           destination_taken: duplicate.occupied,
           others: fitting(others, INNER_ROOM, copy => ({
-            item: referenceTo(scanId, copy), path: shape.text(copy.relativePath), ignored: copy.ignored,
+            item: referenceTo(scan, copy), path: shape.text(copy.relativePath), ignored: copy.ignored,
           })),
         },
         companions: fitting(companionsOf(item, names), INNER_ROOM, ({ name, becomes }) => ({ name: shape.text(name), becomes: shape.text(becomes) })),
@@ -267,9 +276,12 @@ function lookTools(operations, { librariesFolder = null } = {}) {
     description: 'Items found in more than one place. suggested is the copy the app would keep, chosen the one the owner picked, if any, and kept marks the one that stands. destination_taken means another copy is already where the kept one would go, so nothing can be moved until that copy is dealt with.',
     inputSchema: closed({ library_id: LIBRARY_ID, ...PAGING }, ['library_id']),
     run({ library_id: libraryId, ...paging }, shape) {
-      const { scanId } = scanIn(libraryId)
-      const { page, total, next } = pageOf(operations.getDuplicates(scanId), paging, scanId, group => {
-        const referenceAt = path => (path == null ? null : referenceTo(scanId, group.items.find(copy => copy.path === path)))
+      const scan = scanIn(libraryId)
+      // By key, which is the group's for good. The order they are found in is that
+      // of their first copies, and another copy may yet come before one of those.
+      const groups = operations.getDuplicates(scan.scanId).sort((a, b) => (a.key < b.key ? -1 : 1))
+      const { page, total, next } = pageOf(groups, group => group.key, paging, scan, group => {
+        const referenceAt = path => (path == null ? null : referenceTo(scan, group.items.find(copy => copy.path === path)))
         return {
           key: shape.text(group.key),
           suggested: referenceAt(group.suggested),
@@ -277,7 +289,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
           destination_taken: group.occupied,
           copies_total: group.items.length,
           copies: fitting(group.items, INNER_ROOM, copy => ({
-            item: referenceTo(scanId, copy),
+            item: referenceTo(scan, copy),
             path: shape.text(copy.relativePath),
             kept: copy.path === keptPath(group),
             ignored: copy.ignored,
@@ -294,8 +306,8 @@ function lookTools(operations, { librariesFolder = null } = {}) {
     description: 'What the newest scan came across and left out, and why. These are not items, and nothing is proposed for them.',
     inputSchema: closed({ library_id: LIBRARY_ID, ...PAGING }, ['library_id']),
     run({ library_id: libraryId, ...paging }, shape) {
-      const { scanId, skipped } = scanIn(libraryId)
-      const { page, total, next } = pageOf(skipped, paging, scanId, ({ relativePath, reason }) => ({
+      const scan = scanIn(libraryId)
+      const { page, total, next } = pageOf(scan.skipped, row => `${row.relativePath}\0${row.reason}`, paging, scan, ({ relativePath, reason }) => ({
         path: shape.text(relativePath), reason: shape.text(reason),
       }))
       return { skipped: page, total, next_cursor: next }

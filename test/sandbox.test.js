@@ -10,7 +10,7 @@ const systemTemp = os.tmpdir()
 const temp = fs.realpathSync.native(fs.mkdtempSync(path.join(systemTemp, 'sw-sandbox-test-')))
 const useTemp = dir => { for (const name of ['TMPDIR', 'TEMP', 'TMP']) process.env[name] = dir }
 useTemp(temp)
-delete process.env.SNAIL_TMDB_KEY
+delete process.env.TMDB_API_KEY
 test.after(() => fs.rmSync(temp, { recursive: true, force: true }))
 
 const { openSandbox, isSandbox } = require('../src/agent/sandbox')
@@ -679,8 +679,8 @@ test('sandbox: from the first one on, the process writes nowhere else', async t 
 // --- keys and the network ----------------------------------------------------------
 
 test('sandbox: a TMDB key comes from the environment, and is not left readable', t => {
-  t.after(() => { delete process.env.SNAIL_TMDB_KEY })
-  process.env.SNAIL_TMDB_KEY = ' marker-key-0123456789 '
+  t.after(() => { delete process.env.TMDB_API_KEY })
+  process.env.TMDB_API_KEY = ' marker-key-0123456789 '
   const dir = leftBehind()
   const sandbox = openSandbox({ dir })
   const root = path.join(sandbox.libraries, 'films')

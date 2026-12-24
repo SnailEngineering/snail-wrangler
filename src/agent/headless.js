@@ -7,7 +7,7 @@
 //   --offline  ask no provider anything
 //   --keep     leave a new sandbox there afterwards
 //
-// `SNAIL_TMDB_KEY` in the environment is the key for films and television.
+// `TMDB_API_KEY` in the environment is the key for films and television.
 //
 // Stdout belongs to the protocol from the first line on, and one stray word in it
 // is an error at the other end. `npm run` prints two lines of its own there, so an
@@ -24,6 +24,10 @@ const { openSandbox } = require('./sandbox')
 const { createSandboxMoves } = require('./sandbox-moves')
 const { createAgentServer } = require('./server')
 
+// How long what has been written is waited for, once there is nobody to ask for
+// more. Whoever has gone may have left the other end open and unread.
+const LAST_WORDS_MS = 2000
+
 function options() {
   try {
     return parseArgs({ options: { dir: { type: 'string' }, offline: { type: 'boolean' }, keep: { type: 'boolean' } } }).values
@@ -36,6 +40,8 @@ function options() {
 function start() {
   const { dir, offline, keep } = options()
   if (offline) http.setOffline(true)
+  // Said either way: npm keeps an `--offline` with no `--` before it for itself.
+  console.error(offline ? 'offline: no provider is asked anything' : 'online: providers are asked')
 
   const sandbox = openSandbox({ dir, keep })
   // However the process ends, short of being killed outright.
@@ -46,8 +52,9 @@ function start() {
       console.error(err.message)
     }
   })
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(signal, () => process.exit(128 + os.constants.signals[signal]))
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP', 'SIGQUIT']) {
+    // Windows has no SIGQUIT.
+    if (os.constants.signals[signal]) process.on(signal, () => process.exit(128 + os.constants.signals[signal]))
   }
 
   // As the app does when it starts: nothing is scanning yet, so a scan in a
@@ -60,8 +67,11 @@ function start() {
   server.connect({
     input: process.stdin,
     output: process.stdout,
-    // Once what has been written is on its way.
-    onClose: () => process.stdout.write('', () => process.exit()),
+    // Once what has been written is on its way, or is not going to be.
+    onClose() {
+      setTimeout(() => process.exit(), LAST_WORDS_MS)
+      process.stdout.write('', () => process.exit())
+    },
   })
   console.error(`Sandbox: ${sandbox.dir}`)
 }
