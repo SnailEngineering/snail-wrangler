@@ -282,8 +282,12 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [x] **"Select safe fixes" could give a file another song's title.** *Verified:* a track number was believed
       over the file's own title tag, and an unknown disc was taken for disc 1. A match whose title is not
       the file's is shown at 40% and never safe, in scans stored before this too
-- [ ] **Titles that still pass as the same when they are not:** two remixes of one song on a remix EP, text
-      after an unbracketed "feat.", "Untitled 1" and "Untitled 2", a 30-character tag cut before "Part II"
+- [ ] **A selection made before this outlives it.** A match now held at 40% that an older "Select safe fixes"
+      ticked stays ticked across a rescan, since its proposal has not changed. Clear and select again once,
+      or drop an approval nobody gave by hand when its match stops being safe
+- [ ] **Titles, small things.** "X!" and "X?" are the same, and so is a title cut short with "..." where an
+      ordinary word was lost. "No. IV" and "No. 4", and "ft" and "feat." before a version, are not.
+      Tens of thousands of spaces in one title take seconds
 - [ ] **Two items a layout sends to one path are both offered,** and preflight refuses both: two cuts of a film
       where the layout has no edition, two discs where it has no disc. The presets all have them
 - [ ] **A track matched by release id and a tagged copy without one are not grouped,** so both are offered

@@ -214,7 +214,11 @@ function placeTrack(item, release) {
   const found = item.track != null
     ? onDisc.tracks.find(t => t.track === item.track)
     : title && byTitle(item, title, onDisc.tracks, release)
-  return found ? { disc: onDisc.disc, ...found } : null
+  if (!found) return null
+  // Called exactly what another track is, it is most likely that one, however well
+  // it would do for this. Of two by one title, either may be meant.
+  const elsewhere = !!title && !sameTitle(title, found.title) && discs.some(d => d.tracks.some(t => sameTitle(title, t.title)))
+  return { disc: onDisc.disc, ...found, ...(elsewhere ? { titleElsewhere: true } : {}) }
 }
 
 // The one track by this title. The very title comes first, then another spelling of
@@ -239,6 +243,8 @@ function byTitle(item, title, tracks, release) {
 function stillHolds(item, metadata) {
   if (metadata.source === 'musicbrainz') {
     if (titleAgrees(item, metadata) === false) return false
+    // Made before the rest of the record was looked at for the title.
+    if (!metadata.titleChecked && !sameTitle(ownTitle(item), metadata.title)) return false
     // Found by its title alone, which has to be that one.
     if (item.track == null && !sameTitle(ownTitle(item), metadata.title)) return false
   }
@@ -277,6 +283,7 @@ function fromRelease(item, release, placed) {
     coverUrl: release.coverUrl ?? null,
     source: 'musicbrainz',
     ...(placed.discAssumed ? { discAssumed: true } : {}),
+    ...(placed.titleElsewhere ? { titleElsewhere: true } : {}),
   }
 }
 
@@ -437,7 +444,7 @@ function scoreConfidence(item, metadata, matchScore) {
   if (metadata.discAssumed) limits.push(ASSUMED_DISC)
   if (metadata.source === 'musicbrainz') {
     const agrees = titleAgrees(item, metadata)
-    if (agrees === false) limits.push(OTHER_TITLE)
+    if (agrees === false || metadata.titleElsewhere) limits.push(OTHER_TITLE)
     if (agrees === null && placeDisagrees(item, metadata)) limits.push(ASSUMED_DISC)
   }
   return Math.min(sure, ...limits)

@@ -18,13 +18,19 @@ const LATIN = { ø: 'o', ł: 'l', đ: 'd', ð: 'd', þ: 'th', ß: 'ss', æ: 'ae'
 
 // Letters and numbers of every script, a space where anything else was. An accent
 // is left out of a Latin letter; a mark in any other script is part of the letter.
+// A sharp or a flat is another key, and "No. 4" is "#4".
 const spaced = s => String(s ?? '').replace(/[™℠®©]/g, '').normalize('NFKD').toLowerCase()
   .replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1').normalize('NFC')
   .replace(/[øłđðþßæœı]/g, letter => LATIN[letter])
+  .replace(/♯|(?<=(?:^|[^\p{L}\p{N}])[a-g])#/gu, ' sharp ').replace(/♭/g, ' flat ')
   .replace(/['’‘`´ʼ]/g, '').replace(/&/g, ' and ')
-  .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim()
+  .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim().replace(/(?<=^| )no (?=\d)/g, '')
 
-const compact = s => spaced(s).replace(/ /g, '')
+// Spaces come and go between words, but one between two numbers is what keeps
+// "Op. 10 No. 1" from being "Op. 101".
+const closeUp = s => s.replace(/(?<!\d) | (?!\d)/g, '')
+
+const compact = s => closeUp(spaced(s))
 
 // The same but for case, accents and punctuation. One that is nothing but
 // punctuation has only itself to be the same as.
@@ -51,7 +57,7 @@ function wordsOf(s) {
 }
 
 // Who else is on it, wherever in the title that is said.
-const GUEST_RE = /\s*(?:[[(]\s*(?:feat|ft|featuring)\b[^\])]*[\])]|\s(?:feat|ft|featuring)\b\.?\s[^[(]*)/gi
+const GUEST_RE = /\s*(?:[[(]\s*(?:feat|ft|featuring)\b[^\])]*[\])]|\s(?:feat|ft|featuring)\b\.?\s(?:(?!\s[-–—/]\s|,?\s(?:part|pt)\b)[^[(])*)/gi
 
 // What is said of a track beside its name: in brackets, or after a dash.
 const ASIDE_RE = /[[(]([^\])]*)[\])]?|\s[-–—]\s+([^[(]*)/g
@@ -65,26 +71,51 @@ const VERSION = new Set([
   'live', 'unplugged', 'concert', 'remix', 'remixed', 'rmx', 'mix', 'edit', 'dub', 'extended', 'version', 'acoustic', 'demo', 'instrumental',
   'karaoke', 'acapella', 'cappella', 'orchestral', 'mono', 'stereo', 'take', 'outtake', 'rehearsal', 'session', 'sessions', 'alternate', 'alternative',
   'early', 'rough', 'reprise', 'medley', 'cover', 'single', 'radio', 'intro', 'outro', 'interlude', 'prelude',
+  'bootleg', 'rework', 'reworked', 'refix', 'vip', 'mashup', 'flip', 'redux', 'remake', 'reimagined', 'rerecorded', 'club', 'vocal', 'cut', 'sped', 'slowed', 'alt', 'ver',
+  // In other languages, as they are once their accents are off.
+  'vivo', 'directo', 'direct', 'acustico', 'acustica', 'acoustique', 'akustik', 'konzert', 'remixe', 'maqueta', 'versao', 'versione', 'концерт', 'ремикс',
 ])
+// And where words are not parted by spaces.
 
-// `{ name, aside }`. A version the whole record is of goes without saying, and on
-// half of all live albums only the tags say it: `record` is what the record is called.
-function partsOf(title, record) {
+const VERSION_CJK_RE = /ライ[ブヴ]|ミックス|アコースティック|インスト|カラオケ|デモ|[バヴ]ァ?ージョン|라이브|리믹스|现场|現場|伴奏/
+const isVersion = word => VERSION.has(word) || VERSION_CJK_RE.test(word)
+const saysVersion = words => words.some(isVersion)
+
+// A guest's name is nobody's business here, but what follows one may be the version
+// or the part: "feat. Orla Live", "feat. Orla II".
+const PART_SAID_RE = /\b(?:part|pt|no|vol|volume|act)\b\.?\s*[#\divx]|\s(?:ii|iii|iv|vi|vii|viii|ix)[\])]?\s*$/i
+const withoutGuests = title => title.replace(GUEST_RE, all => (saysVersion(wordsOf(all)) || PART_SAID_RE.test(all) ? all : ' '))
+
+// The name, and what is said beside it that is of the song.
+function partsOf(title) {
   const asides = []
-  const name = title.replace(GUEST_RE, ' ').replace(ASIDE_RE, (all, bracketed, dashed) => {
+  const name = withoutGuests(title).replace(ASIDE_RE, (all, bracketed, dashed) => {
     // After a dash there may as well be another song's name.
-    if (dashed && !PRESSING_RE.test(spaced(dashed)) && !/^from\b/i.test(dashed) && !wordsOf(dashed).some(word => VERSION.has(word))) return all
+    if (dashed && !PRESSING_RE.test(spaced(dashed)) && !/^from\b/i.test(dashed) && !saysVersion(wordsOf(dashed))) return all
     asides.push(bracketed ?? dashed)
     return ' '
   })
-  const given = new Set(wordsOf(record))
-  const goesWithoutSaying = aside => {
-    const versions = wordsOf(aside).filter(word => VERSION.has(word))
-    return versions.length > 0 && versions.every(word => given.has(word) || (word === 'live' && isLive(record)))
-  }
-  const kept = asides.filter(aside => !PRESSING_RE.test(spaced(aside)) && !goesWithoutSaying(aside))
   // A title that is all brackets is its own name.
-  return compact(name) ? { name, aside: kept.join(' ') } : { name: title, aside: '' }
+  if (!compact(name)) return { name: title, asides: [] }
+  return { name, asides: asides.filter(aside => compact(aside) && !PRESSING_RE.test(spaced(aside))) }
+}
+
+// "Live, Part 2" and "Live 2" say more than where it was played.
+const saysPart = aside => PART_SAID_RE.test(aside) || /^live \d{1,2}$/.test(spaced(aside))
+
+// What is left of the asides without the version the whole record is of, which goes
+// without saying: on half of all live albums only the tags say it. An aside with more
+// in it, as whose remix it is, is kept; but where it was played may go too, if the
+// other title says nothing at all.
+function unsaid(asides, record, others) {
+  const given = new Set(wordsOf(record))
+  return asides.filter(aside => {
+    const words = wordsOf(aside)
+    const versions = words.filter(isVersion)
+    if (versions.length === 0 || !versions.every(word => given.has(word) || (word === 'live' && isLive(record)))) return true
+    if (words.every(word => isVersion(word) || ['en', 'dal', 'ao'].includes(word))) return false
+    return others.length > 0 || versions.some(word => word !== 'live') || saysPart(aside)
+  })
 }
 
 // --- comparing them -------------------------------------------------------
@@ -114,28 +145,41 @@ function wordsAgree(a, b) {
   }
   const [x, y] = [weighed(a), weighed(b)]
   if (x.length === 0 || y.length === 0) return false
-  if (x.join('') === y.join('')) return true
+  if (closeUp(x.join(' ')) === closeUp(y.join(' '))) return true
   return x.length === y.length && x.every((word, i) => word === y[i] || misspelt(word, y[i]))
 }
 
 // What one title says beside the name and the other does not may be left out, but
 // not which version or which part it is. Where it was played may, if both are live.
 function asidesAgree(a, b) {
-  const [x, y] = [wordsOf(a), wordsOf(b)]
-  const [short, long] = x.length <= y.length ? [x, y] : [y, x]
-  if (short.join(' ') === 'live' && long[0] === 'live') return !long.slice(1).some(word => VERSION.has(word))
-  if (x.length > 0 && y.length > 0) return wordsAgree(a, b)
-  return ![...x, ...y].some(word => VERSION.has(word) || /\d/.test(word))
+  const [short, long] = [a.join(' '), b.join(' ')].sort((x, y) => wordsOf(x).length - wordsOf(y).length)
+  const [x, y] = [wordsOf(short), wordsOf(long)]
+  if (x.join(' ') === 'live' && y[0] === 'live') return !saysVersion(y.slice(1)) && !saysPart(long)
+  if (x.length > 0 && y.length > 0) return wordsAgree(short, long)
+  return ![...x, ...y].some(word => isVersion(word) || /\d/.test(word))
 }
 
-// An ID3v1 tag has room for thirty characters.
-const cutShort = (own, title) => own.trim().length >= 28 && own.trim().length <= 30 && compact(title).startsWith(compact(own)) &&
-  !partsOf(title, '').aside
+// A title that ran out of room: an ID3v1 tag has thirty characters, and some
+// programs end theirs with dots. Not where a number or a version was cut, or may
+// have been cut in two.
+function cutShort(own, title) {
+  const dotted = /(?:\.{3}|…)\s*$/.test(own)
+  const kept = compact(own)
+  if (dotted ? kept.length < 15 : own.trim().length < 28 || own.trim().length > 30) return false
+  if (!compact(title).startsWith(kept) || partsOf(title).asides.length > 0) return false
+  if (PART_RE.test(spaced(own).split(' ').at(-2) ?? '')) return false
+  // From the word it stops in, or just after.
+  const plain = spaced(title).split(' ')
+  let [at, length] = [0, 0]
+  while (at < plain.length && length + plain[at].length < kept.length) length += plain[at++].length
+  return !wordsOf(title).slice(at).some(word => isVersion(word) || /\d/.test(word))
+}
 
 function agrees(own, title, record) {
   if (sameTitle(own, title) || wordsAgree(own, title) || cutShort(own, title)) return true
-  const [a, b] = [partsOf(own, record), partsOf(title, record)]
-  return wordsAgree(a.name, b.name) && asidesAgree(a.aside, b.aside)
+  const [a, b] = [partsOf(own), partsOf(title)]
+  return wordsAgree(a.name, b.name) &&
+    (asidesAgree(a.asides, b.asides) || asidesAgree(unsaid(a.asides, record, b.asides), unsaid(b.asides, record, a.asides)))
 }
 
 // --- one file and its match -----------------------------------------------
@@ -143,7 +187,19 @@ function agrees(own, title, record) {
 // "Track 07", "Untitled": there because something had to be.
 const PLACEHOLDER_RE = /^(?:(?:audio ?)?track ?\d*|untitled(?: track)?(?: ?\d+)?|unknown(?: title| track)?)$/
 
-const ownTitle = item => item.trackTitle || parseTrackName(item.folderName).title
+// What a web page or a file name left in the tag is no part of the title.
+const ENTITIES = { amp: '&', quot: '"', apos: "'", '#39': "'", '#039': "'" }
+const cleaned = title => title.replace(/&(amp|quot|apos|#0?39);/gi, (_, name) => ENTITIES[name.toLowerCase()])
+  .replace(/(?<=\S)\.(?:mp3|flac|m4a|ogg|opus|wav|aac|wma)$/i, '')
+
+const ownTitle = item => cleaned(item.trackTitle || parseTrackName(item.folderName).title || '')
+
+// A placeholder may still say which one it is, and then it has to be this one.
+function otherNumber(own, metadata) {
+  const numberIn = title => (PLACEHOLDER_RE.test(spaced(title)) ? /\d+$/.exec(spaced(title))?.[0] : null)
+  const [mine, theirs] = [numberIn(own), numberIn(metadata.title) ?? metadata.track]
+  return mine != null && theirs != null && Number(mine) !== Number(theirs)
+}
 
 // The title with who it is by, or its number, taken off the front.
 function spellings(item, title, metadata) {
@@ -162,7 +218,7 @@ function titleAgrees(item, metadata) {
   const own = ownTitle(item)
   if (!own || !metadata.title) return null
   if (sameTitle(own, metadata.title)) return true
-  if (PLACEHOLDER_RE.test(spaced(own))) return null
+  if (PLACEHOLDER_RE.test(spaced(own))) return otherNumber(own, metadata) ? false : null
   const record = `${metadata.album ?? ''} ${metadata.edition ?? ''}`
   return spellings(item, own, metadata).some(spelling => agrees(spelling, metadata.title, record))
 }
