@@ -351,12 +351,17 @@ function scanOperations(app) {
 
   // --- reading the current scan -------------------------------------------
 
-  // What is under way in a library: its walk, or the lookups behind one. Not
-  // one that was told to stop, though its last read may still be coming back.
-  const scanState = libraryId => ({
-    walking: isWalking(libraryId),
-    lookingUp: [...unfinished].some(run => run.libraryId === libraryId && !run.cancelled),
-  })
+  // What is under way in a library: its walk, or the lookups behind one. One
+  // that was told to stop is neither, and is `stopping` until its last read or
+  // lookup has come back.
+  function scanState(libraryId) {
+    const runs = [...unfinished].filter(run => run.libraryId === libraryId)
+    return {
+      walking: isWalking(libraryId),
+      lookingUp: runs.some(run => !run.cancelled),
+      stopping: walks.get(libraryId)?.cancelled === true || runs.some(run => run.cancelled),
+    }
+  }
 
   const getScan = libraryId => session.describeScan(db, libraryId)
   function clearScan(libraryId) {

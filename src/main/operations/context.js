@@ -95,7 +95,7 @@ function createContext({ db, work, host, events }) {
 
   // A scan belongs to exactly one library, and every path in it is relative to
   // that library's root — so the root has to be looked up, never assumed.
-  function scanLibrary(scanId) {
+  function libraryOfScan(scanId) {
     const scan = scansRepo.get(db, scanId)
     if (!scan) throw new Error(`no scan ${scanId}`)
     const library = session.libraryOr(db, scan.libraryId)
@@ -113,7 +113,7 @@ function createContext({ db, work, host, events }) {
   return {
     db, work, host, events, enrichments, unfinished, walks, isWalking,
     assertNotWalking, interrupted, checkInterrupted, isQuiet, discardRuns, typeFor, cacheFor,
-    scanLibrary, toRelative, toRenderer,
+    libraryOfScan, toRelative, toRenderer,
   }
 }
 

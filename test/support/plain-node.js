@@ -12,8 +12,10 @@ Module._load = function (request, ...rest) {
   if (/^electron(\/|$)/.test(request)) throw new Error('an operation asked for Electron')
   return realLoad.call(this, request, ...rest)
 }
-// Every lookup is in the cache.
-https.get = () => { throw new Error('an operation asked the network') }
+// Every lookup is in the cache. Counted as well as refused: an error thrown in a
+// lookup is reported on its item, and would go unnoticed here.
+let asked = 0
+https.get = () => { asked++; throw new Error('an operation asked the network') }
 
 const { createOperations, createEvents } = require('../../src/main/operations')
 const { open } = require('../../src/main/db')
@@ -23,9 +25,11 @@ const cacheRepo = require('../../src/main/db/repo/cache')
 async function main() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sw-plain-'))
   const db = open(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'sw-plain-db-')), 'a.db'))
-  const files = () => fs.readdirSync(root, { recursive: true, withFileTypes: true })
+  // Every file, by path, with what is in it.
+  const files = () => Object.fromEntries(fs.readdirSync(root, { recursive: true, withFileTypes: true })
     .filter(e => e.isFile() && e.name !== 'moves.log')
-    .map(e => path.relative(root, path.join(e.parentPath, e.name)).split(path.sep).join('/')).sort()
+    .map(e => path.join(e.parentPath, e.name))
+    .map(p => [path.relative(root, p).split(path.sep).join('/'), fs.readFileSync(p, 'utf8')]))
 
   const cache = cacheRepo.forProvider(db, 'audnexus')
   for (const [asin, title] of [['B000000001', 'One'], ['B000000002', 'Two']]) {
@@ -63,6 +67,7 @@ async function main() {
   saw.restored = files()
   db.close()
 
+  saw.asked = asked
   saw.heard = [...heard].sort()
   saw.loaded = Object.keys(require.cache)
   console.log(JSON.stringify(saw))

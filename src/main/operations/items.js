@@ -10,7 +10,7 @@ const itemsRepo = require('../db/repo/items')
 
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
 function itemOperations(app) {
-  const { db, work, host, scanLibrary, toRelative } = app
+  const { db, work, host, libraryOfScan, toRelative } = app
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.
@@ -24,10 +24,10 @@ function itemOperations(app) {
     filters.describe(filtersFor(session.libraryOr(db, libraryId)))
 
   const getCounts = scanId =>
-    itemsRepo.counts(db, scanId, filtersFor(scanLibrary(scanId)))
+    itemsRepo.counts(db, scanId, filtersFor(libraryOfScan(scanId)))
 
   function getPage(scanId, options) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     const type = mediaTypes.get(library.mediaType)
     const { items, total, offset } = itemsRepo.page(db, scanId, {
       ...options, filters: filtersFor(library), searchFields: type?.searchFields,
@@ -36,7 +36,7 @@ function itemOperations(app) {
   }
 
   function getActionCounts(scanId, options) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     const root = library.rootPath
     return {
       ...itemsRepo.actionCounts(db, scanId, {
@@ -51,14 +51,14 @@ function itemOperations(app) {
   }
 
   function approveItem(scanId, itemPath, approved) {
-    const relPath = session.relativeWithin(scanLibrary(scanId).rootPath, itemPath)
+    const relPath = session.relativeWithin(libraryOfScan(scanId).rootPath, itemPath)
     if (!relPath) return false
     itemsRepo.setApprovedOne(db, scanId, relPath, approved)
     return true
   }
 
   function approveMatching(scanId, options) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     return itemsRepo.approveMatching(db, scanId, {
       ...options,
       filters: filtersFor(library),
@@ -69,7 +69,7 @@ function itemOperations(app) {
   }
 
   function getApproved(scanId) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     const type = mediaTypes.get(library.mediaType)
     return itemsRepo.listApprovedItems(db, scanId).map(item => session.toItem(library.rootPath, item, type))
   }
@@ -77,7 +77,7 @@ function itemOperations(app) {
   // Set an item aside, or take it back. Refused while files are being moved: the
   // batch was checked with it in it, or without.
   function ignoreItem(scanId, itemPath, ignored) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     work.assertIdle(library)
     const relPath = session.relativeWithin(library.rootPath, itemPath)
     return !!relPath && itemsRepo.setIgnored(db, scanId, relPath, !!ignored)
@@ -87,7 +87,7 @@ function itemOperations(app) {
   // rarely on the same page as the first — so it runs here over the whole scan
   // and returns only the groups.
   function getDuplicates(scanId) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     const type = mediaTypes.get(library.mediaType)
     const root = library.rootPath
     const candidates = itemsRepo.listForGrouping(db, scanId).map(item => ({
@@ -134,7 +134,7 @@ function itemOperations(app) {
   // it happens. Built here rather than in the renderer, which no longer holds
   // the rows.
   async function exportPlan({ scanId, filter, query, exclude }) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     const libraryPath = library.rootPath
     const excluded = new Set(toRelative(libraryPath, exclude))
 

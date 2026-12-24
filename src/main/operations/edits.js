@@ -4,7 +4,7 @@ const itemsRepo = require('../db/repo/items')
 
 // The edit drawer: searching a provider, and proposing an item again.
 function editOperations(app) {
-  const { db, typeFor, scanLibrary } = app
+  const { db, typeFor, libraryOfScan } = app
 
   // --- lookups and edits ---------------------------------------------------
 
@@ -33,7 +33,7 @@ function editOperations(app) {
   // work out where it would land. Pure: no write, so it is safe to call on
   // every keystroke for the live preview.
   function computeOverride(scanId, itemPath, overrides) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     const type = typeFor(library)
     const root = library.rootPath
 

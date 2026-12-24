@@ -13,7 +13,7 @@ const { transaction } = require('../db')
 function moveOperations(app) {
   const {
     db, work, events, enrichments, assertNotWalking, checkInterrupted, isQuiet, typeFor,
-    scanLibrary, toRelative, flush,
+    libraryOfScan, toRelative, flush,
   } = app
 
   // --- executing ----------------------------------------------------------
@@ -51,7 +51,7 @@ function moveOperations(app) {
   }
 
   async function executeProposals({ scanId, approved }) {
-    const library = scanLibrary(scanId)
+    const library = libraryOfScan(scanId)
     return whileChanging(library, 'move', job => {
       // What was confirmed was read from rows an earlier batch had left behind.
       if (checkInterrupted(library)) {
