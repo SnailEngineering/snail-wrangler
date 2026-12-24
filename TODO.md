@@ -274,6 +274,16 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [ ] **An ASIN the region does not sell is swapped for another edition's**, at 0.95, which "Select safe
       fixes" accepts: `[B003P2WO5E]` became `[B003ZWFO7E]`. Decide whether that needs a look first
 
+### Found while building agent access (24 Dec 2026)
+
+- [ ] **Tracks of one album are duplicates of each other.** *Verified:* `idField` for music is `releaseId`,
+      and `duplicateKey` takes an id before anything else, so every track matched to one release is one
+      group, and all but one are stood down
+- [ ] **TMDB is not credited.** Its terms ask for its name and "This product uses the TMDB API but is not
+      endorsed or certified by TMDB". Neither the app nor the README has it
+- [ ] **TMDB records can be kept too long.** Its terms allow six months. An entry is refreshed after 90 days,
+      but only when it is asked for again, and nothing removes one that never is
+
 Needs the owner, so not for an unattended session: signing and notarization, anything in Phase 10
 that needs another machine, media-server integration, update notices, dependency majors, releases.
 

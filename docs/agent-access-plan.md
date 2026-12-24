@@ -174,7 +174,7 @@ What stands in the way today, all of it small:
 - `console.log` would corrupt stdio. In `src/main` only `index.js` uses it. The headless entry still
   points `console.log` at stderr first.
 
-A TMDB key comes from `SNAIL_TMDB_KEY` in the environment, never through a tool.
+A TMDB key comes from `TMDB_API_KEY` in the environment, never through a tool.
 
 ---
 
@@ -258,7 +258,7 @@ switch). Tests.
 - `move(libraryId, paths)` checks the library root, then every source, destination and companion file,
   approves exactly those items, and calls the ordinary `execute`. `undo` checks every path from
   `planUndo` first: `moves.log` is a file, and could name anywhere. `addLibrary` checks the folder.
-- In-memory secrets backend. `SNAIL_TMDB_KEY` is saved as the shared key when set.
+- In-memory secrets backend. `TMDB_API_KEY` is saved as the shared key when set.
 - `http.setOffline(true)` makes `getJson` answer `{ error: 'offline' }` before it touches the network.
 - `close()` closes the database, and deletes the directory only if this call made it.
 
@@ -476,7 +476,8 @@ side do not share a cached answer. Stale refresh with a scope.
 - For each: scan, read every proposal, move, rescan. **A second scan should propose nothing.** Then undo
   and compare with the start. Those two checks find most mistakes without anyone judging a title.
 - Look for the ASIN problem in other types: an `{imdb-…}` in a film's folder that disagrees with the match.
-- Films and television need `SNAIL_TMDB_KEY`. Without it, test them from a filled cache and say so.
+- Films and television are tested from a cache filled with made-up records, never live: see "TMDB and
+  agents" below.
 - Each bug gets its own commit and a test that failed first. Anything over about an hour, or that needs
   a decision, goes in `TODO.md`. Stop after one pass over all four types.
 
@@ -705,5 +706,21 @@ Each has a default, and work goes ahead on it.
 1. **May an agent start a full scan at any time?** It stops nothing, but it reads the whole share, and for music
    reads every tag. *Default:* yes, one at a time, ten minutes apart per library.
 2. **Is one switch for the whole app enough,** or should each library opt in? *Default:* one switch.
-3. **Is there a TMDB key the hunt in chunk 10 may use?** *Default:* no; films and television are tested from a
-   filled cache.
+3. **May agents see film and television libraries?** *Default:* no, until TMDB says they may. See below.
+
+---
+
+## Changes since this was written
+
+**TMDB and agents (24 Dec 2026).** TMDB's API terms, 1.C, forbid using the API or its content "in connection
+with, including for training, a machine learning (ML) or artificial intelligence (AI) based Application".
+An agent reading TMDB matches is close enough to that to stay away from. So:
+
+- In the app (chunk 12), the agent server leaves out film and television libraries: not listed, and refused by
+  id or item reference as though they were not there. Which types those are is something a media type
+  declares, not a list of names in `src/agent/`. The words beside the switch say so.
+- Suggestions (13 to 15) are therefore for audiobooks and music.
+- In the sandbox those types work, on made-up records only. No agent looks anything up on TMDB.
+
+**Chunk 4b.** What the review of chunk 4 left, done before chunk 5: tracks of one album grouped as duplicates,
+cursors and references that outlive a discarded scan, and smaller things.
