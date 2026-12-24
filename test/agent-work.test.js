@@ -425,6 +425,26 @@ test('work: a correction is shown and nothing is stored', async t => {
   assert.equal((await h.item('One')).item, item)
 })
 
+test('work: a correction keeps as much of a title as a scan would', async t => {
+  const h = await working(t)
+  await h.scan()
+  const { item } = await h.item('One')
+  const volume = title => ({ asin: 'B000000103', title, subtitle: 'Ann Keeper: The Rise and Fall', authors: [{ name: 'Bea Writer' }], seriesPrimary: { name: 'Lamplight : The Next Watch (abridged)' } })
+  for (const n of [1, 2]) {
+    await online(() => withProvider(saying(volume(`LAMPLIGHT: THE HARBOUR WARS, VOLUME #${n}`)), async () => {
+      const { proposed_path: proposed } = await h.ask('preview_correction', { item, provider_id: 'B000000103' })
+      assert.equal(proposed, native(`Bea Writer/Lamplight - The Next Watch (abridged)/LAMPLIGHT - THE HARBOUR WARS, VOLUME #${n} [B000000103]`))
+    }))
+  }
+})
+
+test('work: a corrected title is shown as it was given', async t => {
+  const h = await working(t)
+  await h.scan()
+  const { item } = await h.item('One')
+  assert.equal((await h.ask('preview_correction', { item, fields: { title: 'Fen: A Tale' } })).proposed_path, native('Ann Author/Fen - A Tale [B000000001]'))
+})
+
 test('work: a correction the drawer would not take is refused', async t => {
   const h = await working(t)
   await h.scan()

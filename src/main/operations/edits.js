@@ -35,9 +35,11 @@ function editOperations(app) {
   // it otherwise. An edit of something else keeps it too, and says so in what is
   // stored, since the next one and a rescan go by that.
   function keptTitle(type, item, root, pattern) {
-    if (item.edited || !item.metadata) return item.metadata?.keptTitle ?? null
+    if (!item.metadata || item.metadata.keptTitle) return item.metadata?.keptTitle ?? null
     try {
-      return type.propose(item, item.metadata, root, { pattern }).keptTitle ?? null
+      // One edited already is proposed as the drawer did it, and says what it used.
+      const how = item.edited ? 'rebuild' : 'propose'
+      return type[how](item, item.metadata, root, { pattern }).keptTitle ?? null
     } catch (err) {
       // Nowhere to go as it is, which may be what the edit is for.
       if (err instanceof TemplateError) return null

@@ -269,8 +269,10 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [ ] **Which pressing of a record is picked is chance.** Every pressing of *The Dark Side of the Moon*
       scores the same, so the first listed wins: a 2011 "Experience Edition", whose year and edition
       then go in the folder name. Prefer the pressing whose track count, year or edition fits the files
-- [ ] **A title is cut at its first colon.** "STAR TREK: THE EUGENICS WARS, VOLUME #2" is filed as
-      `STAR TREK [B002UZN2BW]`, and so would volume one be (`shortTitle` in `audnexus.js`)
+- [x] **A title was cut at its first colon.** "STAR TREK: THE EUGENICS WARS, VOLUME #2" was filed as
+      `STAR TREK [B002UZN2BW]`, and so would volume one be. `audiobooks/title.js` decides what is cut now. A
+      folder that has the short title keeps it unless a volume number is gone, so one cut to `Star Trek`
+      before this is not offered the rest. Two such folders side by side would be a sign of it
 - [ ] **An ASIN the region does not sell is swapped for another edition's**, at 0.95, which "Select safe
       fixes" accepts: `[B003P2WO5E]` became `[B003ZWFO7E]`. Decide whether that needs a look first
 
@@ -320,6 +322,11 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [ ] **A season half filed and scanned again** leaves the rest unidentified: `S02Exx` beside them is no evidence yet
 - [ ] **`S01E05-E44` reads as correct** though there is no episode 44: only the first number is checked
 - [ ] **A season folder at the library's root,** `Staffel 2` or `S2`, is read as the show as well
+- [ ] **Titles in other alphabets compare as equal** for films, television and music: `compact()` in `match.js`
+      drops every letter that is not Latin, so a wrong folder passes as correct. Audiobooks have their own
+      `key` in `title.js`. Match scores rest on `compact()` too, so it needs a change of its own
+- [ ] **"Approve all matching" takes offers where only the wording of a title differs** for the other three types.
+      Audiobooks leave those out now, as their tab always said
 - [ ] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
 - [ ] **Undoing past a rescan leaves a row for a folder that is gone,** where a loose film had been given one
 - [ ] The summary offers no Undo when the only film in a batch was parted from its files. Move history does

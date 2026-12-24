@@ -18,6 +18,9 @@ const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../fi
 // disagreement, and a book usually has more than one of them at once.
 const BAD_STRUCTURE = ['ep_export', 'flat_books', 'anomaly', 'deep_nesting']
 
+// In the right place, and only its title is worded otherwise.
+const TITLE_DIFFERS = `item.cosmetic = 1 AND ${diffFlag('title')} = 1`
+
 const FILTERS = [
   {
     id: 'issues',
@@ -100,7 +103,7 @@ const FILTERS = [
     id: 'title_differs',
     label: 'Title differs',
     help: "Correctly filed, but the folder title differs from Audible's. Never bulk-selected.",
-    where: `item.cosmetic = 1 AND ${diffFlag('title')} = 1`,
+    where: TITLE_DIFFERS,
   },
   {
     id: 'number_style',
@@ -116,4 +119,4 @@ const FILTERS = [
   },
 ]
 
-module.exports = { FILTERS, BAD_STRUCTURE }
+module.exports = { FILTERS, BAD_STRUCTURE, TITLE_DIFFERS }

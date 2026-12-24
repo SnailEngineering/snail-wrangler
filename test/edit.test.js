@@ -285,6 +285,21 @@ test('edit: a subtitle belongs to the title it came with, and to no other', asyn
   await rescanned(lion)
 })
 
+test('edit: a title typed in another case is still so after an edit of something else', async t => {
+  const spelt = 'Made Up/Season 1/S01E01 - part 1.mkv'
+  for (const [make, rel, typed, then, expected] of [
+    [books, ONE, 'ONE', { seriesPosition: '2' }, 'Ann Author/Numbers/02 - ONE [B000000001]'],
+    [t => films(t, ['A Film (1999)']), 'A Film (1999)', 'A FILM', { year: '2000' }, 'A FILM (2000)'],
+    [t => television(t, [spelt]), spelt, 'PART 1', { showName: 'Mine' }, 'Mine/Season 01/Mine - S01E01 - PART 1.mkv'],
+    [album, SECOND, 'SECOND SONG', { year: '1990' }, 'Band/1990 - Record/2-02 - SECOND SONG.mp3'],
+  ]) {
+    const h = await make(t)
+    openDrawer(h, rel).type({ title: typed }).apply()
+    assert.equal(openDrawer(h, rel).type(then).apply().proposedRelativePath, native(expected))
+    await rescanned(h)
+  }
+})
+
 // --- how sure ------------------------------------------------------------------
 
 const safe = h => h.operations.getActionCounts(h.scanId, { filter: 'all' }).safe

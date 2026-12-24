@@ -4,10 +4,12 @@ const classifier = require('./classifier')
 const detect = require('./detect')
 const { names, parseBookFolder } = require('./folder-name')
 const { computeIssues } = require('./issues')
-const { FILTERS } = require('./filters')
-const { TOKENS, TEMPLATES } = require('./layout')
+const { FILTERS, TITLE_DIFFERS } = require('./filters')
+const { TOKENS, TEMPLATES, DEFAULT_PATTERN } = require('./layout')
+const { shortTitle, acceptableTitles, cutOf, sameTitle } = require('./title')
 const { diffLocation } = require('../../structure')
-const { compact } = require('../../match')
+const { parse } = require('../../templates')
+const { sanitizeSegment } = require('../../paths')
 const { editOf } = require('../edit')
 
 // The audiobook media type. Everything Audible-shaped lives in this directory;
@@ -30,6 +32,17 @@ const AUDIBLE_REGIONS = [
   { value: 'jp', label: 'Japan' },
   { value: 'br', label: 'Brazil' },
 ]
+
+// What a title is judged by beside the record: the one the folder has, and whether
+// the layout has room for the number of the book.
+const givenFor = (item, pattern) => ({
+  name: parseBookFolder(item.folderName).title,
+  numbered: parse(pattern || DEFAULT_PATTERN).flat().some(node => node.name === 'position'),
+})
+
+// The title an edit of something else must leave as it is: one that could have been
+// cut, or was, for what the series or the folder's name said. Spelt as the folder is.
+const settledTitle = (metadata, title) => (cutOf(metadata) ? sanitizeSegment(title) : null)
 
 const audiobooks = {
   id: 'audiobooks',
@@ -130,6 +143,9 @@ const audiobooks = {
   // disagree.
   filters: FILTERS,
 
+  // How a title is worded is a judgement about one book, and is made one at a time.
+  notBulk: TITLE_DIFFERS,
+
   // The layout presets a library of this type can be pointed at, and the
   // tokens a hand-written pattern may use. `templates[0]` is what a library
   // that has never chosen gets.
@@ -193,18 +209,20 @@ const audiobooks = {
   // other — the job is fixing bad names, not churning good ones. "The Lion: Son
   // of the Forest" should not become "The Lion".
   propose(item, metadata, root, { matchScore, pattern } = {}) {
-    const build = options => {
-      const proposal = audnexus.buildProposal(item, metadata, root, { matchScore, pattern, ...options })
+    const given = givenFor(item, pattern)
+    const build = title => {
+      const proposal = audnexus.buildProposal(item, metadata, root, { matchScore, pattern, keepTitle: title })
       const proposedRelativePath = path.relative(root, proposal.proposedPath)
       return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, audiobooks) }
     }
 
-    const first = build()
-    if (!first.diff.title) return first
+    const title = shortTitle(metadata, given)
+    const first = build(title)
+    if (!first.diff.title) return { ...first, keptTitle: settledTitle(metadata, title) }
 
-    const current = parseBookFolder(item.folderName).title
-    const accepted = audnexus.acceptableTitles(metadata).some(t => compact(t) === compact(current))
-    return accepted ? { ...build({ keepTitle: current }), keptTitle: current } : first
+    const current = given.name
+    const accepted = acceptableTitles(metadata, given).some(t => sameTitle(t, current))
+    return accepted ? { ...build(current), keptTitle: current } : { ...first, keptTitle: settledTitle(metadata, title) }
   },
 
   // What the edit drawer's fields mean, laid over whatever the item already
@@ -223,14 +241,19 @@ const audiobooks = {
     const its = title === current.title ? current.subtitle ?? null : null
     const subtitle = record && title === record.title ? record.subtitle ?? its : its
 
+    // One typed by hand is used as it was typed, for as long as nobody changes it.
+    const { titleTyped: _, ...kept } = current
+    const typed = given('title') ? !(record && title === record.title) : !!current.titleTyped
+
     // The form has the first author only. The others stay with the book.
     const authors = taken(asin)?.authors ?? current.authors ?? []
     const author = given('author') ? value('author') : authors[0]
     const seriesName = value('seriesName')
     return {
-      ...current,
+      ...kept,
       asin,
       title,
+      ...(typed ? { titleTyped: true } : {}),
       subtitle,
       authors: author ? [author, ...authors.slice(1).filter(other => other !== author)] : [],
       narrators: narrators ?? [],
@@ -245,9 +268,13 @@ const audiobooks = {
   // instruction, so no title is kept back from it. One nobody touched stays as the
   // folder had it: `keptTitle`, from `propose`.
   rebuild(item, metadata, root, { pattern } = {}) {
-    const proposal = audnexus.buildProposal(item, metadata, root, { pattern, keepTitle: metadata.keptTitle })
+    const title = metadata.keptTitle || shortTitle(metadata, givenFor(item, pattern))
+    const proposal = audnexus.buildProposal(item, metadata, root, { pattern, keepTitle: title })
     const proposedRelativePath = path.relative(root, proposal.proposedPath)
-    return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, audiobooks) }
+    return {
+      proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, audiobooks),
+      keptTitle: metadata.keptTitle ?? settledTitle(metadata, title),
+    }
   },
 }
 
