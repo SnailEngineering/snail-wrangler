@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { valueAt } from '../../shared/fields.mjs'
+import { valueAt, fieldsFrom, validate } from '../../shared/fields.mjs'
 
 // Override an item's metadata by hand, or by picking a different match from the
 // provider. Typing only ever previews — nothing is written until Apply — so
@@ -9,15 +9,6 @@ import { valueAt } from '../../shared/fields.mjs'
 // Which fields the form has is the media type's answer, down to what a valid
 // one looks like: a book is edited by author, series and ASIN, a film by year,
 // edition and IMDb id. Nothing here names any of them.
-
-function fieldsFrom(metadata, editFields, fallbackTitle = '') {
-  const out = {}
-  for (const field of editFields) {
-    const found = valueAt(metadata, field.from ?? field.id)
-    out[field.id] = String(found ?? (field.required && fallbackTitle ? fallbackTitle : '') ?? '')
-  }
-  return out
-}
 
 const initialFields = (item, editFields) =>
   fieldsFrom(item.metadata ?? {}, editFields, item.folderName)
@@ -39,30 +30,7 @@ function extractProviderId(raw, pattern) {
   return null
 }
 
-// A field is wrong when it does not match the shape the type declared, or when
-// it has been filled in without the field it depends on — a series number
-// means nothing without a series.
 const GONE = 'This item is not in the current scan any more. Re-scan, then try again.'
-
-function validate(values, editFields) {
-  const errors = {}
-  for (const field of editFields) {
-    const value = String(values[field.id] ?? '').trim()
-
-    if (field.required && !value) {
-      errors[field.id] = 'Required'
-      continue
-    }
-    if (value && field.pattern && !new RegExp(field.pattern, 'i').test(value)) {
-      errors[field.id] = field.patternHelp ?? 'Not a valid value'
-      continue
-    }
-    if (value && field.requires && !String(values[field.requires] ?? '').trim()) {
-      errors[field.requires] = field.requiresHelp ?? 'Needed for this'
-    }
-  }
-  return errors
-}
 
 export default function EditDrawer({ item, type, libraryId, scanId, onClose, onApplied }) {
   const editFields = type?.editFields ?? []

@@ -26,7 +26,7 @@ async function server(t, { era } = {}) {
   const events = createEvents()
   const operations = createOperations({ db, work: createDiskWork(), host: {}, events })
   const [input, output] = [new PassThrough(), new PassThrough()]
-  const handle = createAgentServer({ operations }).connect({ input, output })
+  const handle = createAgentServer({ operations, events }).connect({ input, output })
   t.after(() => handle.close())
   const client = connect({ send: input, receive: output, era })
   const opened = await client.open()
@@ -64,11 +64,12 @@ for (const era of ['handshake', 'newest']) {
     assert.ok(opened.capabilities.tools)
     const { result: { tools } } = await request('tools/list')
     assert.deepEqual(tools.map(tool => tool.name),
-      ['list_libraries', 'scan_summary', 'find_items', 'explain_item', 'list_duplicates', 'list_skipped'])
+      ['list_libraries', 'scan_summary', 'find_items', 'explain_item', 'list_duplicates', 'list_skipped',
+        'start_scan', 'scan_progress', 'search_provider', 'preview_correction'])
     assert.match(tools.find(tool => tool.name === 'find_items').description, /moved or undone, start the list again/)
     for (const tool of tools) {
       assert.equal(tool.inputSchema.additionalProperties, false, tool.name)
-      assert.equal(tool.annotations.readOnlyHint, true, tool.name)
+      assert.equal(tool.annotations.readOnlyHint, tool.name !== 'start_scan', tool.name)
     }
     assert.equal((await ask('list_libraries')).libraries[0].name, 'Shelf')
   })
@@ -82,8 +83,9 @@ test('agent: the SDK is not loaded until somebody connects', () => {
   assert.equal(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }).trim(), '0')
 })
 
-test('agent: it is given operations that look and nothing else', () => {
-  assert.ok(AGENT_OPERATIONS.every(name => /^(get|list)[A-Z]|^scanState$/.test(name)), AGENT_OPERATIONS.join())
+test('agent: it is given operations that look, scan and ask, and nothing else', () => {
+  assert.deepEqual(AGENT_OPERATIONS.filter(name => !/^(get|list)[A-Z]/.test(name)),
+    ['scanState', 'scanLibrary', 'scanFolder', 'searchMetadata', 'fetchMetadataById', 'previewProposal'])
   assert.throws(() => createAgentServer({ operations: {} }), /no operation called/)
 })
 
@@ -342,12 +344,13 @@ test('agent: where a library is stays with the owner', async t => {
 test('agent: an operation that fails is an answer, without the path in it', async t => {
   const db = open(path.join(temp('db'), 'a.db'))
   t.after(() => db.close())
-  const operations = createOperations({ db, work: createDiskWork(), host: {} })
+  const events = createEvents()
+  const operations = createOperations({ db, work: createDiskWork(), host: {}, events })
   const root = temp('root')
   operations.addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Shelf' })
   const failing = { ...operations, getScan() { throw new Error(`EIO: i/o error, read '${root}'\nat x`) } }
   const [input, output] = [new PassThrough(), new PassThrough()]
-  const handle = createAgentServer({ operations: failing }).connect({ input, output })
+  const handle = createAgentServer({ operations: failing, events }).connect({ input, output })
   t.after(() => handle.close())
   const client = connect({ send: input, receive: output })
   await client.open()
@@ -510,10 +513,11 @@ test('agent: a message of more than a megabyte ends the connection, and one of l
   const quiet = t.mock.method(console, 'error', () => {})
   const db = open(path.join(temp('db'), 'a.db'))
   t.after(() => db.close())
-  const operations = createOperations({ db, work: createDiskWork(), host: {} })
+  const events = createEvents()
+  const operations = createOperations({ db, work: createDiskWork(), host: {}, events })
   const [input, output] = [new PassThrough(), new PassThrough()]
   let closed = false
-  const handle = createAgentServer({ operations }).connect({ input, output, onClose: () => { closed = true } })
+  const handle = createAgentServer({ operations, events }).connect({ input, output, onClose: () => { closed = true } })
   t.after(() => handle.close())
   const client = connect({ send: input, receive: output })
   await client.open()

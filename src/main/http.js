@@ -57,8 +57,18 @@ function setOffline(on) {
   offline = !!on
 }
 
+const refused = new Map()
+
+// For a process that must never ask one host, whatever else it asks. `why` is
+// what every request to it is answered with, and is never remembered either.
+function refuseHost(host, why) {
+  refused.set(host, why)
+}
+
 function getOnce(url, { timeoutMs, maxBytes }) {
   if (offline) return Promise.resolve({ error: 'offline' })
+  const why = refused.get(new URL(url).hostname)
+  if (why) return Promise.resolve({ error: why })
   return new Promise(resolve => {
     const req = https.get(url, { headers: { 'User-Agent': USER_AGENT } }, res => {
       const status = res.statusCode
@@ -136,4 +146,4 @@ function rateLimiter(minIntervalMs, { now = Date.now, sleep = delay } = {}) {
   }
 }
 
-module.exports = { getJson, setOffline, rateLimiter, retryAfterMs }
+module.exports = { getJson, setOffline, refuseHost, rateLimiter, retryAfterMs }

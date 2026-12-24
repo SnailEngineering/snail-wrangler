@@ -58,6 +58,7 @@ function editOperations(app) {
     if (!result) return null
     return {
       proposedPath: result.rebuilt.proposedPath,
+      proposedRelativePath: result.proposedRelativePath,
       confidence: result.rebuilt.confidence,
       changed: result.diff.changed,
       diff: result.diff,

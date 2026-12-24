@@ -12,14 +12,34 @@
 // Stdout belongs to the protocol from the first line on, and one stray word in it
 // is an error at the other end. `npm run` prints two lines of its own there, so an
 // agent is set up with the command above, or with `npm run --silent headless --`.
-for (const name of ['log', 'info', 'debug']) console[name] = console.error
+//
+// Nor is stderr private: a client may show it to its agent. The app's own code logs
+// there as it does in the app, with paths and whole errors, so here each line is
+// cleaned like anything else an agent is sent. An error keeps what it says and the
+// first places it passed through; what else it carries, an address with a key in it
+// for one, is left out.
+const { clean } = require('./shape')
+
+function said(value) {
+  if (!(value instanceof Error)) return clean(value)
+  const { message, stack = '' } = value
+  const at = message ? stack.indexOf(message) : -1
+  const frames = at < 0 ? [] : stack.slice(at + message.length).split('\n').filter(line => /^\s+at /.test(line)).slice(0, 3)
+  return [message || value.name, ...frames.map(line => line.trim())].map(clean).join(' ')
+}
+// The console's own, which does not mind that nobody is reading any more.
+const write = console.error
+for (const name of ['log', 'info', 'debug', 'warn', 'error']) {
+  console[name] = (...args) => write('%s', args.map(said).join(' '))
+}
 
 const os = require('os')
 const { parseArgs } = require('util')
 const http = require('../main/http')
+const mediaTypes = require('../main/media')
 const scansRepo = require('../main/db/repo/scans')
 const { createDiskWork } = require('../main/disk-work')
-const { createOperations } = require('../main/operations')
+const { createOperations, createEvents } = require('../main/operations')
 const { openSandbox } = require('./sandbox')
 const { createSandboxMoves } = require('./sandbox-moves')
 const { createAgentServer } = require('./server')
@@ -32,7 +52,8 @@ function options() {
   try {
     return parseArgs({ options: { dir: { type: 'string' }, offline: { type: 'boolean' }, keep: { type: 'boolean' } } }).values
   } catch (err) {
-    console.error(`${err.message}\nUsage: node src/agent/headless.js [--dir <sandbox>] [--offline] [--keep]`)
+    console.error(err.message)
+    console.error('Usage: node src/agent/headless.js [--dir <sandbox>] [--offline] [--keep]')
     process.exit(2)
   }
 }
@@ -40,6 +61,11 @@ function options() {
 function start() {
   const { dir, offline, keep } = options()
   if (offline) http.setOffline(true)
+  // Everything here is for an agent, scans included. What is in the cache of a kept
+  // sandbox is still read, which is how these types are tried out.
+  for (const { notForAgents } of mediaTypes.list()) {
+    if (notForAgents) http.refuseHost(notForAgents.host, notForAgents.why)
+  }
   // Said either way: npm keeps an `--offline` with no `--` before it for itself.
   console.error(offline ? 'offline: no provider is asked anything' : 'online: providers are asked')
 
@@ -62,8 +88,9 @@ function start() {
   scansRepo.settleInterrupted(sandbox.db)
 
   // An empty host: with no `saveFile`, nothing can be written past the sandbox.
-  const operations = createOperations({ db: sandbox.db, work: createDiskWork(), host: {} })
-  const server = createAgentServer({ operations, sandboxMoves: createSandboxMoves(operations, sandbox) })
+  const events = createEvents()
+  const operations = createOperations({ db: sandbox.db, work: createDiskWork(), host: {}, events })
+  const server = createAgentServer({ operations, events, sandboxMoves: createSandboxMoves(operations, sandbox) })
   server.connect({
     input: process.stdin,
     output: process.stdout,

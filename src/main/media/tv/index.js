@@ -1,5 +1,6 @@
 const path = require('path')
 const tmdbTv = require('./tmdb-tv')
+const { NOT_FOR_AGENTS } = require('../tmdb-terms')
 const detect = require('./detect')
 const classifier = require('./classifier')
 const { names, parseEpisodeName } = require('./episode')
@@ -24,6 +25,7 @@ const tv = {
   // Namespaced apart from the movie cache: a show and a film can share a name,
   // and "Fargo" is both.
   provider: 'tmdb-tv',
+  notForAgents: NOT_FOR_AGENTS,
   idLabel: 'Episode',
   idField: 'episodeId',
   icon: '<path d="M14 20h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H14a4 4 0 0 1-4-4V24a4 4 0 0 1 4-4ZM18 20l6-8m6 8-6-8"/>',

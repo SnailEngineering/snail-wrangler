@@ -74,13 +74,15 @@ const music = {
     byline: 'album',
   },
 
+  // `ofItem` is what a record found by its id says nothing about: it has a track
+  // list, and which of them this file is stays as it was.
   editFields: [
     { id: 'albumArtist', label: 'Album artist', required: true },
     { id: 'album', label: 'Album', required: true },
     { id: 'year', label: 'Year', placeholder: '(none)', pattern: '^\\d{4}$', patternHelp: 'Four digits, e.g. 1969' },
-    { id: 'disc', label: 'Disc', placeholder: '(single disc)', pattern: '^\\d{1,2}$', patternHelp: 'A number, e.g. 2' },
-    { id: 'track', label: 'Track', pattern: '^\\d{1,3}$', patternHelp: 'A number, e.g. 1' },
-    { id: 'title', label: 'Track title', placeholder: '(none)' },
+    { id: 'disc', label: 'Disc', ofItem: true, placeholder: '(single disc)', pattern: '^\\d{1,2}$', patternHelp: 'A number, e.g. 2' },
+    { id: 'track', label: 'Track', ofItem: true, pattern: '^\\d{1,3}$', patternHelp: 'A number, e.g. 1' },
+    { id: 'title', label: 'Track title', ofItem: true, placeholder: '(none)' },
     { id: 'edition', label: 'Edition', placeholder: '(none)' },
     {
       id: 'releaseId',

@@ -49,6 +49,20 @@ function createSandboxMoves(operations, sandbox) {
     return operations.addLibrary({ mediaType, rootPath, name, options })
   }
 
+  // Asked right before a scan, which reads whatever the root is by then: one put
+  // there as a link since the library was added would have the names in somebody
+  // else's folder given to an agent. `top` is the folder in the root that is to be
+  // scanned, when it is not all of it. A walk goes through no link it comes across,
+  // only one it was started at.
+  //
+  // What is left is anything swapped for a link while the scan runs: a folder the
+  // walk has yet to reach, or a file it has found and whose tags it has yet to read.
+  // That takes a program that could read what the link leads to anyway.
+  function assertScannable(libraryId, top = null) {
+    const library = libraryIn(libraryId)
+    if (top != null) assertHeld(path.join(library.rootPath, top), 'the folder')
+  }
+
   // `paths` are relative to the library, as its newest scan has them. Exactly
   // those are approved and moved.
   async function move(libraryId, paths) {
@@ -101,7 +115,7 @@ function createSandboxMoves(operations, sandbox) {
     return operations.undoBatch(library.id, batchId)
   }
 
-  return Object.freeze({ libraries: sandbox.libraries, addLibrary, move, undo })
+  return Object.freeze({ libraries: sandbox.libraries, addLibrary, assertScannable, move, undo })
 }
 
 module.exports = { createSandboxMoves }

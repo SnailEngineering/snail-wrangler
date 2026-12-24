@@ -294,6 +294,11 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [ ] **An album with no titles in its tags and a hidden first track** is numbered one song out, and is safe.
       More files in the folder than on the record would show it
 
+- [ ] **The edit drawer changes what nobody edited.** *Verified,* four ways: picking a music search result puts
+      the album's name in the track title and blanks its disc and number; any edit to a film drops an
+      edition known only from its folder; any edit to a two-episode file makes it one episode; and on an
+      unidentified item every required field starts as the file's name, "Album artist" and "Show" included.
+      A blank season or episode also becomes 0
 - [ ] **TMDB is not credited.** Its terms ask for its name and "This product uses the TMDB API but is not
       endorsed or certified by TMDB". Neither the app nor the README has it
 - [ ] **TMDB records can be kept too long.** Its terms allow six months. An entry is refreshed after 90 days,

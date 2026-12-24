@@ -167,6 +167,7 @@ function describeLibrary(db, library) {
     name: library.name,
     rootPath: library.rootPath,
     layout: library.layout,
+    createdAt: library.createdAt,
     // The type's declared defaults underneath whatever this library was given,
     // so a setting added to a type later reaches libraries created before it.
     options: {
@@ -306,7 +307,7 @@ function describeType(type) {
   if (!type) return null
   const {
     id, label, kind, service, status, unit, metric, icon, settings, roles, names,
-    capabilities, idLabel, idField, templates, tokens, card, editFields, searchWith, dupeFields, dupeId, dupeSplit, dupeNote, searchHint,
+    capabilities, idLabel, idField, templates, tokens, card, editFields, searchWith, dupeFields, dupeId, dupeSplit, dupeNote, searchHint, notForAgents,
   } = type
   return {
     id, label, kind, service, status, unit, metric, icon, settings, idLabel, idField,
@@ -323,6 +324,8 @@ function describeType(type) {
     dupeSplit: dupeSplit ?? [],
     dupeNote: dupeNote ?? null,
     searchHint: searchHint ?? null,
+    // Why its provider may not be asked for an agent, where it may not.
+    notForAgents: notForAgents?.why ?? null,
     // The layout presets this type offers and the tokens a hand-written
     // pattern may use, so the settings screen can offer both without knowing
     // that an audiobook has a series.

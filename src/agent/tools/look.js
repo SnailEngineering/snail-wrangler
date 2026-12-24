@@ -1,6 +1,7 @@
-const { clean, fitting, MAX_RESULT } = require('../shape')
+const { clean, fitting } = require('../shape')
 const { referenceTo, resolveItem, pathAfter, cursorAt, indexAfter } = require('../refs')
-const { valueAt } = require('../../shared/fields.mjs')
+const common = require('./common')
+const { LIST_ROOM, LIBRARY_ID, ITEM, closed, shown, upTo, justOver, fixedBy, matchOf, fieldsOf } = common
 const { standing, standingInputs } = require('../../shared/review.mjs')
 const { stoodDown, keptPath, duplicateInfoFor } = require('../../shared/duplicates.mjs')
 const { fileMoves } = require('../../shared/sidecars.mjs')
@@ -14,37 +15,20 @@ const { fileMoves } = require('../../shared/sidecars.mjs')
 const READ_ONLY = { readOnlyHint: true, openWorldHint: false }
 
 const LIST = { default: 20, most: 50 }
-// What a list may take up, leaving room for what goes round it; and what one of
-// the shorter lists inside a single item may.
-const LIST_ROOM = MAX_RESULT - 1024
+// What one of the shorter lists inside a single item may take up.
 const INNER_ROOM = 5 * 1024
 
-const LIBRARY_ID = { type: 'integer', minimum: 1, description: 'An id list_libraries gave.' }
 const PAGING = {
   limit: { type: 'integer', minimum: 1, maximum: LIST.most, default: LIST.default },
   cursor: { type: 'string', maxLength: 60, description: 'The next_cursor of the page before, with everything else the same.' },
 }
-
-const closed = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
-
-// How sure a match is, to three places and never rounded up: 0.8996 is under 0.9
-// wherever it is counted, so it must not be shown as 0.9. A limit is held to what is
-// shown, too. For `shown(n) >= limit` that is `n >= upTo(limit)`.
-const round = n => Math.round(n * 1000) / 1000
-const shown = n => (round(n) > n ? round(round(n) - 0.001) : round(n))
-const upTo = n => (shown(n) < n ? round(shown(n) + 0.001) : shown(n))
-const justOver = n => round(shown(n) + 0.001)
 
 const basename = p => p.split(/[\\/]/).pop()
 
 const STANDINGS = 'standing is one of: fixable (a move is proposed), correct (already where it belongs), unfixable (something is wrong and no move is offered), unidentified (looked up and not found), pending (not looked up yet), duplicate (another copy is the one being kept), ignored (the owner set it aside).'
 
 function lookTools(operations, { librariesFolder = null } = {}) {
-  function libraryIn(id) {
-    const library = operations.listLibraries().find(l => l.id === id)
-    if (!library) throw new Error('There is no such library. Use list_libraries.')
-    return library
-  }
+  const libraryIn = id => common.libraryIn(operations, id)
 
   function scanIn(libraryId) {
     libraryIn(libraryId)
@@ -75,20 +59,6 @@ function lookTools(operations, { librariesFolder = null } = {}) {
   const confidenceOf = item => (item.metadata && !item.pending ? shown(item.confidence) : null)
   // Null where nothing would change.
   const proposedFor = (item, shape) => (item.changed ? shape.text(item.proposedRelativePath) : null)
-
-  // What the item was matched to, in the three slots its card has.
-  function matchOf({ metadata }, { card, idField }, shape) {
-    if (!metadata) return null
-    const at = field => shape.value(valueAt(metadata, field))
-    const detail = at(card?.pill)
-    const more = at(card?.pillDetail?.field)
-    return {
-      title: at(card?.title ?? 'title'),
-      detail: detail != null && more != null ? shape.text(`${detail} ${card.pillDetail.prefix ?? ''}${more}`) : detail,
-      by: at(card?.byline),
-      provider_id: at(idField),
-    }
-  }
 
   // One page of rows already at hand, which are in the order of `keyOf`.
   function pageOf(rows, keyOf, { limit = LIST.default, cursor }, scan, shaped) {
@@ -201,7 +171,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
         confidence: confidenceOf(item),
         approved: item.approved,
         issues: issuesOf(item, shape),
-        match: matchOf(item, type, shape),
+        match: matchOf(item.metadata, type, shape),
       }))
       return { items: page, total, next_cursor: page.length < items.length ? page.at(-1).item : null }
     },
@@ -212,7 +182,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
     title: 'Explain an item',
     description: `Everything known about one item: what it was matched to and how surely, what is wrong, what the proposed move would fix, other copies of it, and the files that go with it. ${STANDINGS}`,
     inputSchema: closed({
-      item: { type: 'string', maxLength: 60, description: 'A reference find_items gave.' },
+      item: ITEM,
     }, ['item']),
     run({ item: reference }, shape) {
       const { scan, item } = resolveItem(operations, reference)
@@ -220,7 +190,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
       libraryIn(libraryId)
       const { type, judge } = reviewOf(libraryId, scan.scanId)
       const { duplicate, standing: state } = judge(item)
-      const match = matchOf(item, type, shape)
+      const match = matchOf(item.metadata, type, shape)
       const names = item.kind === 'file' ? item.sidecars ?? [] : []
       const others = duplicate?.others ?? []
 
@@ -231,7 +201,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
         path: shape.text(item.relativePath),
         proposed_path: proposedFor(item, shape),
         standing: state,
-        would_fix: item.changed ? type.diffOrder.filter(key => item.diff[key] && type.diffLabels[key]).map(key => type.diffLabels[key]) : [],
+        would_fix: item.changed ? fixedBy(item.diff, type) : [],
         issues: issuesOf(item, shape),
         lookup_error: shape.text(item.lookupError),
         confidence: confidenceOf(item),
@@ -241,8 +211,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
           // How alike the names were, where that is how it was found. The score
           // of a match the owner has since corrected is not this one's.
           score: item.matchScore > 0 && !item.edited ? shown(item.matchScore) : null,
-          // Under the names the edit drawer has for them.
-          fields: Object.fromEntries(type.editFields.map(field => [field.id, shape.value(valueAt(item.metadata, field.from ?? field.id))])),
+          fields: fieldsOf(item.metadata, type.editFields, shape),
         },
         approved: item.approved,
         edited: item.edited,

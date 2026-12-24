@@ -15,8 +15,15 @@ const BREAKS = /[\t\n\v\f\r\u0085\u2028\u2029]+/g
 // out a message nobody sees; and halves of a character.
 const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu
 
+// A provider takes its key in the address, so what follows the `?` in one is left
+// out, and a key is left out wherever it is. Before the text is cut, or half a key
+// would be left at the end. The first always takes in the whole address, or a long
+// run of them would be gone over again from each.
+const QUERY = /(\bhttps?:\/\/[^\s?#'"]*)(?:[?#][^\s'"]*)?/gi
+const KEY = /(api_?key=)[^\s&'"]+/gi
+
 function clean(value) {
-  const text = String(value).replace(BREAKS, ' ').replace(UNSEEN, '')
+  const text = String(value).replace(BREAKS, ' ').replace(UNSEEN, '').replace(QUERY, '$1').replace(KEY, '$1…')
   // By character, so that a cut never leaves half of one.
   const characters = text.length > MAX_TEXT ? [...text] : []
   return characters.length > MAX_TEXT ? `${characters.slice(0, MAX_TEXT - 1).join('')}…` : text

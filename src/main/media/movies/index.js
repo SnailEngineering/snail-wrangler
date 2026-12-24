@@ -1,5 +1,6 @@
 const path = require('path')
 const tmdb = require('./tmdb')
+const { NOT_FOR_AGENTS } = require('../tmdb-terms')
 const detect = require('./detect')
 const classifier = require('./classifier')
 const { names, parseMovieFolder } = require('./folder-name')
@@ -21,6 +22,7 @@ const movies = {
   unit: 'Movies',
   metric: { id: 'cachedLookups', label: 'Cached lookups' },
   provider: 'tmdb',
+  notForAgents: NOT_FOR_AGENTS,
   idLabel: 'TMDB ID',
   idField: 'tmdbId',
   icon: '<path d="M9 12h30v25H9zM9 20h30M17 12l-3 8m11-8-3 8m11-8-3 8"/>',

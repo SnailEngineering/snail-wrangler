@@ -23,7 +23,8 @@ const session = require('../main/session')
 // which is as short a time as this can make it and not none; and it could move
 // the files itself. Nor can this see a folder on the same disk mounted inside
 // the sandbox a second time (a bind mount), which takes an administrator.
-// Reading is not confined at all: only writing is.
+// Reading is not confined, only writing is: where a scan starts is checked, and
+// what is swapped for a link while it runs is not.
 
 const PREFIX = 'sw-headless-'
 const MARKER = '.snail-wrangler-sandbox'
