@@ -22,6 +22,9 @@ deliberately and the phase order carries real dependencies.
 - **Package manager**: npm
 - **Entry point**: `npm start`
 - **Tests**: `npm test` (`node --test`)
+- **End-to-end**: `npm run e2e` builds the renderer and drives the real app on temp folders, with its
+  own profile and no network. It needs a display, so it is not part of `npm test`. Isolation lives in
+  `e2e/app.js`; nothing in `src/` knows about it
 
 ## Media types
 
@@ -200,10 +203,14 @@ reported as a move the roles cannot name. Rules:
 - **Loose files** are reported and left alone unless the library turns on `foldFlatFiles` (see
   File operations): giving a flat film a folder means moving a file. The scanner asks each type's
   `filesIn` hook which loose files in a folder are items
+- **A film in parts** is one item, filed as `Title (Year) - cd1.ext`, `- cd2.ext` (`parts.js`). A folder
+  per disc is one film too, and nothing inside it is renamed (`discs.js`)
+- **A folder of videos** is one film unless its files clearly name different ones (`shelf.js`)
 
 ## TMDB API
 
-Base URL: `https://api.themoviedb.org/3`, key in the query string, per library.
+Base URL: `https://api.themoviedb.org/3`, key in the query string. Movie and TV
+libraries share one key unless a library has its own (see Storage).
 
 - `GET /search/movie?query={title}&primary_release_year={year}` — a year-qualified search that finds
   nothing is retried without the year: the year in a folder name is often the thing that is wrong
@@ -216,7 +223,10 @@ Base URL: `https://api.audnex.us`
 
 Key endpoints:
 - `GET /books/{asin}` — full book detail (title, authors, series, series position, cover image URL)
-- `GET /books?title={title}&author={author}` — search by title/author
+
+A title search goes to Audible itself, at the configured region's own host (`audible.js`), since
+Audnexus answers by ASIN only. Searches and misses are cached per region; a book found by ASIN is
+shared between them.
 
 No API key required. Rate-limit politely (1 req/s is fine).
 
@@ -226,7 +236,9 @@ No API key required. Rate-limit politely (1 req/s is fine).
    (`never scanned` · `scanning` · `needs attention` · `clean` · `not configured` · `coming soon`)
    and four metrics. Adding one is: pick a media type, pick its root, name it, fill in whatever the
    type declares it needs
-1. **Scan** — walk the library root, build a tree of item-level folders. A folder dropped onto the
+1. **Scan** — walk the library root, build a tree of item-level folders. Refused when the root is
+   missing, unreadable or unexpectedly empty. Hidden folders and the ones a NAS keeps for itself are
+   never looked in (`src/main/ignored.js` is the one list). A folder dropped onto the
    review screen is a **partial scan** (`library:scan-folder`): only the top-level folder it is in
    is walked — the artist, author, show or film, since that is the unit a type's cross-item
    reasoning stays inside — and every other item is copied from the latest scan unchanged, so the
@@ -263,6 +275,11 @@ No API key required. Rate-limit politely (1 req/s is fine).
   stays next to the library, so past moves survive the removal and can still be undone
 - **Moves log** — `moves.log` (JSON, appended per batch) is written next to each library after every
   run, so moves can be undone even if the app's own database is lost. The log stays authoritative
+- **One thing at a time per library** — while it is being walked, a library refuses moves, undo and a
+  new root; while its files are moving, it refuses a scan, a discard and removal. Other libraries
+  carry on
+- **Quitting never cuts a single move short** — `disk-work.js` knows what is running and
+  `quit-guard.js` asks: finish, stop after the current one, or stay
 - **NAS access** — assumes the library path is locally mounted; no SFTP layer
 - **Theme** — `system` | `light` | `dark`, in global settings. `system` is stored as `system`, so
   the app keeps following the OS. `src/shared/theme.mjs` is the one place the two background
@@ -346,7 +363,8 @@ gets a client blocked.
 - `GET /release/?query=release:"…" AND artist:"…"&fmt=json` — the search. The query is Lucene, so a
   quote inside an album name is escaped before it can end a term and turn the rest into syntax
 - `GET /release/{mbid}?inc=recordings+artist-credits+release-groups` — the track list, which a
-  search result does not carry. Resolved once per record and cached, so a hundred-track box set is
+  search result does not carry. If it cannot be fetched the lookup has failed: a record without its
+  tracks is never cached as an answer. Resolved once per record and cached, so a hundred-track box set is
   one search and one lookup rather than two hundred of either
 - A MusicBrainz release id written into the file by Picard skips the search entirely
 - Cover art comes from `https://coverartarchive.org/release/{mbid}/front-250`, which is derivable
@@ -375,6 +393,12 @@ folders; an episode and a track are files, and moving one renames it.
 - **`moves.log` entries carry `kind` and `group`.** `group` ties one item's several renames
   together so undo reverses the set or none of it. Entries written before any of this have no
   `kind` and read as `'folder'`, which is what all of them were
+- **Its paths are relative to the library**, so a log outlives a remount. Undo writes `undoing`, then
+  `undone` or `kept`, under the batch it reverses
+- **A batch cut short by a crash is settled from the disk.** `src/main/reconcile.js` compares what was
+  planned with what is there, appends what it finds and never moves anything. `reconcile` is one
+  uninterrupted step and must not await; `lookAhead` reads the disk for it beforehand, at startup
+  only, and is dropped if the log changed or the app moved a file meanwhile
 
 ## Storage
 
@@ -409,7 +433,16 @@ nor the settings screen knows what an audiobook library wants.
 A field the type marks `credential` is sealed with `safeStorage` on the way into the database
 (`src/main/secrets.js`; stored as given where no keychain exists) and **never sent to the
 renderer**. Every library that crosses IPC goes through `session.forRenderer`, which replaces the
-credentials with `credentialsSet`, and a blank credential in a settings save means "keep it".
+credentials with `credentialsSet`, and a blank credential in a settings save means "keep it". One
+declared `shared: '<name>'` can be held once for the app, sealed the same way in `app_setting`; a
+library's own key comes first, and the shared one goes with the last library that could use it.
+
+What the user decided about an item belongs to the item at that path and survives a rescan: hand
+edits, which duplicate to keep (`keptFor`), and being ignored (`item.extra.ignored`). An ignored item
+is never approved, moved or counted as work.
+
+IPC handlers live in `src/main/ipc/`, one file per concern. `src/main/ipc.js` builds what they share
+(`context.js`) and hands it to each.
 
 The home screen's cards come from `librariesRepo.overview` — one query per library for the newest
 scan, its item count and how many of those items have at least one issue. Whether a scan is
