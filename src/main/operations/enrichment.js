@@ -16,7 +16,7 @@ const KEEP_SCANS = 3
 
 // The lookups that run behind a scan: what each item turns out to be, and where it should go.
 function createEnrichment(app) {
-  const { db, send, enrichments, unfinished } = app
+  const { db, events, enrichments, unfinished } = app
 
   // --- enrichment ---------------------------------------------------------
 
@@ -228,7 +228,7 @@ function createEnrichment(app) {
     }
 
     try {
-      send('metadata:done', {
+      events.emit('metadata:done', {
         libraryId: run.libraryId, scanId: run.scanId, ...counts,
         cancelled: true, enriching: false, error: messageOf(err),
       })
@@ -310,7 +310,7 @@ function createEnrichment(app) {
       // Whether it is approved or ignored is the user's, and either may have
       // changed since the walk read it.
       const { approved: _a, ignored: _i, ...shown } = enriched
-      send('metadata:item', { libraryId, scanId, item: shown, done, total: items.length })
+      events.emit('metadata:item', { libraryId, scanId, item: shown, done, total: items.length })
     }
 
     if (run.discarded) return
@@ -320,7 +320,7 @@ function createEnrichment(app) {
     if (enrichments.get(libraryId) === run) enrichments.delete(libraryId)
     unfinished.delete(run)
 
-    send('metadata:done', { libraryId, scanId, ...progress() })
+    events.emit('metadata:done', { libraryId, scanId, ...progress() })
 
     // Not awaited: the library is already usable and this only warms the cache
     // for next time.

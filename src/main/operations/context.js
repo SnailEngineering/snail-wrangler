@@ -1,27 +1,36 @@
-const { dialog } = require('electron')
 const session = require('../session')
 const { reconcile } = require('../reconcile')
 const mediaTypes = require('../media')
 const cacheRepo = require('../db/repo/cache')
 const scansRepo = require('../db/repo/scans')
 
-// What the handlers share: the window, the runs and walks under way, and the
-// questions every one of them asks before it touches a library. One for each
-// `registerHandlers`, made before any handler is.
-function createContext({ windowFor, db, work }) {
-  const currentWindow = () => {
-    const win = typeof windowFor === 'function' ? windowFor() : windowFor
-    return win && !win.isDestroyed() ? win : null
+// What the operations have to say while they run, for anyone listening.
+// `on` takes `(channel, data)` for every event and answers how to stop.
+function createEvents() {
+  const listeners = new Set()
+  return {
+    on(listener) {
+      listeners.add(listener)
+      return () => listeners.delete(listener)
+    },
+    // Progress is a courtesy to whoever is watching. Nobody watching, or
+    // somebody watching badly, is no reason for the work behind it to fail.
+    emit(channel, data) {
+      for (const listener of listeners) {
+        try {
+          listener(channel, data)
+        } catch (err) {
+          console.error(`[events] ${channel}: a listener failed:`, err)
+        }
+      }
+    },
   }
-  // Progress is a courtesy to whoever is watching. Nobody watching is no
-  // reason for the work behind it to fail.
-  const send = (channel, data) => currentWindow()?.webContents.send(channel, data)
-  // A dialog with no live window to belong to is still a dialog.
-  const showDialog = (kind, options) => {
-    const win = currentWindow()
-    return win ? dialog[kind](win, options) : dialog[kind](options)
-  }
+}
 
+// What the operations share: the host, the runs and walks under way, and the
+// questions every one of them asks before it touches a library. One for each
+// `createOperations`, made before any operation is.
+function createContext({ db, work, host, events }) {
   // Scans are per library and run independently: starting or cancelling one
   // must not touch another library's. Keyed by library id.
   const enrichments = new Map()
@@ -52,7 +61,7 @@ function createContext({ windowFor, db, work }) {
       const found = reconcile(db, library, { running, ahead })
       if (!found) return null
       interrupted.set(library.id, found)
-      send('library:reconciled', { libraryId: library.id, interrupted: found })
+      events.emit('library:reconciled', { libraryId: library.id, interrupted: found })
       return found
     } catch (err) {
       // Nothing was settled, and the next look tries again.
@@ -102,10 +111,10 @@ function createContext({ windowFor, db, work }) {
   const toRenderer = session.forRenderer
 
   return {
-    db, work, currentWindow, send, showDialog, enrichments, unfinished, walks, isWalking,
+    db, work, host, events, enrichments, unfinished, walks, isWalking,
     assertNotWalking, interrupted, checkInterrupted, isQuiet, discardRuns, typeFor, cacheFor,
     scanLibrary, toRelative, toRenderer,
   }
 }
 
-module.exports = { createContext }
+module.exports = { createContext, createEvents }

@@ -1,4 +1,3 @@
-const { ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const session = require('../session')
@@ -10,8 +9,8 @@ const { csvTable } = require('../csv')
 const itemsRepo = require('../db/repo/items')
 
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
-function registerItems(app) {
-  const { db, work, showDialog, scanLibrary, toRelative } = app
+function itemOperations(app) {
+  const { db, work, host, scanLibrary, toRelative } = app
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.
@@ -21,22 +20,22 @@ function registerItems(app) {
   // special, a file holding two episodes.
   const neverBulkFor = library => mediaTypes.get(library?.mediaType)?.neverBulk
 
-  ipcMain.handle('items:filters', (_, libraryId) =>
-    filters.describe(filtersFor(session.libraryOr(db, libraryId))))
+  const getFilters = libraryId =>
+    filters.describe(filtersFor(session.libraryOr(db, libraryId)))
 
-  ipcMain.handle('items:counts', (_, scanId) =>
-    itemsRepo.counts(db, scanId, filtersFor(scanLibrary(scanId))))
+  const getCounts = scanId =>
+    itemsRepo.counts(db, scanId, filtersFor(scanLibrary(scanId)))
 
-  ipcMain.handle('items:page', (_, scanId, options) => {
+  function getPage(scanId, options) {
     const library = scanLibrary(scanId)
     const type = mediaTypes.get(library.mediaType)
     const { items, total, offset } = itemsRepo.page(db, scanId, {
       ...options, filters: filtersFor(library), searchFields: type?.searchFields,
     })
     return { items: items.map(item => session.toItem(library.rootPath, item, type)), total, offset }
-  })
+  }
 
-  ipcMain.handle('items:action-counts', (_, scanId, options) => {
+  function getActionCounts(scanId, options) {
     const library = scanLibrary(scanId)
     const root = library.rootPath
     return {
@@ -49,16 +48,16 @@ function registerItems(app) {
       }),
       approved: itemsRepo.approvedCount(db, scanId),
     }
-  })
+  }
 
-  ipcMain.handle('items:approve', (_, scanId, itemPath, approved) => {
+  function approveItem(scanId, itemPath, approved) {
     const relPath = session.relativeWithin(scanLibrary(scanId).rootPath, itemPath)
     if (!relPath) return false
     itemsRepo.setApprovedOne(db, scanId, relPath, approved)
     return true
-  })
+  }
 
-  ipcMain.handle('items:approve-matching', (_, scanId, options) => {
+  function approveMatching(scanId, options) {
     const library = scanLibrary(scanId)
     return itemsRepo.approveMatching(db, scanId, {
       ...options,
@@ -67,27 +66,27 @@ function registerItems(app) {
       neverBulk: neverBulkFor(library),
       exclude: toRelative(library.rootPath, options?.exclude),
     })
-  })
+  }
 
-  ipcMain.handle('items:approved', (_, scanId) => {
+  function getApproved(scanId) {
     const library = scanLibrary(scanId)
     const type = mediaTypes.get(library.mediaType)
     return itemsRepo.listApprovedItems(db, scanId).map(item => session.toItem(library.rootPath, item, type))
-  })
+  }
 
   // Set an item aside, or take it back. Refused while files are being moved: the
   // batch was checked with it in it, or without.
-  ipcMain.handle('items:ignore', (_, scanId, itemPath, ignored) => {
+  function ignoreItem(scanId, itemPath, ignored) {
     const library = scanLibrary(scanId)
     work.assertIdle(library)
     const relPath = session.relativeWithin(library.rootPath, itemPath)
     return !!relPath && itemsRepo.setIgnored(db, scanId, relPath, !!ignored)
-  })
+  }
 
   // Duplicate grouping is scan-wide by nature — the second copy of an item is
   // rarely on the same page as the first — so it runs here over the whole scan
   // and returns only the groups.
-  function duplicatesIn(scanId) {
+  function getDuplicates(scanId) {
     const library = scanLibrary(scanId)
     const type = mediaTypes.get(library.mediaType)
     const root = library.rootPath
@@ -114,12 +113,11 @@ function registerItems(app) {
       items: group.items.map(b => ({ path: b.path, relativePath: b.relativePath, ignored: b.ignored })),
     }))
   }
-  ipcMain.handle('items:duplicates', (_, scanId) => duplicatesIn(scanId))
 
   // Keep this copy. The others are stood down, so whatever approval they had
   // goes: it would send them to the same place.
-  ipcMain.handle('items:keep-copy', (_, scanId, key, itemPath) => {
-    const group = duplicatesIn(scanId).find(g => g.key === key)
+  function keepCopy(scanId, key, itemPath) {
+    const group = getDuplicates(scanId).find(g => g.key === key)
     const kept = group?.items.find(i => i.path === itemPath && !i.ignored)
     if (!kept) return false
     itemsRepo.keepCopy(db, scanId, {
@@ -127,7 +125,7 @@ function registerItems(app) {
       others: group.items.filter(i => i !== kept).map(i => i.relativePath),
     })
     return true
-  })
+  }
 
   // --- plan export ---------------------------------------------------------
 
@@ -135,7 +133,7 @@ function registerItems(app) {
   // scrolling, and a record of what was about to happen is worth having before
   // it happens. Built here rather than in the renderer, which no longer holds
   // the rows.
-  ipcMain.handle('plan:export', async (_, { scanId, filter, query, exclude }) => {
+  async function exportPlan({ scanId, filter, query, exclude }) {
     const library = scanLibrary(scanId)
     const libraryPath = library.rootPath
     const excluded = new Set(toRelative(libraryPath, exclude))
@@ -153,12 +151,12 @@ function registerItems(app) {
     const rows = selected.length > 0 ? selected : offerable
 
     const stamp = new Date().toISOString().slice(0, 10)
-    const result = await showDialog('showSaveDialog', {
+    const filePath = await host.saveFile({
       title: 'Export move plan',
       defaultPath: `snail-wrangler-plan-${stamp}.csv`,
       filters: [{ name: 'CSV', extensions: ['csv'] }],
     })
-    if (result.canceled || !result.filePath) return { saved: false }
+    if (!filePath) return { saved: false }
 
     // The metadata columns are the type's own edit fields — author, series
     // and ASIN for a book; year, edition and IMDb id for a film — read the
@@ -176,9 +174,14 @@ function registerItems(app) {
     ]
     // No comment line above the header: a spreadsheet reads it as the first
     // row of data and shifts every column name down by one.
-    fs.writeFileSync(result.filePath, csvTable(table))
-    return { saved: true, filePath: result.filePath, count: rows.length }
-  })
+    fs.writeFileSync(filePath, csvTable(table))
+    return { saved: true, filePath, count: rows.length }
+  }
+
+  return {
+    getFilters, getCounts, getPage, getActionCounts, approveItem, approveMatching, getApproved,
+    ignoreItem, getDuplicates, keepCopy, exportPlan,
+  }
 }
 
-module.exports = { registerItems }
+module.exports = { itemOperations }

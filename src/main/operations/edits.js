@@ -1,10 +1,9 @@
-const { ipcMain } = require('electron')
 const session = require('../session')
 const mediaTypes = require('../media')
 const itemsRepo = require('../db/repo/items')
 
 // The edit drawer: searching a provider, and proposing an item again.
-function registerEdits(app) {
+function editOperations(app) {
   const { db, typeFor, scanLibrary } = app
 
   // --- lookups and edits ---------------------------------------------------
@@ -20,15 +19,15 @@ function registerEdits(app) {
   // `narrow` is the second thing a search is given beside the title — an
   // author for a book, a year for a film. Which field that is comes from the
   // type's `searchWith`, so the drawer sends a value without naming it.
-  ipcMain.handle('metadata:search', async (_, { libraryId, title, narrow }) => {
+  async function searchMetadata({ libraryId, title, narrow }) {
     const { type, options } = lookupContext(libraryId)
     return type.search(title, narrow ?? null, options)
-  })
+  }
 
-  ipcMain.handle('metadata:fetch-by-id', async (_, { libraryId, id }) => {
+  async function fetchMetadataById({ libraryId, id }) {
     const { type, options } = lookupContext(libraryId)
     return type.fetchById(id, options)
-  })
+  }
 
   // Apply the edit drawer's overrides on top of an item's existing metadata and
   // work out where it would land. Pure: no write, so it is safe to call on
@@ -54,7 +53,7 @@ function registerEdits(app) {
   // the write-through handler on every debounce tick, so simply opening it and
   // typing mutated the saved proposal, and Cancel left those edits behind while
   // the list still showed the old one.
-  ipcMain.handle('proposals:preview', (_, { scanId, itemPath, overrides }) => {
+  function previewProposal({ scanId, itemPath, overrides }) {
     const result = computeOverride(scanId, itemPath, overrides)
     if (!result) return null
     return {
@@ -63,9 +62,9 @@ function registerEdits(app) {
       changed: result.diff.changed,
       diff: result.diff,
     }
-  })
+  }
 
-  ipcMain.handle('proposals:rebuild', (_, { scanId, itemPath, overrides }) => {
+  function rebuildProposal({ scanId, itemPath, overrides }) {
     const result = computeOverride(scanId, itemPath, overrides)
     if (!result) return null
     const { root, type, item, merged, rebuilt, diff, proposedRelativePath } = result
@@ -84,7 +83,9 @@ function registerEdits(app) {
       cosmetic: false,
     })
     return updated ? session.toItem(root, updated, type) : null
-  })
+  }
+
+  return { searchMetadata, fetchMetadataById, previewProposal, rebuildProposal }
 }
 
-module.exports = { registerEdits }
+module.exports = { editOperations }
