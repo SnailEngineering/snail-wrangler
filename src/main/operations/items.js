@@ -7,6 +7,7 @@ const { valueAt } = require('../../shared/fields.mjs')
 const mediaTypes = require('../media')
 const { csvTable } = require('../csv')
 const itemsRepo = require('../db/repo/items')
+const scansRepo = require('../db/repo/scans')
 
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
 function itemOperations(app) {
@@ -26,13 +27,36 @@ function itemOperations(app) {
   const getCounts = scanId =>
     itemsRepo.counts(db, scanId, filtersFor(libraryOfScan(scanId)))
 
+  // How many items have each issue, and how sure the matches are.
+  const getTallies = scanId => ({
+    issues: itemsRepo.issueCounts(db, scanId),
+    confidence: itemsRepo.confidenceBands(db, scanId),
+  })
+
+  // An item with the id of its row, which is only good for as long as its scan.
+  const withId = (library, row, type) => ({ ...session.toItem(library.rootPath, row, type), id: row.id })
+
+  // `exclude` is by full path, as it is for the counts and the bulk actions.
   function getPage(scanId, options) {
     const library = libraryOfScan(scanId)
     const type = mediaTypes.get(library.mediaType)
     const { items, total, offset } = itemsRepo.page(db, scanId, {
       ...options, filters: filtersFor(library), searchFields: type?.searchFields,
+      without: toRelative(library.rootPath, options?.exclude),
     })
-    return { items: items.map(item => session.toItem(library.rootPath, item, type)), total, offset }
+    return { items: items.map(item => withId(library, item, type)), total, offset }
+  }
+
+  // One item by its row, for whoever kept the id. Null unless the scan is still
+  // its library's newest: what an older one says is no longer so.
+  function getItem(scanId, id) {
+    const libraryId = scansRepo.get(db, scanId)?.libraryId
+    if (libraryId == null || scansRepo.latest(db, libraryId).id !== scanId) return null
+    const row = itemsRepo.getById(db, scanId, id)
+    if (!row) return null
+    const library = session.libraryOr(db, libraryId)
+    const item = withId(library, row, mediaTypes.get(library.mediaType))
+    return { libraryId, scanId, item: { ...item, matchScore: row.matchScore } }
   }
 
   function getActionCounts(scanId, options) {
@@ -91,6 +115,7 @@ function itemOperations(app) {
     const type = mediaTypes.get(library.mediaType)
     const root = library.rootPath
     const candidates = itemsRepo.listForGrouping(db, scanId).map(item => ({
+      id: item.id,
       path: path.join(root, item.relPath),
       relativePath: item.relPath,
       folderName: item.name,
@@ -110,7 +135,7 @@ function itemOperations(app) {
       suggested: group.suggested,
       chosen: group.chosen,
       occupied: group.occupied,
-      items: group.items.map(b => ({ path: b.path, relativePath: b.relativePath, ignored: b.ignored })),
+      items: group.items.map(b => ({ id: b.id, path: b.path, relativePath: b.relativePath, ignored: b.ignored })),
     }))
   }
 
@@ -179,7 +204,7 @@ function itemOperations(app) {
   }
 
   return {
-    getFilters, getCounts, getPage, getActionCounts, approveItem, approveMatching, getApproved,
+    getFilters, getCounts, getTallies, getPage, getItem, getActionCounts, approveItem, approveMatching, getApproved,
     ignoreItem, getDuplicates, keepCopy, exportPlan,
   }
 }

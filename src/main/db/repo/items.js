@@ -153,6 +153,12 @@ function getByRelPath(db, scanId, relPath) {
   return row(r, issuesFor(db, [r.id]).get(r.id) ?? [])
 }
 
+function getById(db, scanId, id) {
+  const r = db.prepare(`${SELECT} WHERE scan_id = ? AND id = ?`).get(scanId, id)
+  if (!r) return null
+  return row(r, issuesFor(db, [r.id]).get(r.id) ?? [])
+}
+
 function listApproved(db, scanId) {
   return db.prepare('SELECT rel_path FROM item WHERE scan_id = ? AND approved = 1 ORDER BY rel_path')
     .all(scanId).map(r => r.rel_path)
@@ -276,13 +282,40 @@ function countForScan(db, scanId) {
 // media type and are handed in — this file knows the `item` table, not what
 // `missing_asin` means. See src/main/filters.js.
 
-function conditions({ filter = 'all', query = '', filters = [ALL], searchFields } = {}) {
+// The narrower questions, for whoever has no tab to ask them with. Each is about
+// work, so like every tab but "All" it passes over what the user has ignored;
+// and only what was looked up and found has a confidence to compare.
+const HAS_ISSUE = `EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id AND issue.code = ?) AND NOT (${IGNORED})`
+const MATCHED = `item.pending = 0 AND item.metadata IS NOT NULL AND NOT (${IGNORED})`
+
+function conditions({
+  filter = 'all', query = '', filters = [ALL], searchFields,
+  issue = null, minConfidence = null, maxConfidence = null, fixableOnly = false, without = [],
+} = {}) {
   const clauses = [`(${whereFor(filters, filter)})`]
   const params = []
   const q = String(query ?? '').trim()
   if (q) {
     clauses.push(`${searchText(searchFields)} LIKE ? ESCAPE '\\'`)
     params.push(likePattern(q))
+  }
+  if (issue != null) {
+    clauses.push(`(${HAS_ISSUE})`)
+    params.push(issue)
+  }
+  if (minConfidence != null) {
+    clauses.push(`(${MATCHED} AND item.confidence >= ?)`)
+    params.push(minConfidence)
+  }
+  if (maxConfidence != null) {
+    clauses.push(`(${MATCHED} AND item.confidence <= ?)`)
+    params.push(maxConfidence)
+  }
+  if (fixableOnly) clauses.push(`(${FIXABLE})`)
+  // One parameter however many there are: SQLite has a limit on those.
+  if (without.length > 0) {
+    clauses.push('item.rel_path NOT IN (SELECT value FROM json_each(?))')
+    params.push(json(without))
   }
   return { sql: clauses.join(' AND '), params }
 }
@@ -298,10 +331,30 @@ function counts(db, scanId, filters = [ALL]) {
   return out
 }
 
+// How many items have each issue, the commonest first.
+function issueCounts(db, scanId) {
+  return db.prepare(`
+    SELECT issue.code, min(issue.severity) AS severity, count(*) AS count
+    FROM issue JOIN item ON item.id = issue.item_id
+    WHERE item.scan_id = ? AND NOT (${IGNORED})
+    GROUP BY issue.code ORDER BY count DESC, issue.code
+  `).all(scanId).map(({ code, severity, count }) => ({ code, severity, count }))
+}
+
+// How sure the matches are, in bands: each from its own floor up to the one
+// above. The highest is what a "safe" fix needs.
+function confidenceBands(db, scanId) {
+  const floors = [SAFE_CONFIDENCE, 0.7, 0.5, 0]
+  const columns = floors.map((from, i) =>
+    `SUM(CASE WHEN item.confidence >= ${from}${i > 0 ? ` AND item.confidence < ${floors[i - 1]}` : ''} THEN 1 ELSE 0 END) AS b${i}`)
+  const r = db.prepare(`SELECT ${columns.join(', ')} FROM item WHERE scan_id = ? AND ${MATCHED}`).get(scanId)
+  return floors.map((from, i) => ({ from, below: i > 0 ? floors[i - 1] : null, count: r[`b${i}`] ?? 0 }))
+}
+
 // The visible slice, plus how many there are in total so the list can say
 // "showing 60 of 812" and the keyboard can jump to the end.
-function page(db, scanId, { filter = 'all', query = '', filters, searchFields, limit = 60, offset = 0 } = {}) {
-  const { sql, params } = conditions({ filter, query, filters, searchFields })
+function page(db, scanId, { limit = 60, offset = 0, ...wanted } = {}) {
+  const { sql, params } = conditions(wanted)
   const total = db.prepare(`SELECT count(*) AS n FROM item WHERE scan_id = ? AND ${sql}`)
     .get(scanId, ...params).n
 
@@ -418,10 +471,11 @@ function listApprovedItems(db, scanId) {
 // the handful of columns the grouping needs, and only in the main process.
 function listForGrouping(db, scanId) {
   return db.prepare(`
-    SELECT rel_path, name, external_id, metadata, diff, proposed_rel_path, pending,
+    SELECT id, rel_path, name, external_id, metadata, diff, proposed_rel_path, pending,
            json_extract(extra, '$.keptFor') AS kept_for, ${IGNORED} AS ignored
     FROM item WHERE scan_id = ? AND pending = 0 ORDER BY rel_path
   `).all(scanId).map(r => ({
+    id: r.id,
     relPath: r.rel_path,
     name: r.name,
     externalId: r.external_id,
@@ -531,9 +585,9 @@ function carryApprovals(db, fromScanId, toScanId) {
 }
 
 module.exports = {
-  insertMany, enrichMany, listForScan, getByRelPath, listApproved,
+  insertMany, enrichMany, listForScan, getByRelPath, getById, listApproved,
   setApproved, applyEdit, relocate, recaseFolder, relPathsByCase, STALE, countForScan,
-  counts, page, actionCounts, approveMatching, setApprovedOne,
+  counts, issueCounts, confidenceBands, page, actionCounts, approveMatching, setApprovedOne,
   approvedCount, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,
 }

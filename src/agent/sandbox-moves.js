@@ -101,7 +101,7 @@ function createSandboxMoves(operations, sandbox) {
     return operations.undoBatch(library.id, batchId)
   }
 
-  return Object.freeze({ addLibrary, move, undo })
+  return Object.freeze({ libraries: sandbox.libraries, addLibrary, move, undo })
 }
 
 module.exports = { createSandboxMoves }

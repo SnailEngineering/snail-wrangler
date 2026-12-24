@@ -207,8 +207,8 @@ function confineProcess() {
   confined = true
 }
 
-// With no `dir`, a new sandbox, deleted when it is closed. With one, a sandbox
-// made before, which is kept.
+// With no `dir`, a new sandbox, deleted when it is closed unless `keep` says not
+// to. With one, a sandbox made before, which is always kept.
 function openSandbox(options = {}) {
   const temp = tempFolder()
   const { dir, made } = options.dir === undefined ? make(temp) : { dir: recognise(options.dir, temp), made: null }
@@ -234,7 +234,7 @@ function openSandbox(options = {}) {
     close() {
       if (!sandboxes.delete(sandbox)) return
       writable.delete(holds)
-      letGo(db, dir, made)
+      letGo(db, dir, options.keep ? null : made)
     },
   })
   sandboxes.add(sandbox)

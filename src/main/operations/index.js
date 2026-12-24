@@ -17,9 +17,9 @@ function createShared({ db, work, host, events }) {
   return { ...context, ...createRoots(context), ...createEnrichment(context) }
 }
 
-// One flat object of functions, called what the preload calls them. Two have no
-// channel: `checkAllInterrupted` is asked once at startup, and `scanState` is
-// for whoever cannot follow the events.
+// One flat object of functions, called what the preload calls them. Four have no
+// channel: `checkAllInterrupted` is asked once at startup, `scanState` is for
+// whoever cannot follow the events, and `getTallies` and `getItem` are for agents.
 function createOperations({ db, work, host, events = createEvents() }) {
   const shared = createShared({ db, work, host, events })
   return {
