@@ -81,6 +81,9 @@ const movies = {
   // Title *and* year: a title alone would call a remake a duplicate of its
   // original.
   dupeFields: ['title', 'year'],
+  // TMDB has one id for a film however many cuts of it there are, and two cuts
+  // are two folders.
+  dupeSplit: ['edition'],
   searchFields: ['title', 'year', 'directors'],
   // What the search box says it looks through, in the words of the card.
   searchHint: 'title, year, director',

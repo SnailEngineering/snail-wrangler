@@ -3,7 +3,7 @@ const { getJson, rateLimiter } = require('../../http')
 const { similarity, sharesPrefix, round } = require('../../match')
 const { render } = require('../../templates')
 const { complete: tagsComplete, identifiesAlbum } = require('./tags')
-const { parseTrackName } = require('./track')
+const { titleAgrees, placeDisagrees, sameTitle, ownTitle } = require('./title')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 
 // Identifying a record, in two stages.
@@ -188,7 +188,13 @@ async function releaseById(releaseId, cache) {
 // Which track of the release this file is. The number is believed where there
 // is one — it came from the tags or from the file's own name — and the title
 // is only used to find a track when there is no number at all, which is the
-// one case where guessing beats giving up.
+// one case where guessing beats giving up. The number is not the last word on it:
+// see `scoreConfidence`.
+//
+// A number is of a disc. Where the file does not say which one, and there are
+// several, or says one the release has not got, the number alone would name every
+// track of disc two after disc one: then the file's own title has to be that
+// track's, to the letter, and no other's.
 function placeTrack(item, release) {
   const discs = release.discs ?? []
   if (discs.length === 0) return null
@@ -196,18 +202,49 @@ function placeTrack(item, release) {
   const disc = item.disc ?? (discs.length === 1 ? discs[0].disc : null)
   const onDisc = disc != null ? discs.find(d => d.disc === disc) : null
 
-  if (item.track != null) {
-    const found = (onDisc ?? discs[0])?.tracks.find(t => t.track === item.track)
-    return found ? { disc: (onDisc ?? discs[0]).disc, ...found } : null
+  const title = ownTitle(item)
+  if (!onDisc) {
+    const found = discs.flatMap(d => d.tracks
+      .filter(t => (item.track == null || t.track === item.track) && sameTitle(title, t.title))
+      .map(t => ({ disc: d.disc, ...t })))
+    // On a disc the file says it is not on: likely enough to show, and no more.
+    return found.length === 1 ? { ...found[0], ...(disc != null ? { discAssumed: true } : {}) } : null
   }
 
-  const title = item.trackTitle || parseTrackName(item.folderName).title
-  if (!title) return null
-  for (const d of onDisc ? [onDisc] : discs) {
-    const found = d.tracks.find(t => similarity(title, t.title) >= 0.85)
-    if (found) return { disc: d.disc, ...found }
+  const found = item.track != null
+    ? onDisc.tracks.find(t => t.track === item.track)
+    : title && byTitle(item, title, onDisc.tracks, release)
+  return found ? { disc: onDisc.disc, ...found } : null
+}
+
+// The one track by this title. The very title comes first, then another spelling of
+// it, then one that only looks like it, which is to be shown and is never safe. Two
+// that answer alike are no answer.
+function byTitle(item, title, tracks, release) {
+  const described = t => ({ ...t, album: release.album, edition: release.edition, albumArtist: release.albumArtist })
+  for (const answers of [
+    t => sameTitle(title, t.title),
+    t => titleAgrees(item, described(t)) === true,
+    t => similarity(title, t.title) >= 0.85,
+  ]) {
+    const found = tracks.filter(answers)
+    if (found.length > 0) return found.length === 1 ? found[0] : null
   }
   return null
+}
+
+// Whether what an earlier scan matched this file to is still to be believed. It
+// is not where the disc was taken for granted, nor where the title is another
+// song's: see `placeTrack`. The record is in the cache, so asking again costs nothing.
+function stillHolds(item, metadata) {
+  if (metadata.source === 'musicbrainz') {
+    if (titleAgrees(item, metadata) === false) return false
+    // Found by its title alone, which has to be that one.
+    if (item.track == null && !sameTitle(ownTitle(item), metadata.title)) return false
+  }
+  if (item.disc != null) return metadata.disc === item.disc
+  if ((metadata.discTotal ?? 1) <= 1 && (item.album?.discTotal ?? 1) <= 1) return true
+  return metadata.source === 'musicbrainz' && sameTitle(ownTitle(item), metadata.title)
 }
 
 const trackIdOf = (releaseId, disc, track) => `${releaseId}-d${disc ?? 1}t${track}`
@@ -239,12 +276,14 @@ function fromRelease(item, release, placed) {
     artist: placed.artist ?? release.albumArtist ?? null,
     coverUrl: release.coverUrl ?? null,
     source: 'musicbrainz',
+    ...(placed.discAssumed ? { discAssumed: true } : {}),
   }
 }
 
 // Everything the tags already said, in the same shape the provider's answer
-// takes. No request is made and none is needed.
-function fromTags(item) {
+// takes. No request is made and none is needed. `release` is the record it was
+// matched to, for one that could not be placed on it.
+function fromTags(item, release = null) {
   const tags = item.tags ?? {}
   const album = item.album ?? {}
   const disc = item.disc ?? tags.disc ?? 1
@@ -267,6 +306,8 @@ function fromTags(item) {
     artist: tags.artist ?? album.albumArtist ?? null,
     coverUrl: coverFor(tags.releaseId),
     source: 'tags',
+    // One of several discs, and nothing says which.
+    ...(item.disc == null && Math.max(discTotal, tags.discTotal ?? 1, release?.discTotal ?? 1) > 1 ? { discAssumed: true } : {}),
   }
 }
 
@@ -314,7 +355,7 @@ async function fetchMetadata(item, cache = null, _options = {}) {
     // the end of the disc, or a bonus track the pressing does not have.
     // Reported rather than filed under a title it does not have.
     return item.track != null
-      ? { metadata: fromTags(item), error: null, fromCache: true, matchScore: (found.score ?? 0) * 0.5, ...stale }
+      ? { metadata: fromTags(item, found.release), error: null, fromCache: true, matchScore: (found.score ?? 0) * 0.5, ...stale }
       : { metadata: null, error: null, fromCache: !!found.fromCache, matchScore: found.score ?? 0 }
   }
 
@@ -382,7 +423,27 @@ function layoutValues(metadata, item, { keepTitle } = {}) {
   }
 }
 
+// Short of what a "safe" fix needs, however good the match: the record may well be
+// right, and the track still be another disc's.
+const ASSUMED_DISC = 0.6
+// A match called something other than the file is: another song, for all anyone knows.
+const OTHER_TITLE = 0.4
+
+// This is where a match is kept from being safe. `NOT_SAFE` in filters.js does the
+// same for one stored by a version that did not.
 function scoreConfidence(item, metadata, matchScore) {
+  const sure = howSure(item, metadata, matchScore)
+  const limits = [1]
+  if (metadata.discAssumed) limits.push(ASSUMED_DISC)
+  if (metadata.source === 'musicbrainz') {
+    const agrees = titleAgrees(item, metadata)
+    if (agrees === false) limits.push(OTHER_TITLE)
+    if (agrees === null && placeDisagrees(item, metadata)) limits.push(ASSUMED_DISC)
+  }
+  return Math.min(sure, ...limits)
+}
+
+function howSure(item, metadata, matchScore) {
   // The tags said all of it and they were written by whatever ripped the disc.
   if (metadata.source === 'tags' && item.tags?.releaseId) return 1
   if (metadata.source === 'tags') return 0.9
@@ -402,7 +463,8 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
   const proposedPath = [libraryRoot, ...segments].join(path.sep)
   return {
     ...item,
-    metadata,
+    // Says that `confidence` has the title in it, for `NOT_SAFE`.
+    metadata: metadata.source === 'musicbrainz' ? { ...metadata, titleChecked: true } : metadata,
     proposedPath,
     confidence: scoreConfidence(item, metadata, options.matchScore),
     changed: proposedPath !== item.path,
@@ -412,6 +474,6 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
 module.exports = {
   fetchMetadata, buildProposal, layoutValues, fromTags, fromRelease,
   normalizeRelease, creditName, scoreRelease, findRelease, releaseById, slugFor,
-  lookupRelease, placeTrack, searchAlbums, fetchOneById, refresh, trackIdOf, coverFor, term,
+  lookupRelease, placeTrack, stillHolds, searchAlbums, fetchOneById, refresh, trackIdOf, coverFor, term,
   MIN_AUTO_MATCH_SCORE, REQUEST_INTERVAL_MS, COVER_BASE, BASE_URL,
 }

@@ -160,7 +160,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
   const findItems = {
     name: 'find_items',
     title: 'Find items',
-    description: `Items in the newest scan of a library, by path, with where each is and where it should go. Every condition given has to hold. ${STANDINGS} confidence runs from 0 to 1 and is null for an item that was not matched to anything. proposed_path is null when nothing would change.`,
+    description: `Items in the newest scan of a library, by path, with where each is and where it should go. Every condition given has to hold. ${STANDINGS} confidence runs from 0 to 1 and is null for an item that was not matched to anything. proposed_path is null when nothing would change. After anything has been moved or undone, start the list again without a cursor: going on with it can miss an item or give one twice.`,
     inputSchema: closed({
       library_id: LIBRARY_ID,
       filter: { type: 'string', maxLength: 60, description: 'A filter id from scan_summary. "issues" is everything that needs attention. Default "all".' },

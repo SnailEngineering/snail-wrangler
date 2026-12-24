@@ -167,3 +167,60 @@ test('findDuplicates: the copy in the way is the one in place however it is capi
   const messy = book({ relativePath: 'Books/One [B001]', metadata: m, diff: diff({ author: true }), proposedRelativePath: 'A/One [B001]' })
   assert.equal(findDuplicates([messy, tidy]).get('asin:B001').suggested, tidy.path)
 })
+
+test('findDuplicates: a big group is not asked about once for every pair in it', () => {
+  let reads = 0
+  const n = 400
+  const copies = Array.from({ length: n }, (_, i) => ({
+    ...book({ relativePath: `Books/One ${i}`, metadata: meta('B001', 'One', 'A'), diff: diff({ author: true }) }),
+    get proposedRelativePath() { reads++; return 'Books/One 7' },
+  }))
+  const group = findDuplicates(copies).get('asin:B001')
+  assert.equal(group.suggested, '/lib/Books/One 7', 'the one that is where the others would go')
+  assert.ok(reads < n * 10, `${reads} reads`)
+})
+
+test('duplicateKey: names are told apart in any script, and not by how they are encoded', () => {
+  const key = title => duplicateKey(book({ metadata: meta(null, title, 'A') }))
+  const same = (a, b) => assert.equal(key(a), key(b), `${a} | ${b}`)
+  const apart = (a, b) => assert.notEqual(key(a), key(b), `${a} | ${b}`)
+  apart('Live 東京', 'Live 大阪')
+  apart('かき', 'がき')
+  apart('Том 1', 'Часть 1')
+  assert.ok(key('東京'))
+  assert.equal(key('★ …'), null)
+  for (const title of ['Beyoncé', 'がき', 'Йод', '한글', 'Ænima']) same(title.normalize('NFC'), title.normalize('NFD'))
+  same('Beyoncé', 'Beyonce')
+  same('Motörhead', 'MOTORHEAD')
+  same('Hawaiʻi', "Hawai'i")
+  same('Donʼt', 'Don’t')
+  same('Brand™', 'Brand')
+  same('ＡＢＣ', 'abc')
+})
+
+test('findDuplicates: a choice saved under the older spelling of a name is still the choice', () => {
+  const copy = (relativePath, more) => book({ relativePath, metadata: meta(null, 'Beyonc\u00e9 Live', 'Ann'), diff: diff({ author: true }), ...more })
+  const [group] = findDuplicates([copy('a'), copy('b', { keptFor: 'f:ann:beyonclive' })]).values()
+  assert.equal(group.chosen, '/lib/b')
+  const [none] = findDuplicates([copy('a'), copy('b', { keptFor: 'f:ann:beyonclive', ignored: true })]).values()
+  assert.equal(none.chosen, null)
+})
+
+test('findDuplicates: a choice made while the group was divided outlives the division', () => {
+  const type = { idField: 'asin' }
+  const copy = (path, keptFor) => ({ path, relativePath: path, metadata: { asin: 'X' }, ...(keptFor ? { keptFor } : {}) })
+  const chosen = items => [...findDuplicates(items, type).values()][0].chosen
+  assert.equal(chosen([copy('a'), copy('b', 'asin:X#interlude')]), 'b')
+  assert.equal(chosen([copy('a', 'asin:X#opening'), copy('b', 'asin:X#interlude')]), null, 'said of two, it says nothing')
+  assert.equal(chosen([copy('a', 'asin:X'), copy('b', 'asin:X#interlude')]), 'a', 'the group\'s own key comes first')
+  assert.equal(chosen([copy('a'), copy('b', 'asin:XY#interlude')]), null)
+  assert.equal(chosen([copy('a'), { ...copy('b', 'asin:X#interlude'), ignored: true }]), null)
+})
+
+test('duplicateNote: nobody is told to remove a copy without looking at it', async () => {
+  const { duplicateNote, duplicateLead } = await import('../src/shared/duplicates.mjs')
+  assert.match(duplicateNote(), /Check that they really are the same/)
+  assert.match(duplicateNote({ dupeNote: 'Two episodes.' }), /same before.*Two episodes\.$/)
+  assert.match(duplicateNote(require('../src/main/media').get('tv')), /holding two episodes is listed beside one holding the first of them/)
+  assert.doesNotMatch(duplicateLead({ count: 2, isKeeper: true, occupied: true }), /remove/i)
+})

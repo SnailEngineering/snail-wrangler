@@ -37,7 +37,9 @@ function createEnrichment(app) {
     // is exactly the shape of a bad title-search match calcifying across
     // every rescan forever — the fix has to re-identify, not carry it over.
     const byId = identity && carriedOver.get(identity)
-    const carried = (byId && !byId.editedAt && byId) || (identity == null && carriedOver.get(item.relativePath)) || null
+    const known = (byId && !byId.editedAt && byId) || (identity == null && carriedOver.get(item.relativePath)) || null
+    // A type can say that a match made before would not be made now.
+    const carried = known && type.stillHolds?.(item, known.metadata) === false ? null : known
 
     let metadata = carried?.metadata ?? null
     let lookupError = null
@@ -328,7 +330,7 @@ function createEnrichment(app) {
   // Metadata already resolved by a previous scan of this library, keyed by the
   // type's own identity and by relative path, so a rescan does not re-fetch
   // something it already knows.
-  function carryOverFrom(libraryId) {
+  function carryOverFrom(libraryId, type) {
     const previous = scansRepo.latest(db, libraryId)
     const carried = new Map()
     // Hand edits, by path: see editFor.
@@ -339,9 +341,13 @@ function createEnrichment(app) {
     // anything else with that id gets.
     for (const item of [...items.filter(i => i.edited), ...items.filter(i => !i.edited)]) {
       if (item.edited) {
-        const edit = { metadata: item.metadata, matchScore: null, editedAt: item.relPath }
+        // An id made of other fields is made again from them: an edit saved by an
+        // earlier version may have been left with the one it had before.
+        const metadata = type.withOwnId?.(item.metadata) ?? item.metadata
+        const edit = { metadata, matchScore: null, editedAt: item.relPath }
+        const id = type.withOwnId ? type.externalIdOf(metadata) : item.externalId
         carried.edits.set(item.relPath, edit)
-        if (item.externalId) carried.set(item.externalId, edit)
+        if (id) carried.set(id, edit)
         continue
       }
       const known = {

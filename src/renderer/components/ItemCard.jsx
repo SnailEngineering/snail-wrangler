@@ -3,7 +3,7 @@ import PathDiff from './PathDiff'
 import { valueAt } from '../../shared/fields.mjs'
 import { fileMoves } from '../../shared/sidecars.mjs'
 import { standing, standingInputs } from '../../shared/review.mjs'
-import { duplicateLead } from '../../shared/duplicates.mjs'
+import { duplicateLead, duplicateNote } from '../../shared/duplicates.mjs'
 
 const SEVERITY_CLASS = { error: 'sev-error', warning: 'sev-warning', info: 'sev-info' }
 
@@ -141,7 +141,7 @@ export default function ItemCard({
               </div>
             ))}
             <div className="dup-note">
-              Nothing is deleted — move the copy you want and remove the other yourself.
+              {duplicateNote(type)}
             </div>
           </div>
         )}

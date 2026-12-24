@@ -5,7 +5,7 @@ const classifier = require('./classifier')
 const { names, parseTrackName } = require('./track')
 const { computeIssues } = require('./issues')
 const { compactTags } = require('./tags')
-const { FILTERS } = require('./filters')
+const { FILTERS, NOT_SAFE } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { compact } = require('../../match')
@@ -96,6 +96,14 @@ const music = {
   // Two tracks are the same track only if they are the same number of the same
   // record. Two pressings of one album genuinely are two things.
   dupeFields: ['albumArtist', 'album', 'disc', 'track'],
+  // `idField` is the release, which every track on the record has. This is the
+  // release, the disc and the number.
+  dupeId: 'trackId',
+  // Two tracks whose disc nobody said are both taken to be on the first. What the
+  // file calls itself is then what tells them apart.
+  dupeDoubt: ({ extra, metadata, edited }) => (edited
+    ? { doubtful: metadata?.disc == null, title: metadata?.title }
+    : { doubtful: extra?.disc == null, title: extra?.trackTitle }),
   searchFields: ['albumArtist', 'album', 'title', 'artist'],
   // What the search box says it looks through, in the words of the card.
   searchHint: 'artist, album, track',
@@ -114,6 +122,7 @@ const music = {
   // answer. A box set's disc folders are a shape somebody chose on purpose,
   // and flattening six of them into one folder is not a tidy-up.
   neverBulk: ['untagged', 'box_set'],
+  notSafe: NOT_SAFE,
 
   filters: FILTERS,
   templates: TEMPLATES,
@@ -191,6 +200,16 @@ const music = {
     return first.diff.trackTitle || !kept.diff.name ? kept : first
   },
 
+  stillHolds: musicbrainz.stillHolds,
+
+  // The id is made of the other three, so without them there is none: the one it
+  // had is another track's now.
+  withOwnId: metadata => ({
+    ...metadata,
+    trackId: metadata.releaseId && metadata.track != null
+      ? musicbrainz.trackIdOf(metadata.releaseId, metadata.disc, metadata.track) : null,
+  }),
+
   mergeOverrides(item, overrides = {}) {
     const current = item.metadata ?? {}
     const album = item.album ?? {}
@@ -212,8 +231,8 @@ const music = {
 
     const discTotal = disc != null && disc > 1 ? Math.max(disc, current.discTotal ?? 1) : (current.discTotal ?? 1)
 
-    return {
-      trackId: releaseId && track != null ? musicbrainz.trackIdOf(releaseId, disc, track) : (current.trackId ?? null),
+    return music.withOwnId({
+      trackId: null,
       slug: musicbrainz.slugFor(disc, discTotal, track),
       releaseId,
       releaseGroupId: current.releaseGroupId ?? null,
@@ -231,7 +250,7 @@ const music = {
       artist: current.artist ?? null,
       coverUrl: current.coverUrl ?? musicbrainz.coverFor(releaseId),
       source: current.source ?? 'tags',
-    }
+    })
   },
 
   rebuild(item, metadata, root, { pattern } = {}) {

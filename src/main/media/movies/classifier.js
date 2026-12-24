@@ -15,13 +15,15 @@ function normalizeTitle(s) {
 
 // How two copies of one film are recognised before either has been looked up:
 // an id written into the name is definitive, otherwise the title and year
-// together. Title alone would group a remake with its original.
+// together. Title alone would group a remake with its original. Two cuts of a
+// film are two films here, whichever of those they share.
 function nameKey(parsed) {
-  if (parsed.tmdbId) return `tmdb:${parsed.tmdbId}`
-  if (parsed.imdbId) return `imdb:${parsed.imdbId}`
+  const cut = parsed.edition ? `:${parsed.edition.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')}` : ''
+  if (parsed.tmdbId) return `tmdb:${parsed.tmdbId}${cut}`
+  if (parsed.imdbId) return `imdb:${parsed.imdbId}${cut}`
   const title = normalizeTitle(parsed.title)
   if (!title || !parsed.year) return null
-  return `ty:${title}:${parsed.year}`
+  return `ty:${title}:${parsed.year}${cut}`
 }
 
 // True when a film is not directly under the library root — on a genre shelf,

@@ -78,4 +78,24 @@ const FILTERS = [
   },
 ]
 
-module.exports = { FILTERS }
+// What is never taken as a safe fix, whatever its confidence: a match stored before
+// the title was held against it (see `scoreConfidence`), unless the title is the
+// file's own. Only as good as SQL can compare them: case, spaces and the punctuation
+// below. Another spelling of one title is left out too, until the next scan. One with
+// no title is left out where its disc is in doubt.
+const plain = field => ["'", '’', '‘', '"', '.', '…', ',', '!', '?', '-', '_', '(', ')', ' ']
+  .reduce((sql, mark) => `replace(${sql}, '${mark.replace("'", "''")}', '')`, `replace(lower(COALESCE(${field}, '')), '&', 'and')`)
+const extra = field => `json_extract(item.extra, '$.${field}')`
+const matched = field => `json_extract(item.metadata, '$.${field}')`
+const OWN = plain(extra('trackTitle'))
+const DISC_IN_DOUBT = `COALESCE(${extra('folderDisc')}, ${extra('disc')}, -1) <> COALESCE(${matched('disc')}, 1) AND COALESCE(${matched('discTotal')}, 1) > 1
+    OR COALESCE(${extra('folderDisc')}, ${matched('disc')}, 1) <> COALESCE(${matched('disc')}, 1)
+    OR COALESCE(${extra('disc')}, ${matched('disc')}, 1) <> COALESCE(${matched('disc')}, 1)
+    OR ${['cd', 'disc', 'disk'].map(word => `COALESCE(${extra('albumFolder')}, '') LIKE '%${word}%'`).join(' OR ')}
+    OR item.name GLOB '[BDFHbdfh][0-9]*'`
+
+const NOT_SAFE = `item.edited = 0 AND COALESCE(${matched('source')}, '') = 'musicbrainz'
+  AND ${matched('titleChecked')} IS NULL
+  AND CASE WHEN ${OWN} = '' THEN (${DISC_IN_DOUBT}) ELSE ${OWN} <> ${plain(matched('title'))} END`
+
+module.exports = { FILTERS, NOT_SAFE }

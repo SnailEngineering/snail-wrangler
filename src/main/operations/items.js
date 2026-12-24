@@ -20,6 +20,8 @@ function itemOperations(app) {
   // Which items are approvable one at a time but never in bulk — a television
   // special, a file holding two episodes.
   const neverBulkFor = library => mediaTypes.get(library?.mediaType)?.neverBulk
+  // And which are never taken for safe, as the type's own SQL.
+  const notSafeFor = library => mediaTypes.get(library?.mediaType)?.notSafe
 
   const getFilters = libraryId =>
     filters.describe(filtersFor(session.libraryOr(db, libraryId)))
@@ -68,6 +70,7 @@ function itemOperations(app) {
         filters: filtersFor(library),
         searchFields: searchFieldsFor(library),
         neverBulk: neverBulkFor(library),
+        notSafe: notSafeFor(library),
         exclude: toRelative(root, options?.exclude),
       }),
       approved: itemsRepo.approvedCount(db, scanId),
@@ -88,6 +91,7 @@ function itemOperations(app) {
       filters: filtersFor(library),
       searchFields: searchFieldsFor(library),
       neverBulk: neverBulkFor(library),
+      notSafe: notSafeFor(library),
       exclude: toRelative(library.rootPath, options?.exclude),
     })
   }
@@ -114,7 +118,14 @@ function itemOperations(app) {
     const library = libraryOfScan(scanId)
     const type = mediaTypes.get(library.mediaType)
     const root = library.rootPath
-    const candidates = itemsRepo.listForGrouping(db, scanId).map(item => ({
+    const idField = type?.dupeId ?? type?.idField
+    const split = type?.dupeSplit ?? []
+    // What the grouping reads off an item's name, as `toItem` gives it.
+    const named = item => {
+      const fields = split.length > 0 ? type.fieldsFromName(item.name) : {}
+      return Object.fromEntries(split.map(f => [f, fields[f]]))
+    }
+    const candidates = itemsRepo.listForGrouping(db, scanId, { withExtra: !!type?.dupeDoubt }).map(item => ({
       id: item.id,
       path: path.join(root, item.relPath),
       relativePath: item.relPath,
@@ -122,7 +133,9 @@ function itemOperations(app) {
       externalId: item.externalId,
       // The id under the name this type calls it, since that is what the
       // grouping looks for when there is no metadata to read one out of.
-      ...(type?.idField ? { [type.idField]: item.externalId } : {}),
+      ...(idField ? { [idField]: item.externalId } : {}),
+      ...named(item),
+      ...type?.dupeDoubt?.(item),
       metadata: item.metadata,
       diff: item.diff,
       pending: item.pending,

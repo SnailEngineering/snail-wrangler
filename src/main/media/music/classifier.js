@@ -1,7 +1,7 @@
 const { mapPool } = require('../../pool')
 const { readTags, empty: noTags, NO_TAGS } = require('./tags')
 const { parseTrackName } = require('./track')
-const { parseAlbumFolder, isLive, isRemaster, isBoxSet } = require('./folder-name')
+const { parseAlbumFolder, discFromAlbum, isLive, isRemaster, isBoxSet } = require('./folder-name')
 const { albumKeyOf, artistFolderOf } = require('./detect')
 
 // The single most notable thing about a track, answered from its tags, its
@@ -35,6 +35,14 @@ function agreed(values) {
   return seen.length === 1 ? seen[0] : null
 }
 
+// The disc a track is on, or null where nothing says. An album folder's "(Disc 2)"
+// is left alone where the tags have it in the album's name as well: that is a
+// record its owner keeps as one of its own.
+function discOf({ tags, folderDisc, albumDisc, folderName }) {
+  const fromAlbum = discFromAlbum(tags?.album) == null ? albumDisc : null
+  return tags?.disc ?? folderDisc ?? fromAlbum ?? parseTrackName(folderName).disc ?? null
+}
+
 // What a folder of tracks amounts to. Everything here is decided once per
 // album and copied onto each of its tracks, which is also what makes one
 // provider lookup do for all of them.
@@ -59,12 +67,13 @@ function summarise(tracks) {
   if (various) albumArtist = 'Various Artists'
   if (!albumArtist) albumArtist = artistFolderOf(tracks[0]) ?? null
 
-  const discs = tracks.map(t => t.tags?.disc ?? t.folderDisc ?? parseTrackName(t.folderName).disc)
+  const discs = tracks.map(discOf)
   const discTotal = Math.max(
     1,
     ...tags.map(t => t.discTotal ?? 0),
     ...discs.map(d => d ?? 0),
-    tracks.some(t => t.discFolder) ? 2 : 0
+    // Disc one of a set is one of a set, whichever folder says so.
+    tracks.some((t, i) => t.discFolder || (t.albumDisc != null && discs[i] === t.albumDisc && t.tags?.disc == null)) ? 2 : 0
   )
 
   // What the tags call the record, where they agree. Used for the qualities
@@ -99,7 +108,7 @@ function numbering(item) {
   const fromName = parseTrackName(item.folderName)
   return {
     track: item.tags?.track ?? fromName.track ?? null,
-    disc: item.tags?.disc ?? item.folderDisc ?? fromName.disc ?? null,
+    disc: discOf(item),
     trackTitle: item.tags?.title || fromName.title || '',
   }
 }

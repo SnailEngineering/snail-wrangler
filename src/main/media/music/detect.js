@@ -1,6 +1,6 @@
 const path = require('path')
 const { parseTrackName } = require('./track')
-const { discFromFolder, isDiscFolder } = require('./folder-name')
+const { discFromFolder, discFromAlbum, isDiscFolder } = require('./folder-name')
 const { audioFiles } = require('./audio')
 const { sidecarsFor } = require('../../../shared/sidecars.mjs')
 
@@ -70,6 +70,8 @@ function filesIn({ dir, entries, depth }) {
         discFolder,
         // "CD2" says which disc even when the file name does not.
         folderDisc: discFromFolder(discFolder),
+        // And so can the album's own folder, "First Record (Disc 2)".
+        ...(discFolder ? {} : { albumDisc: discFromAlbum(albumFolder) }),
         // Lyrics, a per-track cue sheet, a `.nfo` — anything sharing the
         // track's name has to be renamed with it.
         sidecars: sidecarsFor(e.name, entries, names),

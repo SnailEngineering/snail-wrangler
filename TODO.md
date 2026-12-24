@@ -276,9 +276,20 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 
 ### Found while building agent access (24 Dec 2026)
 
-- [ ] **Tracks of one album are duplicates of each other.** *Verified:* `idField` for music is `releaseId`,
-      and `duplicateKey` takes an id before anything else, so every track matched to one release is one
-      group, and all but one are stood down
+- [x] **Tracks of one album were duplicates of each other.** *Verified:* `idField` for music is the release,
+      and grouping used it. A type now declares `dupeId`, one item's own id. Two cuts of a film are
+      apart as well, and a choice of copy saved under an older key still counts
+- [x] **"Select safe fixes" could give a file another song's title.** *Verified:* a track number was believed
+      over the file's own title tag, and an unknown disc was taken for disc 1. A match whose title is not
+      the file's is shown at 40% and never safe, in scans stored before this too
+- [ ] **Titles that still pass as the same when they are not:** two remixes of one song on a remix EP, text
+      after an unbracketed "feat.", "Untitled 1" and "Untitled 2", a 30-character tag cut before "Part II"
+- [ ] **Two items a layout sends to one path are both offered,** and preflight refuses both: two cuts of a film
+      where the layout has no edition, two discs where it has no disc. The presets all have them
+- [ ] **A track matched by release id and a tagged copy without one are not grouped,** so both are offered
+- [ ] **An album with no titles in its tags and a hidden first track** is numbered one song out, and is safe.
+      More files in the folder than on the record would show it
+
 - [ ] **TMDB is not credited.** Its terms ask for its name and "This product uses the TMDB API but is not
       endorsed or certified by TMDB". Neither the app nor the README has it
 - [ ] **TMDB records can be kept too long.** Its terms allow six months. An entry is refreshed after 90 days,

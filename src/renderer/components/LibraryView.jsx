@@ -575,6 +575,8 @@ export default function LibraryView({
               ...w,
               items: w.items.map(b => (b.path === updated.path ? { ...b, ...updated } : b)),
             }))
+            // What it is now may be a copy of something else, or no longer be one.
+            loadDuplicates()
             refresh({ page: false })
           }}
         />

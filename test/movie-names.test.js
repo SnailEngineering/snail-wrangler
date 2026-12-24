@@ -148,6 +148,15 @@ test('movie names: a missing year is a difference, and a structural one', () => 
   assert.ok(names.structural.includes('year'), 'the year is what a media server matches on')
 })
 
+test('movie names: a cut that is spelt out is read as written, listed or not', () => {
+  const read = name => { const { title, year, edition } = parseMovieFolder(name); return [title, year, edition] }
+  assert.deepEqual(read('A Film (2021) {edition-Snyder Cut}'), ['A Film', '2021', 'Snyder Cut'])
+  assert.deepEqual(read('A Film (2021) {edition-4.5 hour version} {imdb-tt1234567}'), ['A Film', '2021', '4.5 hour version'])
+  assert.deepEqual(read('A Film Final Cut (2021) {edition-final cut}'), ['A Film', '2021', 'final cut'])
+  assert.deepEqual(read('Uncut Stones (2019) {edition-Workprint}'), ['Uncut Stones', '2019', 'Workprint'])
+  assert.deepEqual(read('A Film (2021) {edition-}'), ['A Film', '2021', null])
+})
+
 test('movie names: two cuts of one film differ in their edition', () => {
   const diff = compare(parse('Blade Runner (1982)'), parse('Blade Runner (1982) Final Cut'))
   assert.equal(diff.edition, true)

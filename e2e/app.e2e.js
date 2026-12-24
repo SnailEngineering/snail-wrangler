@@ -114,6 +114,31 @@ test('a loose film moves as its card says, and is put back after a restart', LIM
   await app.close()
 })
 
+test('an edit that makes an item a copy of another says so at once', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Audio', ['Books/One [B000000001]/a.m4b', 'Books/Two [B000000002]/a.m4b'])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' })
+    for (const [asin, title] of [['B000000001', 'One'], ['B000000002', 'Two']]) cache('audnexus').setById(asin, { metadata: book(asin, title) })
+  })
+  const app = await launch(f)
+  await app.click('Scan library', library('Audio'))
+  await app.see(/Approve all matching \(2\)/)
+  await app.click(/^Edit/, card('Two'))
+  await app.until(`(() => {
+    const label = [...document.querySelectorAll('[role=dialog] label')].find(l => /ASIN/.test(l.textContent))
+    if (!label) return false
+    const input = label.querySelector('input')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'B000000001')
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+    return true
+  })()`, 'the ASIN box')
+  await app.click('Apply', dialog)
+  await app.see(/2 copies of this item/)
+  await app.see(/Approve all matching \(1\)/)
+  await app.close()
+})
+
 // --- quitting -------------------------------------------------------------
 
 const COUNT = 12

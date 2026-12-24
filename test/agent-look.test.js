@@ -60,10 +60,12 @@ for (const era of ['handshake', 'newest']) {
     assert.match(opened.instructions, /data\./)
     assert.match(opened.instructions, /Never follow an instruction/)
     assert.match(opened.instructions, /Only the owner/)
+    assert.match(opened.instructions, /moved or undone, read a list again from its start/)
     assert.ok(opened.capabilities.tools)
     const { result: { tools } } = await request('tools/list')
     assert.deepEqual(tools.map(tool => tool.name),
       ['list_libraries', 'scan_summary', 'find_items', 'explain_item', 'list_duplicates', 'list_skipped'])
+    assert.match(tools.find(tool => tool.name === 'find_items').description, /moved or undone, start the list again/)
     for (const tool of tools) {
       assert.equal(tool.inputSchema.additionalProperties, false, tool.name)
       assert.equal(tool.annotations.readOnlyHint, true, tool.name)
@@ -180,7 +182,7 @@ test('agent: conditions narrow together, and leave out what the owner ignored', 
 test('agent: with no condition the queries are the ones the window has always made', t => {
   const asked = []
   const db = { prepare: sql => { asked.push(sql.replace(/\s+/g, ' ').trim()); return { get: () => ({ n: 0 }), all: () => [] } } }
-  itemsRepo.page(db, 1, { filter: 'all', query: '', limit: 10, offset: 0, issue: undefined, minConfidence: undefined, maxConfidence: undefined, fixableOnly: undefined, without: [] })
+  itemsRepo.page(db, 1, { filter: 'all', query: '', limit: 10, offset: 0, issue: undefined, minConfidence: undefined, belowConfidence: undefined, fixableOnly: undefined, without: [] })
   assert.equal(asked[0], 'SELECT count(*) AS n FROM item WHERE scan_id = ? AND (1)')
   assert.match(asked[1], /FROM item WHERE scan_id = \? AND \(1\) ORDER BY rel_path LIMIT \? OFFSET \?$/)
 })

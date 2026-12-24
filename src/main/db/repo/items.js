@@ -387,6 +387,9 @@ function bulkable(neverBulk) {
 const SAFE_CONFIDENCE = 0.9
 const SAFE = `${FIXABLE} AND item.structural = 1 AND item.confidence >= ${SAFE_CONFIDENCE}`
 
+// Less whatever else the media type says is not, as a fragment like its filters'.
+const safe = notSafe => (notSafe ? `${SAFE} AND NOT (${notSafe})` : SAFE)
+
 function excludeClause(exclude) {
   if (!exclude?.length) return { sql: '', params: [] }
   return {
@@ -396,7 +399,7 @@ function excludeClause(exclude) {
 }
 
 // What the bulk buttons need to label themselves.
-function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk } = {}) {
+function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
   // Counted the way the buttons would actually select, so "Select safe fixes
@@ -405,8 +408,8 @@ function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchF
   const row = db.prepare(`
     SELECT
       SUM(CASE WHEN ${FIXABLE} AND ${bulk} THEN 1 ELSE 0 END) AS fixable,
-      SUM(CASE WHEN ${SAFE} AND ${bulk} THEN 1 ELSE 0 END) AS safe,
-      SUM(CASE WHEN ${SAFE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselectedSafe,
+      SUM(CASE WHEN ${safe(notSafe)} AND ${bulk} THEN 1 ELSE 0 END) AS safe,
+      SUM(CASE WHEN ${safe(notSafe)} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselectedSafe,
       SUM(CASE WHEN ${FIXABLE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselected
     FROM item WHERE scan_id = ? AND ${sql}${ex.sql}
   `).get(scanId, ...params, ...ex.params)
@@ -426,9 +429,7 @@ function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchF
 // to the renderer and back. `mode` mirrors the three buttons: approve
 // everything offerable, approve only the near-certain structural fixes, or
 // clear the selection for what is on screen.
-const MODES = { fixable: FIXABLE, safe: SAFE }
-
-function approveMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk } = {}) {
+function approveMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
 
@@ -442,7 +443,7 @@ function approveMatching(db, scanId, { filter = 'all', query = '', filters, sear
     return info.changes
   }
 
-  const predicate = MODES[mode] ?? FIXABLE
+  const predicate = mode === 'safe' ? safe(notSafe) : FIXABLE
   const info = db.prepare(`
     UPDATE item SET approved = 1
     WHERE scan_id = ? AND approved = 0 AND rel_path IN (
@@ -471,9 +472,9 @@ function listApprovedItems(db, scanId) {
 // Duplicate grouping is scan-wide by nature — the second copy of a book is
 // rarely on the same page as the first — so it reads the whole scan, but only
 // the handful of columns the grouping needs, and only in the main process.
-function listForGrouping(db, scanId) {
+function listForGrouping(db, scanId, { withExtra = false } = {}) {
   return db.prepare(`
-    SELECT id, rel_path, name, external_id, metadata, diff, proposed_rel_path, pending,
+    SELECT id, rel_path, name, external_id, metadata, extra, edited, diff, proposed_rel_path, pending,
            json_extract(extra, '$.keptFor') AS kept_for, ${IGNORED} AS ignored
     FROM item WHERE scan_id = ? AND pending = 0 ORDER BY rel_path
   `).all(scanId).map(r => ({
@@ -482,6 +483,8 @@ function listForGrouping(db, scanId) {
     name: r.name,
     externalId: r.external_id,
     metadata: parseJson(r.metadata),
+    extra: withExtra ? parseJson(r.extra, {}) : null,
+    edited: !!r.edited,
     diff: parseJson(r.diff),
     pending: !!r.pending,
     proposedRelPath: r.proposed_rel_path,
@@ -498,7 +501,8 @@ function keepCopy(db, scanId, { key, relPath, others }) {
   return transaction(db, () => {
     db.prepare("UPDATE item SET extra = json_remove(extra, '$.keptFor') WHERE scan_id = ? AND json_extract(extra, '$.keptFor') = ?")
       .run(scanId, key)
-    const standDown = db.prepare('UPDATE item SET approved = 0 WHERE scan_id = ? AND rel_path = ?')
+    // A mark of the others' for this group under an older key goes as well.
+    const standDown = db.prepare("UPDATE item SET approved = 0, extra = json_remove(extra, '$.keptFor') WHERE scan_id = ? AND rel_path = ?")
     for (const other of others) standDown.run(scanId, other)
     db.prepare("UPDATE item SET extra = json_set(extra, '$.keptFor', ?) WHERE scan_id = ? AND rel_path = ?")
       .run(key, scanId, relPath)

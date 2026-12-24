@@ -69,6 +69,7 @@ const tv = {
   // Two episodes of one show in the same season are the same episode only if
   // they are the same number.
   dupeFields: ['showName', 'season', 'episode'],
+  dupeNote: 'A file holding two episodes is listed beside one holding the first of them, and removing it would lose the second.',
   searchFields: ['showName', 'title', 'slug'],
   // What the search box says it looks through, in the words of the card.
   searchHint: 'show, episode title, S01E01',
@@ -148,6 +149,13 @@ const tv = {
     return first.diff.episodeTitle || !kept.diff.name ? kept : first
   },
 
+  // The id is made of the other three, so it is of the show it is now said to be.
+  withOwnId: metadata => ({
+    ...metadata,
+    episodeId: metadata.showId && metadata.season != null && metadata.episode != null
+      ? `${metadata.showId}-s${metadata.season}e${metadata.episode}` : null,
+  }),
+
   mergeOverrides(item, overrides = {}) {
     const current = item.metadata ?? {}
     const blank = value => (value === '' ? null : value)
@@ -159,7 +167,7 @@ const tv = {
     const season = overrides.season !== undefined ? asNumber(overrides.season) : (current.season ?? item.season ?? null)
     const episode = overrides.episode !== undefined ? asNumber(overrides.episode) : (current.episode ?? item.episodes?.[0] ?? null)
 
-    return {
+    return tv.withOwnId({
       showId: blank(overrides.showId ?? current.showId ?? null),
       showName: overrides.showName ?? current.showName ?? item.show ?? '',
       originalName: current.originalName ?? null,
@@ -172,11 +180,9 @@ const tv = {
       title: overrides.title !== undefined ? (overrides.title || '') : (current.title ?? ''),
       airDate: current.airDate ?? null,
       coverUrl: current.coverUrl ?? null,
-      episodeId: current.showId && season != null && episode != null
-        ? `${current.showId}-s${season}e${episode}`
-        : (current.episodeId ?? null),
+      episodeId: null,
       source: current.source ?? 'tmdb-tv',
-    }
+    })
   },
 
   rebuild(item, metadata, root, { pattern } = {}) {

@@ -98,7 +98,7 @@ function scanOperations(app) {
     // Whatever this library was configured with — the provider reads what it
     // declared it needs and ignores the rest.
     const options = library.options ?? {}
-    const carriedOver = carryOverFrom(library.id)
+    const carriedOver = carryOverFrom(library.id, type)
 
     // Registered before the walk, not after it. Two things read this map: the
     // home screen's "scanning" pill, and cancellation. Both were blind to

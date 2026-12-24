@@ -77,6 +77,13 @@ test('movie classify: two copies carrying one id are a duplicate whatever they a
   assert.deepEqual(all.map(i => i.classification), ['duplicate', 'duplicate'])
 })
 
+test('movie classify: two cuts of one film are not a duplicate, by id or by name', () => {
+  for (const id of ['', ' {imdb-tt1375666}', ' [tmdbid-27205]']) {
+    const all = classifyAll([item(`Inception (2010)${id}`), item(`Inception (2010) {edition-Final Cut}${id}`)])
+    assert.deepEqual(all.map(i => i.classification), ['clean', 'clean'], id)
+  }
+})
+
 test('movie classify: a name with too little to identify it groups with nothing', () => {
   assert.equal(nameKey({ title: 'Inception', year: null }), null, 'a title alone is not an identity')
   const all = classifyAll([item('Inception'), item('Interstellar')])

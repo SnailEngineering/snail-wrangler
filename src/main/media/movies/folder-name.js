@@ -2,6 +2,7 @@
 // real library actually contains instead.
 //
 const { VIDEO_EXTENSION_RE, unseparate, stripNoise, tidy } = require('../release-noise')
+const { compact } = require('../../match')
 const { partOf } = require('../../../shared/sidecars.mjs')
 
 // Scene releases carry more punctuation than title —
@@ -45,6 +46,10 @@ const EDITIONS = [
   ['Remastered', /\bre-?mastered\b/i],
   ['IMAX', /\bimax\b/i],
 ]
+
+// The cut spelt out the way Plex reads it. Whatever it says is the cut, listed
+// above or not: a library has more of those than any list.
+const EDITION_TAG_RE = /\{\s*edition-([^{}]*)\}/i
 
 const currentYear = () => new Date().getFullYear()
 
@@ -110,6 +115,9 @@ function parseMovieFolder(name) {
   const tmdbId = tmdb ? tmdb[1] : null
   if (tmdb) rest = rest.replace(TMDB_RE, ' ')
 
+  const tagged = rest.match(EDITION_TAG_RE)
+  if (tagged) rest = rest.replace(EDITION_TAG_RE, ' ')
+
   rest = unseparate(rest)
 
   const found = findYear(rest)
@@ -119,10 +127,13 @@ function parseMovieFolder(name) {
   let head = found ? rest.slice(0, found.at) : rest
   const tail = found ? rest.slice(found.at + found.length) : ''
 
-  let edition = null
+  let edition = tagged?.[1].trim() || null
+  const said = compact(edition)
   for (const [label, re] of EDITIONS) {
+    // Beside one that is spelt out, only the same one again is not the title's.
+    if (tagged && edition && compact(label) !== said) continue
     if (re.test(head) || re.test(tail)) {
-      edition = label
+      edition ??= label
       head = head.replace(re, ' ')
       break
     }
