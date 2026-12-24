@@ -101,6 +101,10 @@ function scoreRelease(album, albumArtist, candidate) {
   return round(titleScore * 0.7)
 }
 
+// A search result says how many tracks a record has and not what they are. One
+// kept like that names nothing, so it is asked for again rather than believed.
+const lacksTracks = release => release.trackTotal > 0 && !release.discs?.some(d => d.tracks.length > 0)
+
 async function lookupRelease(releaseId) {
   if (!releaseId) return { release: null, error: null }
   await throttle()
@@ -119,7 +123,7 @@ async function findRelease(album, albumArtist, cache) {
   if (!album) return { release: null, score: 0, error: null }
 
   const cached = cache?.getBySearch(album, albumArtist)
-  if (cached?.metadata) {
+  if (cached?.metadata && !lacksTracks(cached.metadata)) {
     return {
       release: cached.metadata, score: cached.matchScore ?? 1, error: null, fromCache: true,
       stale: cached.stale ? { releaseId: cached.metadata.releaseId, album, albumArtist: albumArtist ?? null } : null,
@@ -147,19 +151,24 @@ async function findRelease(album, albumArtist, cache) {
 
   // A search result carries no track list, and a track cannot be named without
   // one. One more request, against an id now known.
-  const { matchScore, ...found } = best
-  const { release } = await lookupRelease(found.releaseId)
-  const resolved = release ?? found
-  cache?.setBySearch(album, albumArtist, { metadata: resolved, matchScore })
-  cache?.setById(resolved.releaseId, { metadata: resolved, matchScore })
-  return { release: resolved, score: matchScore, error: null }
+  // Failing to get it is a failure, and is not remembered as an answer.
+  const { matchScore, releaseId } = best
+  const { release, error } = await lookupRelease(releaseId)
+  if (error) return { release: null, score: 0, error }
+  if (!release) {
+    cache?.setBySearch(album, albumArtist, { metadata: null, notFound: true, matchScore })
+    return { release: null, score: matchScore, error: null }
+  }
+  cache?.setBySearch(album, albumArtist, { metadata: release, matchScore })
+  cache?.setById(release.releaseId, { metadata: release, matchScore })
+  return { release, score: matchScore, error: null }
 }
 
 // A release id written into the file by Picard is the whole answer: nothing
 // has to be searched for, only fetched.
 async function releaseById(releaseId, cache) {
   const cached = cache?.getById(releaseId)
-  if (cached?.metadata) {
+  if (cached?.metadata && !lacksTracks(cached.metadata)) {
     return { release: cached.metadata, score: 1, error: null, fromCache: true, stale: cached.stale ? { releaseId } : null }
   }
   if (cached?.notFound) return { release: null, score: 0, error: null, fromCache: true }

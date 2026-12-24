@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 889 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 891 tests, all passing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -257,6 +257,22 @@ against temp fixtures. Work top to bottom; every bug fix lands with a regression
 - [x] One TMDB key shared by movie and TV libraries. *Done:* sealed once for the app and never sent
       to the renderer; a library's own key still comes first. Keys saved before are shared at startup
       only where they all agree
+
+### Found by a live run (23 Dec 2026)
+
+A throwaway library, looked up with Audible and MusicBrainz for real. Movies and TV were not tried
+(they need a key), nor was a NAS.
+
+- [x] **A MusicBrainz record was kept without its tracks** when the search worked and the track list
+      did not. *Verified live.* It is a failed lookup now, and records already kept like that are
+      asked for again
+- [ ] **Which pressing of a record is picked is chance.** Every pressing of *The Dark Side of the Moon*
+      scores the same, so the first listed wins: a 2011 "Experience Edition", whose year and edition
+      then go in the folder name. Prefer the pressing whose track count, year or edition fits the files
+- [ ] **A title is cut at its first colon.** "STAR TREK: THE EUGENICS WARS, VOLUME #2" is filed as
+      `STAR TREK [B002UZN2BW]`, and so would volume one be (`shortTitle` in `audnexus.js`)
+- [ ] **An ASIN the region does not sell is swapped for another edition's**, at 0.95, which "Select safe
+      fixes" accepts: `[B003P2WO5E]` became `[B003ZWFO7E]`. Decide whether that needs a look first
 
 Needs the owner, so not for an unattended session: signing and notarization, anything in Phase 10
 that needs another machine, media-server integration, update notices, dependency majors, releases.
@@ -635,14 +651,10 @@ so that is still not the case.
 
 ## Appendix B — Open questions
 
-Not blocking; worth answering before the work that needs them.
+None at the moment.
 
-1. **TMDB key** — per library or one global key reused by Movies and TV? *(Built per library: the
-   key is a field on the movie and TV types, stored in `library.options`. Revisit if the typing
-   grates — and if the key moves to `safeStorage` per the review above, a single global key may be
-   the simpler thing to protect.)*
-
-Answered questions are removed once acted on. So far: the repo rename (done in Phase 10), scan
+Answered questions are removed once acted on. So far: the TMDB key (shared, unless
+a library has its own), the repo rename (done in Phase 10), scan
 retention (three per library), the add-library flow's display name (prefilled with the media
 type's), and Plex vs Jellyfin (one organizer with a preset per library — a second convention is a
 row in `templates`, not a second kind of library).

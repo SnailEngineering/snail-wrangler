@@ -4,6 +4,7 @@ const path = require('node:path')
 
 const mb = require('../src/main/media/music/musicbrainz')
 const music = require('../src/main/media/music')
+const { withProvider } = require('./support/providers')
 const { TEMPLATES } = require('../src/main/media/music/layout')
 
 const ROOT = path.sep === '/' ? '/music' : 'C:\\music'
@@ -230,6 +231,56 @@ test('musicbrainz: an album name cannot break out of the query it is put in', ()
   assert.equal(mb.term('Nevermind" OR *'), '"Nevermind  OR *"')
   assert.equal(mb.term('AC\\DC'), '"AC DC"')
   assert.equal(mb.term(null), '""')
+})
+
+// What the search endpoint answers: how many tracks there are, and none of them.
+const FOUND = { ...RAW, media: RAW.media.map(({ tracks, ...disc }) => disc) }
+
+function memoryCache() {
+  const kept = new Map()
+  return {
+    kept,
+    getById: id => kept.get(id) ?? null,
+    setById: (id, value) => { kept.set(id, value) },
+    getBySearch: (album, artist) => kept.get(`${album}|${artist}`) ?? null,
+    setBySearch: (album, artist, value) => { kept.set(`${album}|${artist}`, value) },
+  }
+}
+
+test('musicbrainz: a record whose track list could not be fetched is a failed lookup, not an answer', async () => {
+  const cache = memoryCache()
+  let busy = true
+  await withProvider((req, res) => {
+    const search = req.url.includes('query=')
+    if (!search && busy) { res.statusCode = 500; res.end('{}'); return }
+    res.end(JSON.stringify(search ? { releases: [FOUND] } : RAW))
+  }, async () => {
+    const item = trackItem({ track: 2, trackTitle: '' })
+    const failed = await mb.fetchMetadata(item, cache)
+    assert.equal(failed.error, 'HTTP 500')
+    assert.equal(failed.metadata, null)
+    assert.equal(cache.kept.size, 0, 'nothing is remembered of it')
+
+    busy = false
+    const { metadata } = await mb.fetchMetadata(item, cache)
+    assert.equal(metadata.title, 'Something')
+  })
+})
+
+test('musicbrainz: a record remembered without its tracks is asked for again', async () => {
+  const cache = memoryCache()
+  const bare = { metadata: mb.normalizeRelease(FOUND), matchScore: 1 }
+  cache.setBySearch('Abbey Road', 'The Beatles', bare)
+  cache.setById(RAW.id, bare)
+  await withProvider((req, res) => {
+    res.end(JSON.stringify(req.url.includes('query=') ? { releases: [FOUND] } : RAW))
+  }, async () => {
+    const searched = await mb.fetchMetadata(trackItem({ track: 2, trackTitle: '' }), cache)
+    assert.equal(searched.metadata.title, 'Something')
+    cache.setById(RAW.id, bare)
+    const byId = await mb.releaseById(RAW.id, cache)
+    assert.equal(byId.release.discs[0].tracks.length, 3)
+  })
 })
 
 // --- the proposal ---------------------------------------------------------
