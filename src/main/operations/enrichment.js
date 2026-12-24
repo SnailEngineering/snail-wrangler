@@ -227,14 +227,10 @@ function createEnrichment(app) {
       console.error(`[scan] library ${run.libraryId}: the scan could not be marked stopped:`, updateErr)
     }
 
-    try {
-      events.emit('metadata:done', {
-        libraryId: run.libraryId, scanId: run.scanId, ...counts,
-        cancelled: true, enriching: false, error: messageOf(err),
-      })
-    } catch (sendErr) {
-      console.error(`[scan] library ${run.libraryId}: the window could not be told:`, sendErr)
-    }
+    events.emit('metadata:done', {
+      libraryId: run.libraryId, scanId: run.scanId, ...counts,
+      cancelled: true, enriching: false, error: messageOf(err),
+    })
   }
 
   // Refresh entries that were served stale, quietly, after the visible pass is

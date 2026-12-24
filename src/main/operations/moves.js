@@ -1,4 +1,3 @@
-const { ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const executor = require('../executor')
@@ -11,10 +10,10 @@ const movesRepo = require('../db/repo/moves')
 const { transaction } = require('../db')
 
 // Everything that moves files: a batch, its undo, and the check on ones cut short.
-function registerMoves(app) {
+function moveOperations(app) {
   const {
-    db, work, send, enrichments, assertNotWalking, checkInterrupted, isQuiet, typeFor, scanLibrary,
-    toRelative, flush,
+    db, work, events, enrichments, assertNotWalking, checkInterrupted, isQuiet, typeFor,
+    scanLibrary, toRelative, flush,
   } = app
 
   // --- executing ----------------------------------------------------------
@@ -51,7 +50,7 @@ function registerMoves(app) {
     return work.run({ libraryId: library.id, libraryName: library.name, kind }, run)
   }
 
-  ipcMain.handle('proposals:execute', async (_, { scanId, approved }) => {
+  async function executeProposals({ scanId, approved }) {
     const library = scanLibrary(scanId)
     return whileChanging(library, 'move', job => {
       // What was confirmed was read from rows an earlier batch had left behind.
@@ -60,7 +59,7 @@ function registerMoves(app) {
       }
       return execute(library, scanId, approved, job)
     })
-  })
+  }
 
   async function execute(library, scanId, approved, job) {
     const type = typeFor(library)
@@ -120,7 +119,7 @@ function registerMoves(app) {
       const proposal = approved[i]
       if (job.stopping) break
       job.current = i + 1
-      send('execute:progress', {
+      events.emit('execute:progress', {
         current: i + 1,
         total: approved.length,
         from: proposal.path,
@@ -201,7 +200,7 @@ function registerMoves(app) {
   // what anyone reading "what moved where" recognises.
   const relativeTo = root => p => (p ? path.relative(root, p) : null)
 
-  ipcMain.handle('history:list', (_, libraryId) => {
+  function listHistory(libraryId) {
     const library = session.libraryOr(db, libraryId)
     if (!library) return []
     if (isQuiet(library)) checkInterrupted(library)
@@ -210,14 +209,14 @@ function registerMoves(app) {
       ...b,
       entries: b.entries.map(e => ({ ...e, relFrom: rel(e.from), relTo: rel(e.to) })),
     }))
-  })
+  }
 
-  ipcMain.handle('history:plan-undo', (_, libraryId, batchId) => {
+  function planUndo(libraryId, batchId) {
     const library = session.libraryOr(db, libraryId)
     return library ? history.planUndo(library.rootPath, batchId) : []
-  })
+  }
 
-  ipcMain.handle('history:undo', async (_, libraryId, batchId) => {
+  async function undoBatch(libraryId, batchId) {
     const library = session.libraryOr(db, libraryId)
     if (!library) return []
     return whileChanging(library, 'undo', job => {
@@ -227,7 +226,7 @@ function registerMoves(app) {
       }
       return undo(library, batchId, job)
     })
-  })
+  }
 
   async function undo(library, batchId, job) {
     const libraryPath = library.rootPath
@@ -252,7 +251,7 @@ function registerMoves(app) {
       },
       onProgress: ({ current, total, entry }) => {
         Object.assign(job, { current, total })
-        send('undo:progress', { libraryId: library.id, batchId, current, total, from: entry.to, to: entry.from })
+        events.emit('undo:progress', { libraryId: library.id, batchId, current, total, from: entry.to, to: entry.from })
       },
       isStopping: () => job.stopping,
     })
@@ -340,7 +339,7 @@ function registerMoves(app) {
     }))
   }
 
-  return { checkAllInterrupted }
+  return { executeProposals, listHistory, planUndo, undoBatch, checkAllInterrupted }
 }
 
-module.exports = { registerMoves }
+module.exports = { moveOperations }

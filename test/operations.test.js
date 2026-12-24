@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const Module = require('node:module')
+const { execFileSync } = require('node:child_process')
 
 // The operations with no Electron at all. Not stubbed: asking for it is an
 // error, since the package answers a plain `require` with a path to its binary
@@ -13,10 +14,9 @@ Module._load = function (request, ...rest) {
   if (request === 'electron') throw new Error('an operation asked for Electron')
   return realLoad.call(this, request, ...rest)
 }
-const { createOperations, createShared, createEvents } = require('../src/main/operations')
+const { createOperations, createEvents } = require('../src/main/operations')
 const { open } = require('../src/main/db')
 const { createDiskWork } = require('../src/main/disk-work')
-const scanner = require('../src/main/scanner')
 const cacheRepo = require('../src/main/db/repo/cache')
 const itemsRepo = require('../src/main/db/repo/items')
 const scansRepo = require('../src/main/db/repo/scans')
@@ -128,40 +128,66 @@ test('events: each listener hears everything, until it stops listening', () => {
   assert.deepEqual(heard, [['scan:progress', 1]])
 })
 
-test('events: a listener that throws fails neither the lookups nor the next listener', async t => {
+test('events: a listener that throws fails neither the scan, its lookups nor the next listener', async t => {
   t.mock.method(console, 'error', () => {})
-  const h = scanned(setUp(t))
+  const h = setUp(t)
   const events = createEvents()
   const heard = []
   events.on(() => { throw new Error('nobody home') })
   events.on(channel => heard.push(channel))
-  const shared = createShared({ ...h, events })
-  const type = shared.typeFor(h.library)
-  const cache = cacheRepo.forProvider(h.db, type.provider)
-  cache.setById('B000000001', { metadata: book('B000000001', 'One') })
+  const operations = createOperations({ ...h, events })
+  cacheRepo.forProvider(h.db, 'audnexus').setById('B000000001', { metadata: book('B000000001', 'One') })
+  fs.mkdirSync(path.join(h.root, ONE), { recursive: true })
+  fs.writeFileSync(path.join(h.root, ONE, 'a.m4b'), '')
 
-  const run = {
-    libraryId: h.library.id, scanId: h.scanId, type, cache, libraryPath: h.root, options: {},
-    present: new Set(), claims: new Map(), cancelled: false, pending: [],
-  }
-  shared.enrichments.set(h.library.id, run)
-  fs.mkdirSync(h.at(ONE), { recursive: true })
-  fs.writeFileSync(path.join(h.at(ONE), 'a.m4b'), '')
-  const { items: found } = await scanner.scan(h.root, { detectItem: type.detectItem })
-  const items = await type.classifyAll(found, { isCancelled: () => false, onProgress() {} })
-  await shared.runEnrichment(run, items, Object.assign(new Map(), { edits: new Map() }))
+  const done = new Promise(resolve => events.on(channel => { if (channel === 'metadata:done') resolve() }))
+  const { scanId } = await operations.scanLibrary(h.library.id)
+  await done
 
-  assert.deepEqual(heard, ['metadata:item', 'metadata:done'])
-  assert.equal(scansRepo.get(h.db, h.scanId).status, 'done')
+  assert.deepEqual(heard.filter(channel => channel.startsWith('metadata:')), ['metadata:item', 'metadata:done'])
+  assert.ok(heard.includes('scan:progress') && heard.includes('scan:settled'))
+  assert.equal(scansRepo.get(h.db, scanId).status, 'done')
+})
+
+// --- no Electron -------------------------------------------------------------
+
+test('operations: a library is scanned, moved and put back in plain Node', () => {
+  const out = execFileSync(process.execPath, [path.join(__dirname, 'support/plain-node.js')], { encoding: 'utf8', timeout: 60000 })
+  const saw = JSON.parse(out.trim().split('\n').at(-1))
+  assert.deepEqual(saw.before, [`${ONE}/a.m4b`, `${TWO}/a.m4b`])
+  assert.deepEqual(saw.states, [
+    { walking: false, lookingUp: false }, { walking: true, lookingUp: false },
+    { walking: false, lookingUp: true }, { walking: false, lookingUp: false },
+  ])
+  assert.equal(saw.error, null)
+  assert.deepEqual(saw.moved, ['moved', 'moved'])
+  assert.deepEqual(saw.after, ['Ann Author/One [B000000001]/a.m4b', 'Ann Author/Two [B000000002]/a.m4b'])
+  assert.deepEqual(saw.history, [2])
+  assert.deepEqual(saw.undone, ['undone', 'undone'])
+  assert.deepEqual(saw.restored, saw.before)
+  assert.deepEqual(saw.heard, ['execute:progress', 'metadata:done', 'metadata:item', 'scan:progress', 'scan:settled', 'undo:progress'])
+
+  const main = path.join(__dirname, '../src/main')
+  const loaded = saw.loaded.map(file => path.relative(main, file))
+  assert.ok(loaded.includes(path.join('operations', 'scans.js')))
+  assert.deepEqual(loaded.filter(file => ['ipc.js', 'host.js', 'index.js'].includes(file)), [])
+})
+
+test('operations: Electron is asked for by three files, and no operation is one', () => {
+  const main = path.join(__dirname, '../src/main')
+  const asking = fs.readdirSync(main, { recursive: true })
+    .filter(file => file.endsWith('js') && /require\(['"]electron['"]\)/.test(fs.readFileSync(path.join(main, file), 'utf8')))
+  assert.deepEqual(asking.sort(), ['host.js', 'index.js', 'ipc.js'])
 })
 
 // --- the table ---------------------------------------------------------------
 
 // A misspelt name would register a handler that fails only once it is called.
-test('operations: every one the channels name exists, and none is left without a channel', t => {
+// Two are not the window's to call: one runs at startup, one is for agents.
+test('operations: every one the channels name exists, and only two are left without a channel', t => {
   const { operations } = setUp(t)
   const table = fs.readFileSync(path.join(__dirname, '../src/main/ipc.js'), 'utf8')
   const named = [...table.matchAll(/': operations\.(\w+)/g)].map(m => m[1])
-  assert.deepEqual(named.sort(), Object.keys(operations).sort())
+  assert.deepEqual([...named, 'checkAllInterrupted', 'scanState'].sort(), Object.keys(operations).sort())
   assert.ok(Object.values(operations).every(operation => typeof operation === 'function'))
 })

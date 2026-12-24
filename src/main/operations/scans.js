@@ -1,4 +1,3 @@
-const { ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const scanner = require('../scanner')
@@ -10,10 +9,10 @@ const itemsRepo = require('../db/repo/items')
 const { transaction } = require('../db')
 
 // Walking a library, or one folder of it, and reading or discarding what was found.
-function registerScans(app) {
+function scanOperations(app) {
   const {
-    db, work, send, enrichments, unfinished, walks, checkInterrupted, isQuiet, discardRuns, typeFor,
-    cacheFor, assertRootAvailable, heldItemsIn, editFor, sightings, messageOf, flush,
+    db, work, events, enrichments, unfinished, walks, isWalking, checkInterrupted, isQuiet, discardRuns,
+    typeFor, cacheFor, assertRootAvailable, heldItemsIn, editFor, sightings, messageOf, flush,
     failEnrichment, runEnrichment, carryOverFrom,
   } = app
 
@@ -128,7 +127,7 @@ function registerScans(app) {
     // run has the placeholder's place.
     const progress = (phase, message, value) => {
       if (placeholder.cancelled || walks.get(library.id) !== placeholder) return
-      send('scan:progress', { libraryId: library.id, phase, message, progress: value })
+      events.emit('scan:progress', { libraryId: library.id, phase, message, progress: value })
     }
 
     const noun = n => (n === 1 ? type.unit.replace(/s$/i, '') : type.unit).toLowerCase()
@@ -305,7 +304,7 @@ function registerScans(app) {
       const id = own.placeholder?.libraryId
       if (!own.placeholder || walks.get(id) !== own.placeholder) return
       walks.delete(id)
-      send('scan:settled', { libraryId: id, error: null, partial: null, ...outcome })
+      events.emit('scan:settled', { libraryId: id, error: null, partial: null, ...outcome })
     }
     try {
       const described = await startScan(libraryId, { ...options, own })
@@ -325,19 +324,19 @@ function registerScans(app) {
 
   // Asked before a rescan that throws something away first: clearing the scan
   // or the cache and then finding the share gone would leave nothing.
-  ipcMain.handle('library:check-root', (_, libraryId) => {
+  function checkRoot(libraryId) {
     const library = session.libraryOr(db, libraryId)
     if (!library) throw new Error('no library to scan')
     work.assertIdle(library)
     assertRootAvailable(library, { expectContents: heldItemsIn(scansRepo.latest(db, library.id)) })
     return true
-  })
+  }
 
-  ipcMain.handle('library:scan', (_, libraryId) => scanOrClearUp(libraryId))
+  const scanLibrary = libraryId => scanOrClearUp(libraryId)
   // One folder, dropped onto the app: see startScan.
-  ipcMain.handle('library:scan-folder', (_, libraryId, folder) => scanOrClearUp(libraryId, { folder }))
+  const scanFolder = (libraryId, folder) => scanOrClearUp(libraryId, { folder })
 
-  ipcMain.handle('library:cancel', (_, libraryId) => {
+  function cancelScan(libraryId) {
     const library = session.libraryOr(db, libraryId)
     const run = library && enrichments.get(library.id)
     if (run) {
@@ -348,19 +347,28 @@ function registerScans(app) {
     // library of that type, and a flag set there stopped all of them. Each run
     // checks its own flag before its next lookup, and the one in flight lands.
     return true
-  })
+  }
 
   // --- reading the current scan -------------------------------------------
 
-  ipcMain.handle('scan:current', (_, libraryId) => session.describeScan(db, libraryId))
-  ipcMain.handle('scan:clear', (_, libraryId) => {
+  // What is under way in a library: its walk, or the lookups behind one. Not
+  // one that was told to stop, though its last read may still be coming back.
+  const scanState = libraryId => ({
+    walking: isWalking(libraryId),
+    lookingUp: [...unfinished].some(run => run.libraryId === libraryId && !run.cancelled),
+  })
+
+  const getScan = libraryId => session.describeScan(db, libraryId)
+  function clearScan(libraryId) {
     const library = session.libraryOr(db, libraryId)
     if (library) {
       work.assertIdle(library)
       discardRuns(library.id)
     }
     return session.clearScans(db, libraryId)
-  })
+  }
+
+  return { checkRoot, scanLibrary, scanFolder, cancelScan, scanState, getScan, clearScan }
 }
 
-module.exports = { registerScans }
+module.exports = { scanOperations }

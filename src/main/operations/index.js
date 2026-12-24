@@ -4,6 +4,8 @@ const { createEnrichment } = require('./enrichment')
 const { libraryOperations } = require('./libraries')
 const { itemOperations } = require('./items')
 const { editOperations } = require('./edits')
+const { scanOperations } = require('./scans')
+const { moveOperations } = require('./moves')
 
 // Everything the app can be asked to do, by concern, as plain functions. Nothing
 // in here knows about Electron: `host` is what a window would provide, and
@@ -15,11 +17,15 @@ function createShared({ db, work, host, events }) {
   return { ...context, ...createRoots(context), ...createEnrichment(context) }
 }
 
-// One flat object of functions, called what the preload calls them. `shared` is
-// passed in only for the handlers in `ipc/` that still register themselves:
-// they and these have to agree about what is running.
-function createOperations({ db, work, host, events = createEvents(), shared = createShared({ db, work, host, events }) }) {
-  return { ...libraryOperations(shared), ...itemOperations(shared), ...editOperations(shared) }
+// One flat object of functions, called what the preload calls them. Two have no
+// channel: `checkAllInterrupted` is asked once at startup, and `scanState` is
+// for whoever cannot follow the events.
+function createOperations({ db, work, host, events = createEvents() }) {
+  const shared = createShared({ db, work, host, events })
+  return {
+    ...libraryOperations(shared), ...itemOperations(shared), ...editOperations(shared),
+    ...scanOperations(shared), ...moveOperations(shared),
+  }
 }
 
-module.exports = { createOperations, createShared, createEvents }
+module.exports = { createOperations, createEvents }

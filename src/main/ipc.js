@@ -1,9 +1,7 @@
 const { ipcMain } = require('electron')
 const { createDiskWork } = require('./disk-work')
 const { createHost } = require('./host')
-const { createOperations, createShared, createEvents } = require('./operations')
-const { registerScans } = require('./ipc/scans')
-const { registerMoves } = require('./ipc/moves')
+const { createOperations, createEvents } = require('./operations')
 
 // Every channel the window can call, and the operation that answers it. The
 // work itself is in `operations/`, which knows nothing of windows.
@@ -29,6 +27,13 @@ const channelsFor = operations => ({
   'cache:stats': operations.getCacheStats,
   'cache:clear': operations.clearCache,
 
+  'library:check-root': operations.checkRoot,
+  'library:scan': operations.scanLibrary,
+  'library:scan-folder': operations.scanFolder,
+  'library:cancel': operations.cancelScan,
+  'scan:current': operations.getScan,
+  'scan:clear': operations.clearScan,
+
   'items:filters': operations.getFilters,
   'items:counts': operations.getCounts,
   'items:page': operations.getPage,
@@ -45,6 +50,11 @@ const channelsFor = operations => ({
   'metadata:fetch-by-id': operations.fetchMetadataById,
   'proposals:preview': operations.previewProposal,
   'proposals:rebuild': operations.rebuildProposal,
+
+  'proposals:execute': operations.executeProposals,
+  'history:list': operations.listHistory,
+  'history:plan-undo': operations.planUndo,
+  'history:undo': operations.undoBatch,
 })
 
 // `windowFor` is a function answering the window that is open right now, or a
@@ -60,22 +70,14 @@ function registerHandlers(windowFor, db, { work = createDiskWork() } = {}) {
   }
   const host = createHost(currentWindow)
   const events = createEvents()
-  const send = (channel, data) => currentWindow()?.webContents.send(channel, data)
-  events.on(send)
+  events.on((channel, data) => currentWindow()?.webContents.send(channel, data))
 
-  const shared = createShared({ db, work, host, events })
-  const operations = createOperations({ db, work, host, events, shared })
+  const operations = createOperations({ db, work, host, events })
   for (const [channel, operation] of Object.entries(channelsFor(operations))) {
     ipcMain.handle(channel, (_, ...args) => operation(...args))
   }
 
-  // Scans and moves still register their own, on what the rest share. They send
-  // to the window directly, as they always have: a send that throws ends a batch
-  // there, which is how the tests stop one dead part way.
-  const app = { ...shared, send }
-  registerScans(app)
-  const { checkAllInterrupted } = registerMoves(app)
-  return { checkAllInterrupted }
+  return { checkAllInterrupted: operations.checkAllInterrupted }
 }
 
 module.exports = { registerHandlers }

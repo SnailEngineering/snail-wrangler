@@ -31,6 +31,7 @@ const { registerHandlers } = require('../src/main/ipc')
 const { open } = require('../src/main/db')
 const { createDiskWork } = require('../src/main/disk-work')
 const session = require('../src/main/session')
+const { dyingAt } = require('./support/dying-at')
 Module._load = realLoad
 
 function fakeWindow() {
@@ -1412,6 +1413,23 @@ test('ipc: a window closed and reopened still gets progress, and the work does n
   db.close()
 })
 
+// Between the window going and the app hearing of it, the one it holds is a
+// destroyed one.
+test('ipc: a destroyed window that is still the current one is not sent to during a scan', async () => {
+  const { db, invoke, win } = harness()
+  const root = seededBookLibrary(db, 'destroyed')
+  const { library } = await invoke('libraries:add', { mediaType: 'audiobooks', rootPath: root, name: 'Audiobooks' })
+  let sends = 0
+  win.isDestroyed = () => true
+  win.webContents.send = () => { sends++; throw new Error('Object has been destroyed') }
+  const { scanId, total } = await invoke('library:scan', library.id)
+  assert.equal(total, 1)
+  await settled(invoke, scanId)
+  assert.equal((await invoke('scan:current', library.id)).scan.cancelled, false)
+  assert.equal(sends, 0, 'nor is it tried: a send that throws is only logged')
+  db.close()
+})
+
 // --- cancelling -----------------------------------------------------------
 
 function seededBookLibrary(db, name) {
@@ -2645,11 +2663,10 @@ test('ipc: a batch the app died in is followed by the scan, and can be undone', 
     real(a, b)
     if (++moves === 2) append.mock.mockImplementation(() => { throw new Error('gone') })
   })
-  const send = h.win.webContents.send
-  h.win.webContents.send = (name, data) => { if (name === 'execute:progress' && data.current === 3) throw new Error('died') ; send(name, data) }
+  handlers.clear()
+  registerHandlers(h.win, h.db, { work: dyingAt(createDiskWork(), 3) })
   await assert.rejects(h.invoke('proposals:execute', { scanId, approved }), /died/)
   t.mock.restoreAll()
-  h.win.webContents.send = send
 
   handlers.clear()
   const { checkAllInterrupted } = registerHandlers(h.win, h.db, { work: createDiskWork() })
