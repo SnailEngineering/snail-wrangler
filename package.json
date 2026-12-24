@@ -13,7 +13,7 @@
     "dev:electron": "wait-on http://localhost:5173 && electron .",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test test/*.test.js",
+    "test": "node --require ./test/support/temp.js --test test/*.test.js",
     "e2e": "node scripts/check-electron.js && npm run build && node --test e2e/app.e2e.js",
     "dist": "npm run build && electron-builder",
     "dist:dir": "npm run build && electron-builder --dir"
