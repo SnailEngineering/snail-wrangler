@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
-import { valueAt, startOf, editFrom, pickedFrom, validate } from '../../shared/fields.mjs'
+import { valueAt, startOf, editFrom, pickedFrom, recordNote, validate } from '../../shared/fields.mjs'
 
 // Override an item's metadata by hand, or by picking a different match from the
 // provider. Typing only ever previews — nothing is written until Apply — so
@@ -258,6 +258,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
                 onChange={v => set(field.id, v)}
                 placeholder={field.placeholder}
                 error={errors[field.id]}
+                note={recordNote(item, field, fields[field.id], picked)}
               />
             ))}
           </div>
@@ -285,12 +286,13 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   )
 }
 
-function Field({ label, value, onChange, placeholder, error }) {
+function Field({ label, value, onChange, placeholder, error, note }) {
   return (
     <label className={error ? 'field-error' : undefined}>
       {label}
       <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} spellCheck={false} />
       {error && <span className="field-error-msg">{error}</span>}
+      {note && <span className="field-note">{note}</span>}
     </label>
   )
 }

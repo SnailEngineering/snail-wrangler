@@ -106,6 +106,28 @@ function divided(key, items) {
   ])
 }
 
+// Items with one record between them, where the type says whose id each has: `ownId`,
+// and `swapped` when that is not the record's. Two with different ones are two items.
+// One with none is a copy of the one that is the record, or failing that could be of any
+// that was matched to it, and goes with the one closest to being filed: it is never left
+// alone, where it would look like the only one.
+function partedByOwn(key, items) {
+  if (!items.some(item => item.swapped)) return [[key, items]]
+  const byOwn = new Map()
+  const rest = []
+  for (const item of items) {
+    if (!item.swapped) { rest.push(item); continue }
+    const id = normalizeTitle(item.ownId)
+    byOwn.set(id, [...(byOwn.get(id) ?? []), item])
+  }
+  if (rest.length > 0 && !rest.some(item => item.ownId)) {
+    const closest = normalizeTitle(ranked(items.filter(item => item.swapped))[0].ownId)
+    rest.push(...byOwn.get(closest))
+    byOwn.delete(closest)
+  }
+  return [[key, rest], ...[...byOwn].map(([id, part]) => [`${key}#${id}`, part])]
+}
+
 // The diff's own summary flags, as opposed to the components a type names.
 const SUMMARY = new Set(['structural', 'cosmetic', 'changed', 'current', 'proposed'])
 
@@ -147,9 +169,11 @@ function distanceFromCorrect(item, inPlace) {
 // alphabetical.
 function ranked(group) {
   const inPlace = placesIn(group)
+  // Of a copy that states its id and one that was given another's, the first is surer.
+  const stated = group.some(item => item.swapped) ? item => Number(!!item.ownId) : () => 0
   return group
-    .map(item => ({ item, distance: distanceFromCorrect(item, inPlace), depth: item.relativePath.split(/[\\/]/).length }))
-    .sort((a, b) => a.distance - b.distance || b.depth - a.depth || a.item.relativePath.localeCompare(b.item.relativePath))
+    .map(item => ({ item, stated: stated(item), distance: distanceFromCorrect(item, inPlace), depth: item.relativePath.split(/[\\/]/).length }))
+    .sort((a, b) => b.stated - a.stated || a.distance - b.distance || b.depth - a.depth || a.item.relativePath.localeCompare(b.item.relativePath))
     .map(({ item }) => item)
 }
 
@@ -186,7 +210,7 @@ export function findDuplicates(items, type = null) {
   }
 
   const groups = new Map()
-  for (const [key, list] of [...byKey].flatMap(([key, items]) => divided(key, items))) {
+  for (const [key, list] of [...byKey].flatMap(([key, items]) => partedByOwn(key, items)).flatMap(([key, items]) => divided(key, items))) {
     if (list.length < 2) continue
     const sorted = ranked(list)
     const active = sorted.filter(item => !item.ignored)

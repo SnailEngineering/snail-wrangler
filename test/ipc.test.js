@@ -1401,15 +1401,16 @@ test('ipc: a window closed and reopened still gets progress, and the work does n
   // Reopened from the Dock.
   const second = fakeWindow()
   current = second
-  await invoke('library:scan', library.id)
+  const { scanId } = await invoke('library:scan', library.id)
   assert.ok(second.sent.some(([channel]) => channel === 'scan:progress'), 'progress reaches the new window')
 
   // Its lookups report to the new window too, and finish before the
-  // database is closed under them.
-  for (let i = 0; i < 200 && !second.sent.some(([channel]) => channel === 'metadata:done'); i++) {
+  // database is closed under them. The first scan's may be heard here as well.
+  const done = () => second.sent.some(([channel, data]) => channel === 'metadata:done' && data.scanId === scanId)
+  for (let i = 0; i < 200 && !done(); i++) {
     await new Promise(resolve => setTimeout(resolve, 10))
   }
-  assert.ok(second.sent.some(([channel]) => channel === 'metadata:done'))
+  assert.ok(done())
   db.close()
 })
 

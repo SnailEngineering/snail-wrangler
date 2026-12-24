@@ -5,6 +5,7 @@ const { getJson, rateLimiter } = require('../../http')
 const audible = require('./audible')
 const { rankCandidates } = require('../../match')
 const { cleanAuthorNames } = require('./names')
+const { sameAsin, keepingAsin } = require('./asin')
 const { shortTitle, acceptableTitles } = require('./title')
 
 const BASE_URL = 'https://api.audnex.us'
@@ -32,6 +33,9 @@ async function fetchByAsin(asin, region = 'us') {
   await throttle()
   const params = region && region !== 'us' ? `?region=${encodeURIComponent(region)}` : ''
   const res = await getJson(`${BASE_URL}/books/${encodeURIComponent(asin)}${params}`, { throttle })
+  // Audnexus says so in JSON. A 404 that is a web page, or nothing, is from something
+  // in front of it, and says nothing about the book.
+  if (res.notFound && !res.body) return { error: 'HTTP 404 with no answer in it' }
   if (res.notFound) return { notFound: true, reason: notFoundReason(res.body) }
   return res
 }
@@ -69,18 +73,20 @@ function cleanTitle(name) {
 
 // Search Audible and return the best-scoring candidate, or null when nothing
 // clears MIN_AUTO_MATCH_SCORE. Returns the score alongside so confidence
-// reflects the real strength of the match.
-async function searchBestMatch(title, author, region) {
+// reflects the real strength of the match. A result with the ASIN the folder has is
+// the book itself, however well another edition matches; `own` says which that is.
+async function searchBestMatch(title, author, region, asin = null) {
   const { results, error } = await audible.searchBooks(title, { author, region })
   if (error) return { match: null, score: 0, error }
   if (results.length === 0) return { match: null, score: 0, error: null }
 
+  const own = (asin && results.find(result => sameAsin(result.asin, asin))) || null
   const ranked = rankCandidates({ title, author }, results)
   const best = ranked[0]
-  if (best.matchScore < MIN_AUTO_MATCH_SCORE) return { match: null, score: best.matchScore, error: null }
+  if (best.matchScore < MIN_AUTO_MATCH_SCORE) return { match: null, score: best.matchScore, error: null, own }
 
   const { matchScore, ...metadata } = best
-  return { match: metadata, score: matchScore, error: null }
+  return { match: metadata, score: matchScore, error: null, own }
 }
 
 // What the cache knows about an ASIN, and what it learns.
@@ -110,7 +116,18 @@ function rememberMiss(cache, asin, region, reason) {
 // metadata is null when nothing matched; error is set only on network/HTTP
 // failure. `cache` is optional; when provided it both reads (skipping network
 // calls) and writes (storing hits and confirmed-not-found results).
-async function fetchMetadata(folder, cache = null, { region = 'us' } = {}) {
+//
+// The cache holds records as they came. That one is not of the folder's own ASIN is
+// said of the folder.
+async function fetchMetadata(folder, cache = null, options = {}) {
+  const found = await lookUp(folder, cache, options)
+  const metadata = keepingAsin(folder, found.metadata)
+  // What went stale is the record that was found, and not the one the folder names.
+  const other = metadata?.folderAsin && found.stale && metadata.asin
+  return { ...found, metadata, ...(other ? { refresh: [metadata.asin] } : {}) }
+}
+
+async function lookUp(folder, cache, { region = 'us' } = {}) {
   if (folder.asin) {
     const cached = cachedByAsin(cache, folder.asin, region)
     if (cached?.metadata) {
@@ -153,17 +170,21 @@ async function fetchMetadata(folder, cache = null, { region = 'us' } = {}) {
     return { metadata: null, error: null, fromCache: true, matchScore: cached.matchScore ?? 0 }
   }
 
-  const { match, score, error } = await searchBestMatch(title, author, region)
+  const { match, score, error, own } = await searchBestMatch(title, author, region, folder.asin)
   if (error) return { metadata: null, error, fromCache: false, matchScore: 0 }
 
   if (match) {
     cache?.setBySearch(title, author, { metadata: match, matchScore: score }, scope)
     if (match.asin) cache?.setById(match.asin, { metadata: match })
-    return { metadata: match, error: null, fromCache: false, matchScore: score }
+  } else {
+    cache?.setBySearch(title, author, { metadata: null, notFound: true, matchScore: score }, scope)
   }
 
-  cache?.setBySearch(title, author, { metadata: null, notFound: true, matchScore: score }, scope)
-  return { metadata: null, error: null, fromCache: false, matchScore: score }
+  if (own) {
+    cache?.setById(folder.asin, { metadata: own })
+    return { metadata: own, error: null, fromCache: false, matchScore: 1 }
+  }
+  return { metadata: match, error: null, fromCache: false, matchScore: score }
 }
 
 // A series position fit to be put in a folder name. Returns null for anything
@@ -188,7 +209,7 @@ function layoutValues(metadata, { keepTitle } = {}) {
     series: metadata.seriesName ?? null,
     position: positionValue(metadata.seriesPosition),
     title: keepTitle || shortTitle(metadata),
-    asin: metadata.asin ?? null,
+    asin: metadata.folderAsin ?? metadata.asin ?? null,
   }
 }
 
@@ -213,7 +234,7 @@ function buildProposal(folder, metadata, libraryRoot, options = {}) {
 // An exact ASIN round-trip is as certain as this app gets; a title search is
 // only ever as good as its fuzzy score.
 function scoreConfidence(folder, metadata, matchScore) {
-  if (folder.asin && folder.asin === metadata.asin) return 1
+  if (folder.asin && sameAsin(folder.asin, metadata.asin)) return 1
 
   if (typeof matchScore === 'number' && matchScore > 0) {
     const lastName = metadata.authors?.[0]?.split(' ').pop() ?? ''

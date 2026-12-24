@@ -94,6 +94,7 @@ function moveOperations(app) {
       capabilities: type.capabilities ?? {},
       leftBehind: type.leftBehind,
       discOf: type.discOf,
+      outdated: type.outdated,
       isItem: p => !!itemsRepo.getByRelPath(db, scanId, path.relative(libraryPath, p)),
     })
     const passing = approved.filter((_, i) => checks[i].ok).map(asRecorded)

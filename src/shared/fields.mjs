@@ -17,11 +17,23 @@ export function fieldsFrom(metadata, editFields) {
 
 // What an edit field holds for an item as things are. Its metadata has the last
 // word, and an empty value there is an answer: an edition somebody cleared stays
-// cleared. Only what it does not mention at all is `known` from the scan.
+// cleared. Only what it does not mention at all is `known` from the scan. What the
+// item has kept in spite of its record is `kept`.
 export function standing(item, field) {
+  const kept = field.kept && valueAt(item.metadata, field.kept)
+  if (kept) return kept
   const path = field.from ?? field.id
   const said = item.metadata?.[path.split('.')[0]] !== undefined
   return said ? valueAt(item.metadata, path) : valueAt(item, field.known)
+}
+
+// What the item's record says of a field that the item keeps a value of its own for, or
+// null where the form agrees with it. Another record that was picked is not that one.
+export function recordNote(item, field, value, picked = null) {
+  if (picked || !field.recordLabel || !valueAt(item.metadata, field.kept)) return null
+  const said = valueAt(item.metadata, field.from ?? field.id)
+  const same = String(said ?? '').toLowerCase() === String(value ?? '').trim().toLowerCase()
+  return said && !same ? `${field.recordLabel}: ${said}` : null
 }
 
 // The edit form as it opens on an item.

@@ -273,8 +273,10 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
       `STAR TREK [B002UZN2BW]`, and so would volume one be. `audiobooks/title.js` decides what is cut now. A
       folder that has the short title keeps it unless a volume number is gone, so one cut to `Star Trek`
       before this is not offered the rest. Two such folders side by side would be a sign of it
-- [ ] **An ASIN the region does not sell is swapped for another edition's**, at 0.95, which "Select safe
-      fixes" accepts: `[B003P2WO5E]` became `[B003ZWFO7E]`. Decide whether that needs a look first
+- [x] **An ASIN the region does not sell was swapped for another edition's**, at 0.95, which "Select safe
+      fixes" accepted: `[B003P2WO5E]` became `[B003ZWFO7E]`. The folder keeps its own now, the rest comes from
+      the match, and it is looked at one at a time. Folders renamed that way before this look right, and only
+      Move history shows both
 
 ### Found while building agent access (24 Dec 2026)
 
@@ -327,6 +329,10 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
       `key` in `title.js`. Match scores rest on `compact()` too, so it needs a change of its own
 - [ ] **"Approve all matching" takes offers where only the wording of a title differs** for the other three types.
       Audiobooks leave those out now, as their tab always said
+- [ ] **An ASIN that is found is believed, whatever the folder is called.** *Verified:* a folder with another
+      book's ASIN is offered that book's author and title at 100%, and is safe. Flag it and hold it from bulk
+      where the two titles have next to nothing in common: below 0.2, and neither begins the other, a trial
+      held no right book of 20,000 made up and 74% of the wrong ones. Try it on real folder names first
 - [ ] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
 - [ ] **Undoing past a rescan leaves a row for a folder that is gone,** where a loose film had been given one
 - [ ] The summary offers no Undo when the only film in a batch was parted from its files. Move history does

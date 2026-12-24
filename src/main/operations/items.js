@@ -3,7 +3,7 @@ const fs = require('fs')
 const session = require('../session')
 const filters = require('../filters')
 const { findDuplicates } = require('../../shared/duplicates.mjs')
-const { valueAt } = require('../../shared/fields.mjs')
+const { standing } = require('../../shared/fields.mjs')
 const mediaTypes = require('../media')
 const { csvTable } = require('../csv')
 const itemsRepo = require('../db/repo/items')
@@ -141,6 +141,7 @@ function itemOperations(app) {
       ...(idField ? { [idField]: item.externalId } : {}),
       ...named(item),
       ...type?.dupeDoubt?.(item),
+      ...type?.dupeOwn?.(item),
       metadata: item.metadata,
       diff: item.diff,
       pending: item.pending,
@@ -210,7 +211,7 @@ function itemOperations(app) {
       ...rows.map(i => [
         i.relPath,
         i.proposedRelPath ?? '',
-        ...fields.map(f => valueAt(i.metadata ?? {}, f.from ?? f.id) ?? ''),
+        ...fields.map(f => standing(i, f) ?? ''),
         Math.round((i.confidence ?? 0) * 100) + '%',
         (i.issues ?? []).map(x => x.label).join('; '),
       ]),

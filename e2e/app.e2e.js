@@ -281,3 +281,36 @@ test('a quit can be refused, and a later one stops the move with nothing half do
   assert.doesNotMatch(await again.run('document.body.textContent'), /cut short/)
   await again.close()
 })
+
+test('a book matched to another edition keeps its ASIN, and one from before is not moved', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Audio', ['Books/One [B000000001]/a.m4b'])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' })
+    cache('audnexus').setById('B000000001', { metadata: null, notFound: true, reason: 'not_found' })
+    cache('audnexus').setBySearch('one', 'books', { metadata: book('B000000002', 'One'), matchScore: 0.95 })
+  })
+  const before = filesIn(root)
+  let app = await launch(f)
+  await app.click('Scan library', library('Audio'))
+  await app.see(/Matched to a different edition \(B000000002\)/)
+  await app.click(/^Edit/, card('One'))
+  await app.see(/Matched record: B000000002/)
+  await type(app, 'ASIN', 'B000000002')
+  await app.until(`!/Matched record/.test(document.body.innerText)`, 'the note gone where the two agree')
+  await type(app, 'ASIN', 'B000000001')
+  await app.click('Cancel', dialog)
+  await app.close()
+
+  // As an earlier version stored it, and ticked.
+  f.prepare(({ db }) => db.prepare(`UPDATE item SET approved = 1, metadata = json_remove(metadata, '$.folderAsin'),
+    proposed_rel_path = ?`).run(path.join('Ann Author', 'One [B000000002]')))
+  app = await launch(f)
+  await app.click(/^Open library/, library('Audio'))
+  await app.click('Fix 1 item')
+  await app.click('Move 1 folder', dialog)
+  await app.see(/1\s*failed/)
+  await app.see(/re-scan before moving this/)
+  assert.deepEqual(filesIn(root), before)
+  await app.close()
+})

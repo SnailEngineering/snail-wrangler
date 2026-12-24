@@ -27,6 +27,16 @@ test('extractAsin: does not mistake bracket-prefix numbering for an ID', () => {
   assert.equal(extractAsin('Plain Title'), null)
 })
 
+test('extractAsin: a word of ten letters is not an ID', () => {
+  for (const word of ['Blackstone', 'Brilliance', 'Bestseller', 'BLACKSTONE']) assert.equal(extractAsin(`Title [${word}]`), null, word)
+  assert.equal(extractAsin('Title [Blackstone] [B003EZYDBO]'), 'B003EZYDBO')
+  // Wherever the digit is.
+  for (let i = 1; i < 10; i++) {
+    const asin = `B${'A'.repeat(i - 1)}7${'A'.repeat(9 - i)}`
+    assert.equal(extractAsin(`Title [${asin}]`), asin)
+  }
+})
+
 test('isAsin: accepts both shapes and rejects near-misses', () => {
   assert.ok(isAsin('B003EZYDBO'))
   assert.ok(isAsin('1478948000'))

@@ -320,3 +320,14 @@ test('move: only a sandbox\'s own moves are taken for them', async t => {
   const others = createOperations({ db, work: createDiskWork(), host: {}, events })
   assert.throws(() => createAgentServer({ operations: others, events, sandboxMoves: moves }), /on other operations/)
 })
+
+test('move: one that an earlier version would have given another ASIN is refused, and says why', async t => {
+  const h = await shelf(t, [ONE])
+  await h.scan()
+  h.sandbox.db.prepare("UPDATE item SET metadata = json_set(metadata, '$.asin', 'B000000009'), proposed_rel_path = ?").run(native('Ann Author/One [B000000009]'))
+  const { items: [{ item }] } = await h.ask('find_items', { library_id: h.id })
+  const { results: [result] } = await h.ask('move_items', { library_id: h.id, items: [item] })
+  assert.equal(result.status, 'refused')
+  assert.match(result.reason, /another Audible ID.*re-scan before moving/)
+  assert.ok(fs.existsSync(h.at(ONE)))
+})

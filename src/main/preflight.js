@@ -241,7 +241,7 @@ const tooLong = name => ({
   reason: `name is too long for the filesystem (${Buffer.byteLength(name, 'utf8')} bytes, the limit is ${MAX_NAME_BYTES}): ${name.slice(0, 60)}…`,
 })
 
-function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind, discOf } = {}) {
+function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind, discOf, outdated } = {}) {
   if (typeof looksLikeItemFolder !== 'function') {
     // Not a default: without it the nesting guard below would quietly pass
     // everything, which is the one failure mode that puts a book inside
@@ -281,6 +281,9 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     if (!known) return { ok: false, reason: 'not in current session' }
     if (known.proposedPath !== to) return { ok: false, reason: 'proposal changed since scan' }
     if (!to || from === to) return { ok: false, reason: 'no change' }
+    // Proposed by an earlier version, as its type would not propose it now.
+    const old = outdated?.(known)
+    if (old) return { ok: false, reason: old }
 
     if (!isInsideRoot(from, libraryPath)) return { ok: false, reason: 'source outside library root' }
     if (!isInsideRoot(to, libraryPath)) return { ok: false, reason: 'destination outside library root' }

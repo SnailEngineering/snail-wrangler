@@ -21,6 +21,27 @@ const BAD_STRUCTURE = ['ep_export', 'flat_books', 'anomaly', 'deep_nesting']
 // In the right place, and only its title is worded otherwise.
 const TITLE_DIFFERS = `item.cosmetic = 1 AND ${diffFlag('title')} = 1`
 
+// The folder names one ASIN and its match has another: said in the match itself, or,
+// in what was stored before that was noted, seen by comparing the two. Not where
+// somebody gave the ASIN, or cleared it. `ASIN_BODY` as GLOB can say it, which has no
+// way to ask for a digit anywhere but in each place in turn.
+const LETTER = '[0-9A-Z]'
+const SHAPES = [
+  ...Array.from({ length: 9 }, (_, i) => `B${LETTER.repeat(i)}[0-9]${LETTER.repeat(8 - i)}`),
+  `${'[0-9]'.repeat(9)}[0-9X]`,
+]
+const NAMES_ONE = SHAPES.map(shape => `upper(item.name) GLOB '*[[]${shape}[]]*'`).join(' OR ')
+const MATCHED_ASIN = "json_extract(item.metadata, '$.asin')"
+const DIFFERENT_EDITION = `json_extract(item.metadata, '$.folderAsin') IS NOT NULL OR (
+  item.metadata IS NOT NULL AND json_extract(item.metadata, '$.asinGiven') IS NULL
+  AND (item.edited = 0 OR ${MATCHED_ASIN} IS NOT NULL)
+  AND instr(upper(item.name), '[' || upper(COALESCE(${MATCHED_ASIN}, '')) || ']') = 0
+  AND (${NAMES_ONE}))`
+
+// What no bulk action takes. How a title is worded is a judgement about one book, and
+// so is whether a record of another edition is of this one.
+const NOT_BULK = `(${TITLE_DIFFERS}) OR ${DIFFERENT_EDITION}`
+
 const FILTERS = [
   {
     id: 'issues',
@@ -91,6 +112,12 @@ const FILTERS = [
     where: anyIssue(['duplicate']),
   },
   {
+    id: 'different_edition',
+    label: 'Other edition',
+    help: "The Audible ID in the folder was not found, so the match came from its title and has another ID. The folder keeps its own. Never bulk-selected.",
+    where: anyIssue(['different_edition']),
+  },
+  {
     id: 'no_match',
     label: 'Not identified',
     help: 'Nothing on Audible matched confidently, so there is no proposal. Use Edit to search by hand.',
@@ -119,4 +146,4 @@ const FILTERS = [
   },
 ]
 
-module.exports = { FILTERS, BAD_STRUCTURE, TITLE_DIFFERS }
+module.exports = { FILTERS, BAD_STRUCTURE, NOT_BULK }
