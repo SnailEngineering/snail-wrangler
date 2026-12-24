@@ -2,14 +2,14 @@
 // its `issue` rows. One fragment answers both a tab's count and its list, so
 // the two cannot disagree.
 
-const { diffFlag, anyIssue, NOT_IDENTIFIED } = require('../../filters')
+const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../filters')
 
 const FILTERS = [
   {
     id: 'issues',
     label: 'Needs attention',
     help: 'Everything with something wrong. The default working list.',
-    where: 'EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)',
+    where: needsAttention(),
   },
   {
     id: 'all',

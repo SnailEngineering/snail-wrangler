@@ -307,7 +307,7 @@ function describeType(type) {
   if (!type) return null
   const {
     id, label, kind, service, status, unit, metric, icon, settings, roles, names,
-    capabilities, idLabel, idField, templates, tokens, card, editFields, record, searchFrom, searchWith, dupeFields, dupeId, dupeSplit, dupeNote, searchHint, notForAgents,
+    capabilities, idLabel, idField, templates, tokens, card, editFields, record, searchFrom, searchWith, dupeFields, dupeId, dupeSplit, dupeNote, searchHint, notForAgents, remarks,
   } = type
   return {
     id, label, kind, service, status, unit, metric, icon, settings, idLabel, idField,
@@ -328,6 +328,8 @@ function describeType(type) {
     dupeSplit: dupeSplit ?? [],
     dupeNote: dupeNote ?? null,
     searchHint: searchHint ?? null,
+    // The issue codes that say what an item is, and nothing wrong with it.
+    remarks: remarks ?? [],
     // Why its provider may not be asked for an agent, where it may not.
     notForAgents: notForAgents?.why ?? null,
     // The layout presets this type offers and the tokens a hand-written
@@ -371,7 +373,7 @@ function libraryCards(db, { isScanning = () => false, isWalking = () => false } 
   return librariesRepo.list(db).map(row => {
     const library = describeLibrary(db, row)
     const type = mediaTypes.get(library.mediaType)
-    const { scan, items, issues, unidentified, pending } = librariesRepo.overview(db, library.id)
+    const { scan, items, issues, unidentified, pending } = librariesRepo.overview(db, library.id, { remarks: type?.remarks })
     return {
       ...library,
       type: describeType(type),

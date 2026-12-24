@@ -307,10 +307,19 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
       a folder of its own loses that folder with the number
 - [ ] **A pair of episodes the old drawer cut to one** cannot be put back in the drawer
 - [ ] Tests: typing another id over a picked record, `trackTotal` from one, a required field that began empty
-- [ ] **A bare number ignores its season folder.** *Verified:* `Season 2/01.mkv` is proposed as S01E01 at 90%,
-      since the number is counted from the start of the show (`placeEpisode` in `tmdb-tv.js`)
-- [ ] **What is filed correctly can read as "No fix found",** and as `unfixable` to an agent, for having only a
-      remark: music filed from its tags, a special, a file of two episodes
+- [x] **A bare number ignored its season folder.** *Verified:* `Season 2/01.mkv` was proposed as S01E01 at 90%.
+      The folder decides now, in more languages than one. A number that could be read two ways is shown "In
+      doubt" and taken by no bulk action, or reported. Files already moved that way state the wrong episode
+      and cannot be found by a scan, only in Move history
+- [x] **What was filed correctly could read as "No fix found"** for having only a remark, and counted as needing
+      attention. Each type declares which of its issues are remarks
+- [ ] **A show can be cached without its seasons** for 90 days, when TMDB answers the search and not the request
+      after it. Return the error and do not cache, as music does. About ten lines in `tmdb-tv.js`
+- [ ] **An episode in a season TMDB does not have loses the title in its own name,** and is safe; so does one
+      matched during an outage before this, for good. Keep the title, and ask again where it is empty
+- [ ] **A season half filed and scanned again** leaves the rest unidentified: `S02Exx` beside them is no evidence yet
+- [ ] **`S01E05-E44` reads as correct** though there is no episode 44: only the first number is checked
+- [ ] **A season folder at the library's root,** `Staffel 2` or `S2`, is read as the show as well
 - [ ] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
 - [ ] **Undoing past a rescan leaves a row for a folder that is gone,** where a loose film had been given one
 - [ ] The summary offers no Undo when the only film in a batch was parted from its files. Move history does

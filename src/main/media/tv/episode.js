@@ -112,18 +112,24 @@ function parseEpisodeName(name) {
   }
 }
 
-// A season folder, in every spelling: `Season 01`, `Season1`, `S01`, `s 1`,
+// The word for a season, in the languages libraries are kept in. One that also means
+// a whole show, as "série" does, is not among them.
+const FOREIGN_SEASON = 'staffel|saison|temporada|stagione|seizoen|säsong|sasong|sæson|saeson|sesong|sezon|sezona|kausi|évad|сезон'
+const SEASON_WORD = `season|${FOREIGN_SEASON}`
+
+// A season folder, in every spelling: `Season 01`, `Season1`, `S01`, `s 1`, `2. Staffel`,
 // and the two names a media server gives season zero.
-const SEASON_FOLDER_RE = /^(?:season|series|s)[\s._-]*(\d{1,4})$/i
+const SEASON_FOLDER_RE = new RegExp(`^(?:${SEASON_WORD}|series|s)[\\s._-]*(\\d{1,4})$`, 'iu')
+const NUMBERED_SEASON_RE = new RegExp(`^(\\d{1,2})[.ªº]?\\s*(?:${FOREIGN_SEASON})$`, 'iu')
 const SPECIALS_FOLDER_RE = /^(?:specials?|season\s*0+|extras?)$/i
 
 // The season a folder name states, or null when it states none. Season zero is
 // specials and is a real answer, so this returns a number rather than a truthy
 // value.
 function seasonFromFolder(name) {
-  const trimmed = String(name ?? '').trim()
+  const trimmed = String(name ?? '').normalize('NFC').trim()
   if (SPECIALS_FOLDER_RE.test(trimmed)) return 0
-  const m = trimmed.match(SEASON_FOLDER_RE)
+  const m = trimmed.match(SEASON_FOLDER_RE) ?? trimmed.match(NUMBERED_SEASON_RE)
   return m ? num(m[1]) : null
 }
 
@@ -135,7 +141,7 @@ const isMultiEpisode = episodes => (episodes?.length ?? 0) > 1
 
 module.exports = {
   parseEpisodeName, seasonFromFolder, isSpecial, isMultiEpisode,
-  SEASON_FOLDER_RE, SPECIALS_FOLDER_RE,
+  SEASON_FOLDER_RE, SPECIALS_FOLDER_RE, SEASON_WORD,
 }
 
 // --- how two episode names compare ---------------------------------------

@@ -23,6 +23,9 @@ function itemOperations(app) {
   // And which are never taken for safe, as the type's own SQL.
   const notSafeFor = library => mediaTypes.get(library?.mediaType)?.notSafe
 
+  // Nor in bulk at all, issue or no issue, said the same way.
+  const notBulkFor = library => mediaTypes.get(library?.mediaType)?.notBulk
+
   const getFilters = libraryId =>
     filters.describe(filtersFor(session.libraryOr(db, libraryId)))
 
@@ -71,6 +74,7 @@ function itemOperations(app) {
         searchFields: searchFieldsFor(library),
         neverBulk: neverBulkFor(library),
         notSafe: notSafeFor(library),
+        notBulk: notBulkFor(library),
         exclude: toRelative(root, options?.exclude),
       }),
       approved: itemsRepo.approvedCount(db, scanId),
@@ -92,6 +96,7 @@ function itemOperations(app) {
       searchFields: searchFieldsFor(library),
       neverBulk: neverBulkFor(library),
       notSafe: notSafeFor(library),
+      notBulk: notBulkFor(library),
       exclude: toRelative(library.rootPath, options?.exclude),
     })
   }

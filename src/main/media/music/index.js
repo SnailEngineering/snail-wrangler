@@ -5,7 +5,7 @@ const classifier = require('./classifier')
 const { names, parseTrackName } = require('./track')
 const { computeIssues } = require('./issues')
 const { compactTags } = require('./tags')
-const { FILTERS, NOT_SAFE } = require('./filters')
+const { FILTERS, REMARKS, NOT_SAFE } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { compact } = require('../../match')
@@ -131,6 +131,8 @@ const music = {
   // and flattening six of them into one folder is not a tidy-up.
   neverBulk: ['untagged', 'box_set'],
   notSafe: NOT_SAFE,
+
+  remarks: REMARKS,
 
   filters: FILTERS,
   templates: TEMPLATES,

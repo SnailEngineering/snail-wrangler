@@ -12,15 +12,17 @@
 //                 whether it is filed correctly
 //   unfixable     something is wrong and no move is offered, a failed lookup
 //                 included
-//   correct       identified, and already where it belongs
-export function standing(item, { canFix = false, standDown = false, blocked = false } = {}) {
+//   correct       identified, and already where it belongs. `remarks` are the
+//                 issue codes its type says are a remark about the item and
+//                 nothing wrong with it
+export function standing(item, { canFix = false, standDown = false, blocked = false, remarks = [] } = {}) {
   if (item.ignored) return 'ignored'
   if (item.pending) return 'pending'
   if (standDown) return 'duplicate'
   if (blocked) return 'unfixable'
   if (canFix) return 'fixable'
   if (!item.metadata && !item.lookupError) return 'unidentified'
-  if (item.lookupError || item.issues?.length > 0) return 'unfixable'
+  if (item.lookupError || item.issues?.some(issue => !remarks.includes(issue.code))) return 'unfixable'
   return 'correct'
 }
 

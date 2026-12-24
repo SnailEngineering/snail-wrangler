@@ -25,7 +25,7 @@ const PAGING = {
 
 const basename = p => p.split(/[\\/]/).pop()
 
-const STANDINGS = 'standing is one of: fixable (a move is proposed), correct (already where it belongs), unfixable (something is wrong and no move is offered), unidentified (looked up and not found), pending (not looked up yet), duplicate (another copy is the one being kept), ignored (the owner set it aside).'
+const STANDINGS = 'standing is one of: fixable (a move is proposed), correct (already where it belongs, though an issue may still remark on what it is), unfixable (something is wrong and no move is offered), unidentified (looked up and not found), pending (not looked up yet), duplicate (another copy is the one being kept), ignored (the owner set it aside).'
 
 function lookTools(operations, { librariesFolder = null } = {}) {
   const libraryIn = id => common.libraryIn(operations, id)
@@ -47,7 +47,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
 
     function judge(item) {
       const duplicate = duplicateInfoFor(item, byKey, type)
-      return { duplicate, standing: standing(item, standingInputs(item, { duplicate, suppressed })) }
+      return { duplicate, standing: standing(item, { ...standingInputs(item, { duplicate, suppressed }), remarks: type.remarks }) }
     }
     return { type, suppressed, judge }
   }
@@ -73,7 +73,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
   const listLibraries = {
     name: 'list_libraries',
     title: 'List libraries',
-    description: 'Every library, with its counts and how its last scan left it.',
+    description: 'Every library, with its counts and how its last scan left it. items_with_issues counts what needs attention, as the filter "issues" does.',
     inputSchema: closed(),
     run(_args, shape) {
       const cards = operations.getLibraryCards()
@@ -133,7 +133,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
     description: `Items in the newest scan of a library, by path, with where each is and where it should go. Every condition given has to hold. ${STANDINGS} confidence runs from 0 to 1 and is null for an item that was not matched to anything. proposed_path is null when nothing would change. After anything has been moved or undone, start the list again without a cursor: going on with it can miss an item or give one twice.`,
     inputSchema: closed({
       library_id: LIBRARY_ID,
-      filter: { type: 'string', maxLength: 60, description: 'A filter id from scan_summary. "issues" is everything that needs attention. Default "all".' },
+      filter: { type: 'string', maxLength: 60, description: 'A filter id from scan_summary. "issues" is everything that needs attention: something is wrong with it, or it should be moved. A correct item with only a remark on what it is does not count. Default "all".' },
       issue: { type: 'string', maxLength: 60, description: 'An issue code from scan_summary.' },
       query: { type: 'string', maxLength: 200, description: 'Text to look for in the path and in what the item was matched to.' },
       min_confidence: { type: 'number', minimum: 0, maximum: 1 },

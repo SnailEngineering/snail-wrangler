@@ -23,6 +23,30 @@ test('review: a move to approve and a duplicate come first', () => {
   assert.equal(standing(item({ issues: [issue] })), 'unfixable')
 })
 
+test('review: what is only a remark leaves an item correctly filed, and nothing else does', () => {
+  const said = (...codes) => item({ issues: codes.map(code => ({ code, severity: 'info', label: code })) })
+  const remarks = ['special']
+  assert.equal(standing(said('special'), { remarks }), 'correct')
+  assert.equal(standing(said('special', 'stale'), { remarks }), 'unfixable')
+  assert.equal(standing(said('special')), 'unfixable', 'a type that says nothing of it')
+  assert.equal(standing({ ...said('special'), lookupError: 'timed out' }, { remarks }), 'unfixable')
+  assert.equal(standing({ ...said('special'), metadata: null }, { remarks }), 'unidentified')
+  assert.equal(standing(said('special'), { remarks, blocked: true }), 'unfixable')
+  assert.equal(standing(said('special'), { remarks, canFix: true }), 'fixable')
+})
+
+test('review: which issues are remarks is each type\'s to say, and none is one that leaves something unsettled', () => {
+  const mediaTypes = require('../src/main/media')
+  const { mediaTypeList } = require('../src/main/session')
+  assert.deepEqual(Object.fromEntries(mediaTypeList().map(type => [type.id, type.remarks])), {
+    audiobooks: [], movies: [], tv: ['special', 'multi_episode'],
+    music: ['tags_only', 'multi_disc', 'box_set', 'various_artists', 'live', 'remaster'],
+  })
+  for (const { remarks = [] } of mediaTypes.list()) {
+    for (const code of ['stale', 'wrong_title', 'no_year', 'no_track_title', 'no_episode_title']) assert.ok(!remarks.includes(code), code)
+  }
+})
+
 test('review: a scan opens on what needs a decision', () => {
   assert.equal(openingFilter({ issues: 3, no_match: 2 }), 'issues')
   assert.equal(openingFilter({ issues: 0, no_match: 2 }), 'no_match')

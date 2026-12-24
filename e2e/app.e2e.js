@@ -210,6 +210,24 @@ test('a search in the drawer starts from the show, and not from its episode', LI
   await app.close()
 })
 
+test('an episode where it belongs reads as correct, with what is remarked of it beside it', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Shows', ['Made Up/Season 00/Made Up - S00E01 - Part 1.mkv'])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'tv', rootPath: root, name: 'Shows', options: { tmdbApiKey: 'not-a-key' } })
+    cache('tmdb-tv').setBySearch('Made Up', null, { metadata: { showId: '1', showName: 'Made Up', showYear: '2020', coverUrl: null, seasons: [] }, matchScore: 1 })
+    cache('tmdb-tv').setById('1:s0', { metadata: { episodes: [{ episode: 1, title: 'Part 1', airDate: null }] } })
+  })
+  const app = await launch(f)
+  await app.click('Scan library', library('Shows'))
+  await app.click(/^All/)
+  await app.until(`document.querySelector('.item-card.clean .clean-badge')`, 'the card as correct')
+  assert.equal(await app.run(`document.querySelector('.item-card .badges').textContent`), 'Special')
+  assert.equal(await app.run(`document.body.textContent.includes('No fix found')`), false)
+  assert.equal(await app.run(`document.querySelector('.library-sub-stats').textContent.includes('Nothing needs attention')`), true)
+  await app.close()
+})
+
 // --- quitting -------------------------------------------------------------
 
 const COUNT = 12

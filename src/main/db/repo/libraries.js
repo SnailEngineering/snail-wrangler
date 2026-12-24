@@ -1,5 +1,5 @@
 const { json, parseJson, nullable } = require('../index')
-const { NOT_IDENTIFIED, IGNORED } = require('../../filters')
+const { NOT_IDENTIFIED, IGNORED, needsAttention } = require('../../filters')
 
 function row(r) {
   if (!r) return null
@@ -77,17 +77,17 @@ function update(db, id, patch) {
 // in one query. The home screen renders every library at once, so this is the
 // number of round trips per card — it should stay at one.
 //
-// `issues` counts *items* with at least one issue, not issues, which is what
-// the review screen's "Needs attention" tab counts too. `unidentified` is its
+// `issues` counts *items* that need attention, not issues, by the same rule as the
+// review screen's tab of that name; `remarks` is the type's part of it. `unidentified` is its
 // "Not identified" tab, and `pending` what no lookup ever reached. An ignored
 // item is in `items` and in none of the others.
-function overview(db, libraryId) {
+function overview(db, libraryId, { remarks } = {}) {
   const r = db.prepare(`
     SELECT s.id, s.started_at, s.finished_at, s.status,
            (SELECT count(*) FROM item WHERE item.scan_id = s.id) AS items,
            (SELECT count(*) FROM item
              WHERE item.scan_id = s.id AND NOT (${IGNORED})
-               AND EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)) AS issues,
+               AND ${needsAttention(remarks)}) AS issues,
            (SELECT count(*) FROM item WHERE item.scan_id = s.id AND ${NOT_IDENTIFIED} AND NOT (${IGNORED})) AS unidentified,
            (SELECT count(*) FROM item WHERE item.scan_id = s.id AND item.pending = 1 AND NOT (${IGNORED})) AS pending
     FROM scan s

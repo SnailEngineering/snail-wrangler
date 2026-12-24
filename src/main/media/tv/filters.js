@@ -1,14 +1,17 @@
 // The television review screen's filters, as SQL fragments over the `item`
 // table and its `issue` rows.
 
-const { diffFlag, anyIssue, NOT_IDENTIFIED } = require('../../filters')
+const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../filters')
+
+// Issues that only say what an episode is. One with nothing else is filed correctly.
+const REMARKS = ['special', 'multi_episode']
 
 const FILTERS = [
   {
     id: 'issues',
     label: 'Needs attention',
     help: 'Everything with something wrong. The default working list.',
-    where: 'EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)',
+    where: needsAttention(REMARKS),
   },
   {
     id: 'all',
@@ -41,6 +44,12 @@ const FILTERS = [
     where: anyIssue(['unnumbered']),
   },
   {
+    id: 'episode_in_doubt',
+    label: 'In doubt',
+    help: 'The number alone could be another episode. Individually approvable, never swept up in a bulk action.',
+    where: anyIssue(['episode_in_doubt']),
+  },
+  {
     id: 'special',
     label: 'Specials',
     help: 'Season zero. Individually approvable, never swept up in a bulk action.',
@@ -55,7 +64,7 @@ const FILTERS = [
   {
     id: 'no_match',
     label: 'Not identified',
-    help: 'Nothing on TMDB matched, so there is no proposal. Use Edit to search by hand.',
+    help: 'TMDB has no such show, or the show has no such episode, or a number could be either of two. Use Edit to say which it is.',
     where: NOT_IDENTIFIED,
   },
   {
@@ -72,4 +81,9 @@ const FILTERS = [
   },
 ]
 
-module.exports = { FILTERS }
+// What no bulk action takes, beside what has an issue saying so: an episode placed by
+// a number alone before the folder it is in was asked about. The next scan asks.
+const NOT_BULK = `item.edited = 0 AND json_extract(item.extra, '$.absolute') IS NOT NULL
+  AND item.metadata IS NOT NULL AND json_extract(item.metadata, '$.numberChecked') IS NULL`
+
+module.exports = { FILTERS, REMARKS, NOT_BULK }

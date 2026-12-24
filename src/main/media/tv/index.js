@@ -5,7 +5,8 @@ const detect = require('./detect')
 const classifier = require('./classifier')
 const { names, parseEpisodeName } = require('./episode')
 const { computeIssues } = require('./issues')
-const { FILTERS } = require('./filters')
+const { FILTERS, REMARKS, NOT_BULK } = require('./filters')
+const { stillHolds } = require('./number')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { compact } = require('../../match')
@@ -93,8 +94,12 @@ const tv = {
 
   // Approvable one at a time, never swept up by a bulk action. A special is
   // filed by a convention the user may not share; a file holding two episodes
-  // cannot be renamed to one episode's name without losing the other.
-  neverBulk: ['special', 'multi_episode'],
+  // cannot be renamed to one episode's name without losing the other. And one whose
+  // number could be another episode's is for a person to look at.
+  neverBulk: ['special', 'multi_episode', 'episode_in_doubt'],
+  notBulk: NOT_BULK,
+
+  remarks: REMARKS,
 
   filters: FILTERS,
   templates: TEMPLATES,
@@ -126,6 +131,7 @@ const tv = {
   classifyAll: classifier.classifyAll,
   computeIssues,
 
+  stillHolds,
   identify: (item, cache, options) => tmdbTv.fetchMetadata(item, cache, options),
   search: (title, narrow, options) => tmdbTv.searchTitleMulti(title, narrow, options),
   fetchById: (id, options) => tmdbTv.fetchOneById(id, options),
@@ -181,8 +187,14 @@ const tv = {
     const episodes = renumbered || held.length === 0 ? [episode] : held
     const showId = value('showId')
 
+    // Whoever says which episode it is has settled what its number left open. Another
+    // show or title says nothing of that, and neither does a field left blank.
+    const { unsure, ...known } = current
+    const stated = (given('season') && season != null) || (given('episode') && episode != null)
+
     return tv.withOwnId({
-      ...current,
+      ...known,
+      ...(unsure && !stated ? { unsure } : {}),
       ...facts(showId),
       showId,
       showName: value('showName') ?? '',

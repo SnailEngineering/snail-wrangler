@@ -10,7 +10,7 @@
 // The fragments run against the `item` table and its `issue` rows, which are
 // media-agnostic; what the codes mean is not, which is why the list lives here.
 
-const { diffFlag, anyIssue, NOT_IDENTIFIED } = require('../../filters')
+const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../filters')
 
 // Names whose word boundaries are gone, books outside any author folder, old
 // exports, and folders nested past the walk limit. Grouped because they are
@@ -23,7 +23,7 @@ const FILTERS = [
     id: 'issues',
     label: 'Needs attention',
     help: 'Everything with something wrong. The default working list.',
-    where: 'EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)',
+    where: needsAttention(),
   },
   {
     id: 'all',

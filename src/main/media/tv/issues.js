@@ -1,4 +1,5 @@
 const { compact } = require('../../match')
+const { parseEpisodeName } = require('./episode')
 
 // What is wrong with an episode file's name and place.
 
@@ -38,21 +39,28 @@ function computeIssues(item, metadata, diff = null) {
         severity: 'warning',
       })
     }
+    if (metadata.unsure) {
+      issues.push({ code: 'episode_in_doubt', label: 'The number could be another episode', severity: 'warning' })
+    }
     if (!metadata.title) {
       issues.push({ code: 'no_episode_title', label: 'The provider has no title for this episode', severity: 'info' })
     }
   }
 
   if (diff) {
-    if (diff.seasonNumber && !has('season_folder') && !has('no_season_folder')) {
+    // Only a name that states a number can state the wrong one. `01.mkv` states none:
+    // it is not named for its episode, which is said once, below.
+    const { season, episodes } = parseEpisodeName(item.folderName)
+    const unstated = (season == null && diff.seasonNumber) || (episodes.length === 0 && diff.episodeNumber)
+    if (season != null && diff.seasonNumber && !has('season_folder') && !has('no_season_folder')) {
       issues.push({ code: 'wrong_season', label: 'Wrong season number', severity: 'warning' })
     }
-    if (diff.episodeNumber && !has('multi_episode')) {
+    if (episodes.length > 0 && diff.episodeNumber && !has('multi_episode')) {
       issues.push({ code: 'wrong_episode', label: 'Wrong episode number', severity: 'warning' })
     }
     // The file is named something else and no parsed part says why — a scene
     // release, or a bare "S01E03.mkv" with no title on it at all.
-    if (diff.name && !has('unnumbered')) {
+    if ((diff.name || unstated) && !has('unnumbered')) {
       issues.push({ code: 'file_name', label: 'File is not named for its episode', severity: 'warning' })
     }
   }

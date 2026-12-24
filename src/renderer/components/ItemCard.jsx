@@ -47,7 +47,7 @@ export default function ItemCard({
   const hasIssues = issues?.length > 0
   const inputs = standingInputs(item, { duplicate, suppressed })
   const { canFix, standDown } = inputs
-  const state = standing(item, inputs)
+  const state = standing(item, { ...inputs, remarks: type?.remarks })
 
   let cardClass = 'item-card'
   if (focused) cardClass += ' focused'
@@ -55,7 +55,7 @@ export default function ItemCard({
   if (item.ignored) cardClass += ' ignored'
   else if (item.pending) cardClass += ' pending'
   else if (canFix && approved) cardClass += ' has-issues approved'
-  else if (hasIssues) cardClass += ' has-issues'
+  else if (hasIssues && state !== 'correct') cardClass += ' has-issues'
   else if (state !== 'unidentified') cardClass += ' clean'
 
   return (

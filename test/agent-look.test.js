@@ -570,3 +570,41 @@ test('agent: the score of a match the owner has corrected is not given', async t
   const { edited, match } = await explained()
   assert.deepEqual([edited, match.title, match.score], [true, 'Another', null])
 })
+
+// Items as the four types leave them: what is wrong, what is only remarked on, and a
+// move that nothing but a remark says anything of.
+const ATTENTION = {
+  tv: { remark: 'special', wrong: 'file_name', expected: ['move', 'remark and move', 'remark and wrong', 'wrong'] },
+  music: { remark: 'tags_only', wrong: 'no_year', expected: ['move', 'remark and move', 'remark and wrong', 'wrong'] },
+  // These have no remarks, and count what has an issue, whatever it is, as ever.
+  movies: { remark: 'edition_in_title', wrong: 'wrong_title', expected: ['remark', 'remark again', 'remark and move', 'remark and wrong', 'wrong'] },
+  audiobooks: { remark: 'missing_asin', wrong: 'wrong_author', expected: ['remark', 'remark again', 'remark and move', 'remark and wrong', 'wrong'] },
+}
+for (const [mediaType, { remark, wrong, expected }] of Object.entries(ATTENTION)) {
+  test(`agent: what needs attention in ${mediaType} is the same number everywhere`, async t => {
+    const { operations, ask, library, store } = await server(t)
+    const shelf = library(mediaType, 'Shelf', mediaType === 'movies' || mediaType === 'tv' ? { tmdbApiKey: 'none' } : {})
+    const issues = (...codes) => codes.map(code => ({ code, severity: 'info', label: code }))
+    const move = { proposedRelPath: 'Elsewhere', diff: moving, structural: true }
+    const row = (relPath, more) => ({ relPath, metadata: { title: relPath }, ...more })
+    const { scanId } = store(shelf.id, [
+      row('clean'), row('remark', { issues: issues(remark) }), row('remark again', { issues: issues(remark) }), row('wrong', { issues: issues(wrong) }), row('remark and wrong', { issues: issues(remark, wrong) }),
+      row('move', move), row('remark and move', { ...move, issues: issues(remark) }),
+      row('retitled', { ...move, structural: false }), row('ignored', { ...move, issues: issues(wrong), extra: { ignored: true } }),
+    ])
+    const { items, total } = await ask('find_items', { library_id: shelf.id, filter: 'issues' })
+    assert.deepEqual(items.map(item => item.path).sort(), expected)
+    const n = expected.length
+    const [card] = operations.getLibraryCards()
+    const summary = await ask('scan_summary', { library_id: shelf.id })
+    assert.deepEqual({
+      total, tab: operations.getCounts(scanId).issues, card: card.metrics.issues, pill: card.state.label,
+      agent: (await ask('list_libraries')).libraries[0].items_with_issues, summary: summary.filters.find(f => f.id === 'issues').count,
+    }, { total: n, tab: n, card: n, pill: `${n} need attention`, agent: n, summary: n })
+    // Every remark is still counted as what it is.
+    assert.equal(summary.issues.find(issue => issue.code === remark).count, 4)
+    for (const item of (await ask('find_items', { library_id: shelf.id })).items) {
+      if (item.standing === 'correct') assert.ok(!expected.includes(item.path), item.path)
+    }
+  })
+}

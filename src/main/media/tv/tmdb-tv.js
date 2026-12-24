@@ -3,6 +3,7 @@ const { getJson, rateLimiter } = require('../../http')
 const { similarity, sharesPrefix, round } = require('../../match')
 const { render, parse, TemplateError } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
+const { fromAbsolute, placeNumber } = require('./number')
 
 const BASE_URL = 'https://api.themoviedb.org/3'
 const IMAGE_BASE = 'https://image.tmdb.org/t/p/w342'
@@ -108,66 +109,71 @@ function normalizeEpisodes(data) {
   }))
 }
 
+// The seasons that could not be fetched, by the cache a scan was given, which is that
+// scan's own: each is asked for once in it, and again in the next.
+const failures = new WeakMap()
+
 // One season's episode list, cached under the show and season it belongs to.
-// Every episode of that season is then named without another request.
+// Every episode of that season is then named without another request. `episodes` is
+// null where there is no such season, and `error` says that nobody could tell.
 async function seasonEpisodes(showId, season, apiKey, cache) {
-  if (showId == null || season == null) return null
+  if (showId == null || season == null) return { episodes: null, error: null }
 
   const key = seasonKey(showId, season)
   const cached = cache?.getById(key)
-  if (cached?.metadata) return cached.metadata.episodes ?? []
-  if (cached?.notFound) return null
+  if (cached?.metadata) return { episodes: cached.metadata.episodes ?? [], error: null }
+  if (cached?.notFound) return { episodes: null, error: null }
 
-  if (!apiKey) return null
+  if (!apiKey) return { episodes: null, error: NO_KEY }
+  const failed = cache && failures.get(cache)?.get(key)
+  if (failed) return { episodes: null, error: failed }
   await throttle()
   const res = await getJson(url(`/tv/${encodeURIComponent(showId)}/season/${season}`, apiKey), { throttle })
   if (res.notFound) {
     cache?.setById(key, { metadata: null, notFound: true, reason: 'no such season' })
-    return null
+    return { episodes: null, error: null }
   }
-  if (!res.data) return null
+  if (!res.data) {
+    const error = res.error ?? 'no answer'
+    if (cache) failures.set(cache, (failures.get(cache) ?? new Map()).set(key, error))
+    return { episodes: null, error }
+  }
 
   const episodes = normalizeEpisodes(res.data)
   cache?.setById(key, { metadata: { episodes } })
-  return episodes
+  return { episodes, error: null }
 }
 
 // --- placing one file -----------------------------------------------------
-
-// Anime is numbered straight through, so episode 30 of a show with 26-episode
-// seasons is season two, episode four. Counted through the season list the
-// provider gave, skipping season zero, which is specials and is not part of
-// the running order.
-function fromAbsolute(show, absolute) {
-  let remaining = absolute
-  for (const s of show?.seasons ?? []) {
-    if (s.season === 0 || s.episodeCount <= 0) continue
-    if (remaining <= s.episodeCount) return { season: s.season, episode: remaining }
-    remaining -= s.episodeCount
-  }
-  return null
-}
 
 // A daily show is numbered by the date it went out. Every season is searched,
 // newest first, since a date-numbered show is usually being added to.
 async function fromDate(show, date, apiKey, cache) {
   const seasons = [...(show?.seasons ?? [])].filter(s => s.season > 0).reverse()
+  let failed = null
   for (const s of seasons) {
-    const episodes = await seasonEpisodes(show.showId, s.season, apiKey, cache)
+    const { episodes, error } = await seasonEpisodes(show.showId, s.season, apiKey, cache)
+    failed ??= error
     const found = (episodes ?? []).find(e => e.airDate === date)
     if (found) return { season: s.season, episode: found.episode }
   }
-  return null
+  return failed ? { error: failed } : null
 }
 
 // Which episode a file is, from whatever its name managed to say. Returns null
 // rather than a guess: an episode filed as the wrong one is worse than an
-// episode left alone, and is what the "no match" state is for.
+// episode left alone, and is what the "no match" state is for. Or `{ error }`, where a
+// season that would have settled it could not be fetched.
 async function placeEpisode(item, show, apiKey, cache) {
   if (item.season != null && item.episodes?.length > 0) {
     return { season: item.season, episode: item.episodes[0] }
   }
-  if (item.absolute != null) return fromAbsolute(show, item.absolute)
+  if (item.absolute != null) {
+    if (item.season == null) return placeNumber(item, show, null)
+    const { episodes, error } = await seasonEpisodes(show.showId, item.season, apiKey, cache)
+    if (error) return { error }
+    return placeNumber(item, show, episodes)
+  }
   if (item.date) return fromDate(show, item.date, apiKey, cache)
   return null
 }
@@ -205,6 +211,9 @@ function normalize(show, placed, episode, item) {
     airDate: episode?.airDate ?? null,
     coverUrl: show.coverUrl ?? null,
     source: 'tmdb-tv',
+    // Placed by a number alone, with its folder looked at. See `stillHolds`.
+    ...(item.absolute != null ? { numberChecked: true } : {}),
+    ...(placed.unsure ? { unsure: true } : {}),
   }
 }
 
@@ -222,7 +231,10 @@ async function fetchMetadata(item, cache = null, { tmdbApiKey } = {}) {
   const placed = await placeEpisode(item, show, tmdbApiKey, cache)
   if (!placed) return { metadata: null, error: null, fromCache: !!fromCache, matchScore: score }
 
-  const episodes = await seasonEpisodes(show.showId, placed.season, tmdbApiKey, cache)
+  if (placed.error) return { metadata: null, error: placed.error, fromCache: false, matchScore: 0 }
+
+  const { episodes, error: failed } = await seasonEpisodes(show.showId, placed.season, tmdbApiKey, cache)
+  if (failed) return { metadata: null, error: failed, fromCache: false, matchScore: 0 }
   const episode = (episodes ?? []).find(e => e.episode === placed.episode)
 
   // The season resolved but this episode is not in it — a file numbered past
@@ -307,7 +319,11 @@ function layoutValues(metadata, { keepTitle } = {}) {
   }
 }
 
+// What a placement in doubt is worth at most: shown, and never a safe fix.
+const UNSURE = 0.6
+
 function scoreConfidence(item, metadata, matchScore) {
+  if (metadata.unsure) return Math.min(UNSURE, matchScore > 0 ? matchScore * 0.9 : 0.4)
   // The season and episode came out of the file's own name and the show
   // matched: that is as certain as television gets.
   const stated = item.season != null && item.episodes?.length > 0

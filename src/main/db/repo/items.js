@@ -126,14 +126,15 @@ function enrichMany(db, scanId, records) {
   })
 }
 
+// One parameter however many there are: SQLite has a limit on those.
 function issuesFor(db, itemIds) {
   const byItem = new Map()
   if (itemIds.length === 0) return byItem
   const rows = db.prepare(`
     SELECT item_id, code, severity, label FROM issue
-    WHERE item_id IN (${itemIds.map(() => '?').join(',')})
+    WHERE item_id IN (SELECT value FROM json_each(?))
     ORDER BY item_id, ordinal
-  `).all(...itemIds)
+  `).all(json(itemIds))
   for (const r of rows) {
     if (!byItem.has(r.item_id)) byItem.set(r.item_id, [])
     byItem.get(r.item_id).push({ code: r.code, severity: r.severity, label: r.label })
@@ -190,6 +191,10 @@ function applyEdit(db, scanId, relPath, patch) {
       bool(patch.structural), bool(patch.cosmetic),
       scanId, relPath
     )
+    db.prepare(`
+      DELETE FROM issue WHERE code IN (SELECT value FROM json_each(?))
+        AND item_id = (SELECT id FROM item WHERE scan_id = ? AND rel_path = ?)
+    `).run(json(patch.settled ?? []), scanId, relPath)
     return getByRelPath(db, scanId, relPath)
   })
 }
@@ -376,9 +381,12 @@ const FIXABLE = `COALESCE(json_extract(item.diff, '$.changed'), 0) = 1 AND item.
 // Some items are approvable one at a time but must never be swept up by a bulk
 // action: a television special, or a file holding two episodes that cannot be
 // renamed to one episode's name without losing the other. Which those are is
-// the media type's answer, given as issue codes.
-function bulkable(neverBulk) {
-  return neverBulk?.length ? `NOT ${anyIssue(neverBulk)}` : '1'
+// the media type's answer, given as issue codes, and as a fragment like its filters'
+// for what no issue says.
+function bulkable(neverBulk, notBulk) {
+  const held = [...(neverBulk?.length ? [anyIssue(neverBulk)] : []), ...(notBulk ? [`(${notBulk})`] : [])]
+  // Unknown is not held: a condition over fields a row does not have is null.
+  return held.length > 0 ? `NOT COALESCE(${held.join(' OR ')}, 0)` : '1'
 }
 
 // A fix is "safe" when the book was identified by an exact Audible ID
@@ -393,18 +401,18 @@ const safe = notSafe => (notSafe ? `${SAFE} AND NOT (${notSafe})` : SAFE)
 function excludeClause(exclude) {
   if (!exclude?.length) return { sql: '', params: [] }
   return {
-    sql: ` AND item.rel_path NOT IN (${exclude.map(() => '?').join(', ')})`,
-    params: exclude,
+    sql: ' AND item.rel_path NOT IN (SELECT value FROM json_each(?))',
+    params: [json(exclude)],
   }
 }
 
 // What the bulk buttons need to label themselves.
-function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe } = {}) {
+function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe, notBulk } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
   // Counted the way the buttons would actually select, so "Select safe fixes
   // (5)" never turns out to mean three.
-  const bulk = bulkable(neverBulk)
+  const bulk = bulkable(neverBulk, notBulk)
   const row = db.prepare(`
     SELECT
       SUM(CASE WHEN ${FIXABLE} AND ${bulk} THEN 1 ELSE 0 END) AS fixable,
@@ -429,7 +437,7 @@ function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchF
 // to the renderer and back. `mode` mirrors the three buttons: approve
 // everything offerable, approve only the near-certain structural fixes, or
 // clear the selection for what is on screen.
-function approveMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe } = {}) {
+function approveMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe, notBulk } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
 
@@ -448,7 +456,7 @@ function approveMatching(db, scanId, { filter = 'all', query = '', filters, sear
     UPDATE item SET approved = 1
     WHERE scan_id = ? AND approved = 0 AND rel_path IN (
       SELECT rel_path FROM item
-      WHERE scan_id = ? AND ${sql}${ex.sql} AND ${predicate} AND ${bulkable(neverBulk)}
+      WHERE scan_id = ? AND ${sql}${ex.sql} AND ${predicate} AND ${bulkable(neverBulk, notBulk)}
     )
   `).run(scanId, scanId, ...params, ...ex.params)
   return info.changes

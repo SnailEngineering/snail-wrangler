@@ -638,3 +638,18 @@ test('items: each bulk button counts what pressing it would change', () => {
   assert.equal(after.selected, 4)
   db.close()
 })
+
+test('items: more approved at once than a statement may have parameters', () => {
+  const db = fresh()
+  const { library, scanId } = seed(db)
+  const issues = [{ code: 'special', severity: 'info', label: 's' }]
+  items.insertMany(db, { libraryId: library.id, scanId, items: Array.from({ length: 33000 }, (_, i) => fixable(`Many/${i}`, { issues })) })
+  items.approveMatching(db, scanId, { filter: 'all' })
+  const approved = items.listApprovedItems(db, scanId).filter(row => row.relPath.startsWith('Many'))
+  assert.equal(approved.length, 33000)
+  const exclude = Array.from({ length: 33000 }, (_, i) => `Many/${i}`)
+  assert.equal(items.actionCounts(db, scanId, { exclude }).fixable, 0)
+  assert.equal(items.actionCounts(db, scanId, { exclude: exclude.slice(1) }).fixable, 1)
+  assert.ok(approved.every(row => row.issues.length === 1))
+  db.close()
+})

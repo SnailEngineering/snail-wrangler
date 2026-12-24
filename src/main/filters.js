@@ -12,6 +12,15 @@ const quote = code => `'${String(code).replace(/'/g, "''")}'`
 const anyIssue = codes =>
   `EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id AND issue.code IN (${codes.map(quote).join(', ')}))`
 
+// Something is wrong with it: an issue that is more than its type's `remarks`, or a
+// move that would put it where it belongs, which a remark must not hide. A type with
+// no remarks has an issue for everything it counts.
+const needsAttention = (remarks = []) => {
+  if (remarks.length === 0) return 'EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)'
+  return `(EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id AND issue.code NOT IN (${remarks.map(quote).join(', ')}))
+    OR (item.structural = 1 AND item.proposed_rel_path IS NOT NULL))`
+}
+
 // Looked up, and nothing was found. Not one still waiting, and not one whose
 // lookup failed: that says nothing about whether the provider knows it, and
 // carries an issue of its own.
@@ -78,4 +87,4 @@ function describe(filters) {
   return (filters ?? []).map(({ id, label, help }) => ({ id, label, help }))
 }
 
-module.exports = { NOT_IDENTIFIED, IGNORED, forReview, whereFor, describe, diffFlag, anyIssue, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }
+module.exports = { NOT_IDENTIFIED, IGNORED, forReview, whereFor, describe, diffFlag, anyIssue, needsAttention, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }

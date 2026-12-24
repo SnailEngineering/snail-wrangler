@@ -1,14 +1,18 @@
 // The music review screen's filters, as SQL fragments over the `item` table
 // and its `issue` rows.
 
-const { diffFlag, anyIssue, NOT_IDENTIFIED } = require('../../filters')
+const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../filters')
+
+// Issues that only say what a track is, or where what is known of it came from. One
+// with nothing else is filed correctly.
+const REMARKS = ['tags_only', 'multi_disc', 'box_set', 'various_artists', 'live', 'remaster']
 
 const FILTERS = [
   {
     id: 'issues',
     label: 'Needs attention',
     help: 'Everything with something wrong. The default working list.',
-    where: 'EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)',
+    where: needsAttention(REMARKS),
   },
   {
     id: 'all',
@@ -98,4 +102,4 @@ const NOT_SAFE = `item.edited = 0 AND COALESCE(${matched('source')}, '') = 'musi
   AND ${matched('titleChecked')} IS NULL
   AND CASE WHEN ${OWN} = '' THEN (${DISC_IN_DOUBT}) ELSE ${OWN} <> ${plain(matched('title'))} END`
 
-module.exports = { FILTERS, NOT_SAFE }
+module.exports = { FILTERS, REMARKS, NOT_SAFE }

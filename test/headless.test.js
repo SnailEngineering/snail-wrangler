@@ -383,7 +383,7 @@ for (const [mediaType, { seed, files, files_after: after, options, remarks = [],
     assert.equal(again.length, found.length)
     assert.deepEqual(again.map(item => [item.path, item.proposed_path]), again.map(item => [item.path, null]), 'a second scan proposes nothing')
     assert.deepEqual([...new Set(again.flatMap(item => item.issues.map(issue => issue.code)))].sort(), remarks)
-    assert.ok(again.every(item => item.standing === (item.issues.length > 0 ? 'unfixable' : 'correct') && item.issues.every(issue => issue.severity === 'info')))
+    assert.ok(again.every(item => item.standing === 'correct' && item.issues.every(issue => issue.severity === 'info')))
 
     const undone = await server.ask('undo_batch', { library_id: id, batch_id: moved.batch_id })
     assert.deepEqual([undone.put_back, undone.not_put_back], [found.length, 0])
