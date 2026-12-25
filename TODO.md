@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 891 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 1,637 tests, none failing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -358,8 +358,11 @@ The rest:
       was run on its own, never against the packaged app
 - [ ] **A folder re-cased by a move or undo while an item in it is still to be looked up** leaves that item pending
       until the next scan. From reading the code
-- [ ] **A hidden library's root reached through a link** is not known for the same folder, so a book or music library
-      over it would show an agent its skipped folders
+- [x] **A hidden library's root reached through a link** was not known for the same folder, so a book or music
+      library over it showed an agent the names of its skipped folders. *Reproduced.* The real paths are compared
+- [x] **"Approve all matching" during lookups took both copies of a duplicate,** since the window hears of copies
+      only once lookups end. *Reproduced,* in main too. With one destination preflight refused both; with two
+      file types both were moved
 - [ ] **An id typed over a safe match is not marked `unconfirmed`,** so once the item is moved and scanned again,
       with that id in its name, it counts as sure though nobody looked it up
 - [ ] **An id cleared or changed and then typed back** leaves the item at 50% until its record is picked
@@ -637,6 +640,13 @@ packaging are folded into Phase 10 instead of being listed twice.
       `build/entitlements.mac.plist` (Electron needs `allow-jit` and
       `allow-unsigned-executable-memory` under the hardened runtime), `hardenedRuntime: true`,
       `notarize` with the team id, and keep the Apple credentials in the environment, never the repo
+- [ ] **Signing and the `runAsNode` fuse.** An installed app's agent launcher is the app's own binary with
+      `ELECTRON_RUN_AS_NODE=1` (`agent-setup.js`), which Electron only heeds with that fuse on. It is on in
+      44.12 (read with `electron-fuses`), and `build` has no `electronFuses`, so it stays so. Hardening
+      guides turn it off, since with it on any program of the same user can run its own code as the signed
+      app, with whatever access to the disk macOS gave that. Decide before the first signed build: keep it, and set
+      `electronFuses.runAsNode: true` so that nobody turns it off unawares, or turn it off and ship the launcher
+      as a program of its own. Fuses are set before signing. Then run the launcher from the signed build
 - [ ] **macOS privacy prompts.** The whole app is reading `/Volumes`. The usage strings
       (network and removable volumes, Documents, Desktop, Downloads) are in `mac.extendInfo` now.
       Still to do: check on a clean Mac, with a signed build, that the prompt appears and that a
@@ -645,6 +655,13 @@ packaging are folded into Phase 10 instead of being listed twice.
       Azure Trusted Signing, which electron-builder 26 supports) before the first public build
 - [ ] **Linux.** Launch the AppImage on Ubuntu 24.04: its AppArmor restriction on unprivileged user
       namespaces stops many Electron AppImages at the sandbox. Decide whether to ship a `.deb` too
+- [ ] **Agent access on Windows and Linux,** where it has never run. On each, from a clone and installed: turn it
+      on, set up a real client with what the dialog gives, scan, suggest, restart the app and connect again
+  - [ ] Windows: the named pipe, that another account gets nothing from it, and that the JSON alone is
+        enough to set a client up, since an installed app has no one-line command there
+  - [ ] Linux: the socket's folder is `0700`, and a long profile path falls back to the temp folder
+  - [ ] AppImage: the launcher found from inside the mount after the image is mounted somewhere else, with and
+        without unprivileged user namespaces, which decides who adds `--no-sandbox`
 - [ ] **Smoke-test the packaged build, not just the dev one.** The things only a packaged build
       exercises: the renderer's module script loading from `file://`, the header CSP, and
       `music-metadata` arriving through a dynamic `import()` from inside `app.asar`. Scan a small
@@ -800,8 +817,8 @@ row in `templates`, not a second kind of library).
 - [x] **Space or Enter on a focused button acted on another item,** the one with the list's cursor. *Reproduced,* in main
       too. A press on a card half out of view scrolled the list and was lost, and music covers were blocked,
       since `coverartarchive.org` was not among the image hosts. No live cover has been looked at in the window
-- [ ] **The list may jump back to the cursor's card** when more items load while scrolling with the wheel. From
-      reading the code
+- [x] **The list jumped back to the cursor's card** when more items loaded while scrolling with the wheel.
+      *Reproduced,* from 8,846 pixels down to the top. It is scrolled to the cursor only when that has moved
 - [ ] **Counts can be some seconds old while an agent goes on suggesting,** 4 to 5 at 20,000 items: counting them
       holds up the main process, so it rests in between. A bulk click takes only what was counted
 - [ ] **Suggestions have not been tried with a real screen reader**

@@ -24,6 +24,8 @@ export default function useListNavigation({
   const [pendingEdge, setPendingEdge] = useState(null)
   // When the cursor was last put somewhere without the list being scrolled to it.
   const still = useRef(-Infinity)
+  // Where the cursor was when the list was last scrolled to it, or left where it was.
+  const seen = useRef(-1)
   const containerRef = useRef(null)
   const sentinelRef = useRef(null)
 
@@ -42,6 +44,8 @@ export default function useListNavigation({
 
   useEffect(() => {
     if (!pendingEdge) return
+    // Another part of the list, which may have the cursor at the number it had.
+    seen.current = null
     if (pendingEdge === 'start' && offset === 0) {
       setCursor(0)
       setPendingEdge(null)
@@ -73,8 +77,12 @@ export default function useListNavigation({
     })
   }, [items.length, onLoadMore])
 
+  // Only where the cursor has gone somewhere. More of the list may as well have come
+  // because somebody scrolled on without it, and is no reason to take them back.
   useEffect(() => {
-    if (cursor < 0 || performance.now() - still.current < STILL_MS) return
+    const isThere = seen.current === cursor
+    seen.current = cursor
+    if (isThere || cursor < 0 || performance.now() - still.current < STILL_MS) return
     const el = containerRef.current?.querySelector(`[data-index="${cursor}"]`)
     el?.scrollIntoView({ block: 'nearest' })
   }, [cursor, items.length])
@@ -104,6 +112,12 @@ export default function useListNavigation({
       }
       // From here on the keys are for the cursor, and not for a button clicked before.
       if (['j', 'k', 'g', 'G', 'ArrowDown', 'ArrowUp'].includes(e.key)) containerRef.current?.focus({ preventScroll: true })
+
+      // At the end it was going to already, the cursor goes nowhere, and may be out of sight.
+      const [atStart, atEnd] = [cursor === 0 && offset === 0, cursor === items.length - 1 && !hasMore]
+      if (cursor >= 0 && ((atStart && ['g', 'k', 'ArrowUp'].includes(e.key)) || (atEnd && ['G', 'j', 'ArrowDown'].includes(e.key)))) {
+        containerRef.current?.querySelector(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' })
+      }
 
       switch (e.key) {
         case '/':

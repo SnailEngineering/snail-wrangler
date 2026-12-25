@@ -443,7 +443,7 @@ test('agents are let in from the window, look and scan while it is on, and move 
 
   await app.run(`document.querySelector('.topbar-btn').focus()`)
   await app.click('Agent access…')
-  await app.see(/Agents you connect can read your audiobook and music libraries: file names, folder paths and what they were matched to\. If an agent uses a cloud model, those are sent to it\. Agents can start scans and look titles up online\. They cannot move files or approve anything\. They can leave suggestions beside your items\. A suggestion changes nothing until you accept it, but an item an agent says is matched wrongly is left out when you approve many at once\. A scan that an agent has started carries on after this is turned off\. You can cancel it in the library\. Suggestions stay too, until you decide about them\. Film and television libraries are not shown to them, because TMDB's terms do not allow its data to be used with AI\./)
+  await app.see(/Agents you connect can read your audiobook and music libraries: file names, folder paths, what they were matched to and what you decided about them\. If an agent uses a cloud model, those are sent to it\. Agents can start scans and look titles up online\. They cannot move files or approve anything\. They can leave suggestions beside your items\. A suggestion changes nothing until you accept it, but an item an agent says is matched wrongly is left out when you approve many at once\. A scan that an agent has started carries on after this is turned off\. You can cancel it in the library\. Suggestions stay too, until you decide about them\. Film and television libraries are not shown to them, because TMDB's terms do not allow its data to be used with AI\./)
   assert.equal(await app.run(`document.querySelector('[role=dialog] input').checked`), false, 'it is off')
   await app.until(`document.activeElement === document.querySelector('[role=dialog] input')`, 'the focus on the switch')
   assert.equal(await app.run(`!!document.querySelector('.agent-command')`), false)
@@ -763,6 +763,49 @@ test('the list is where it was once its scan has been replaced', LIMIT, async t 
   await app.mute('metadata:done', false)
   await new Promise(resolve => setTimeout(resolve, 500))
   assert.match(await app.run(first), /Title 30/)
+  await app.close()
+})
+
+test('scrolling on for more leaves the list where it is, and the keys still go to the cursor', LIMIT, async t => {
+  const f = fixture(t)
+  const asins = Array.from({ length: 90 }, (_, n) => `B0000001${String(n).padStart(2, '0')}`)
+  const root = f.library('Audio', asins.map((asin, n) => `Books/Title ${String(n).padStart(2, '0')} [${asin}]/a.m4b`))
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' })
+    asins.forEach((asin, n) => cache('audnexus').setById(asin, { metadata: book(asin, `Title ${String(n).padStart(2, '0')}`) }))
+  })
+  const app = await launch(f)
+  await app.click('Scan library', library('Audio'))
+  await app.see(/90 need attention/)
+  await app.until(`document.querySelectorAll('.item-card').length === 60 && !document.querySelector('.item-card.pending')`, 'the first page')
+  const list = `document.querySelector('.item-list')`
+  const inView = title => `(() => {
+    const [l, c] = [${list}, document.querySelector('.item-card.focused')].map(e => e?.getBoundingClientRect())
+    return !!c && document.querySelector('.item-card.focused').textContent.includes('${title} [') && c.top >= l.top - 1 && c.bottom <= l.bottom + 1
+  })()`
+  await app.run(`document.activeElement.blur(); null`)
+  await app.key('j')
+  await app.until(inView('Title 00'), 'the cursor on the first')
+
+  // As a wheel has it: the cursor stays behind.
+  const at = await app.run(`${list}.scrollTop = ${list}.scrollHeight - ${list}.clientHeight - 200; ${list}.scrollTop`)
+  assert.ok(at > 3000, `${at}`)
+  await app.until(`document.querySelectorAll('.item-card').length === 90`, 'the rest of them')
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.equal(await app.run(`${list}.scrollTop`), at)
+
+  await app.key('j')
+  await app.until(inView('Title 01'), 'the cursor on the second')
+  await app.run(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'G' })); null`)
+  await app.until(inView('Title 89'), 'the cursor on the last')
+  await app.key('g')
+  await app.until(inView('Title 00'), 'the cursor on the first again')
+
+  // At an end the cursor has nowhere to go, but is brought back all the same.
+  await app.run(`${list}.scrollTop = 3000; null`)
+  await app.until(`!${inView('Title 00')}`, 'the cursor out of sight')
+  await app.key('k')
+  await app.until(inView('Title 00'), 'the cursor back in sight')
   await app.close()
 })
 

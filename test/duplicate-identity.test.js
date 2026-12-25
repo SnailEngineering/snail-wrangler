@@ -55,6 +55,30 @@ test('same item: two real copies of a track are, and only those', async t => {
   assert.deepEqual(h.groups(), [['Backup/First Record/02.flac', 'Examples/First Record/02.flac']])
 })
 
+test('bulk: while lookups run, a copy found by then is left out though the window has not heard of it', async t => {
+  const asin = n => `B0000000${String(n).padStart(2, '0')}`
+  const others = Array.from({ length: 40 }, (_, i) => `Books/Title ${i + 10} [${asin(i + 10)}]/a.m4b`)
+  const h = await scanned(t, 'audiobooks', ['Aa/One [B000000001]/a.m4b', 'Ab/One [B000000001]/a.m4b', ...others], cache => {
+    const book = (id, title) => cache.setById(id, { metadata: { asin: id, title, authors: ['Ann Author'], seriesName: null, seriesPosition: null, coverUrl: null, source: 'audnexus' } })
+    book('B000000001', 'One')
+    others.forEach((_, i) => book(asin(i + 10), `Title ${i + 10}`))
+  })
+  // Asked as each is looked up, as the window does, which knows of no copy until the end.
+  const seen = []
+  h.events.on((channel, { scanId, done }) => {
+    if (channel !== 'metadata:item' || done !== 30) return
+    const { sets, unselected } = h.operations.getActionCounts(scanId, { filter: 'all', exclude: [] })
+    const taken = h.operations.approveMatching(scanId, { filter: 'all', exclude: [], mode: 'fixable', expected: sets.fixable, orFewer: true })
+    seen.push({ scanId, unselected, taken })
+  })
+  await h.scan()
+  assert.equal(seen.length, 1)
+  assert.equal(seen[0].taken, seen[0].unselected)
+  const approved = h.operations.getApproved(seen[0].scanId).map(item => path.basename(path.dirname(item.path)))
+  assert.ok(approved.length > 20, `${approved.length}`)
+  assert.deepEqual(approved.filter(folder => /^A[ab]$/.test(folder)).length, 1)
+})
+
 test('same item: a track number is of its disc', async t => {
   const h = await music(t, ['Examples/First Record/CD1/01.flac', 'Examples/First Record/CD2/01.flac', 'Backup/First Record/CD2/01.flac'], release(2))
   assert.deepEqual(h.items().map(item => item.metadata.trackId).sort(), [`${RELEASE}-d1t1`, `${RELEASE}-d2t1`, `${RELEASE}-d2t1`])

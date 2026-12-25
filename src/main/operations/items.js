@@ -105,11 +105,17 @@ function itemOperations(app) {
     }
   }
 
+  // What a window says is stood down, and what is by now: while lookups run it only hears
+  // of copies when they are over.
+  const leftOut = (library, scanId, exclude) => {
+    const since = app.enrichments.get(library.id)?.scanId === scanId ? duplicatesNow(scanId).stoodDown : []
+    return toRelative(library.rootPath, [...new Set([...(exclude ?? []), ...since])])
+  }
+
   // `sets` has something for each mode of `approveMatching` that stands for the very items
   // it would take, to be given back to it as `expected`.
   function getActionCounts(scanId, options) {
     const library = libraryOfScan(scanId)
-    const root = library.rootPath
     const { counts, sets, taken } = itemsRepo.actions(db, scanId, {
       ...options,
       filters: filtersFor(library, scanId),
@@ -117,7 +123,7 @@ function itemOperations(app) {
       neverBulk: neverBulkFor(library),
       notSafe: notSafeFor(library),
       notBulk: notBulkFor(library, options?.filter),
-      exclude: toRelative(root, options?.exclude),
+      exclude: leftOut(library, scanId, options?.exclude),
     })
     remember(sets, taken)
     return {
@@ -155,7 +161,7 @@ function itemOperations(app) {
         neverBulk: neverBulkFor(library),
         notSafe: notSafeFor(library),
         notBulk: notBulkFor(library, options.filter),
-        exclude: toRelative(library.rootPath, options.exclude),
+        exclude: leftOut(library, scanId, options.exclude),
         among,
       })
       if (!among && expected != null && itemsRepo.setOf(db, scanId, taken) !== expected) {

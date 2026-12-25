@@ -104,8 +104,8 @@ export default function AgentAccess({ onClose }) {
 
         <div className="confirm-lead" id="agent-access-means">
           <p>
-            Agents you connect can read your audiobook and music libraries: file names, folder paths
-            and what they were matched to. If an agent uses a cloud model, those are sent to it.
+            Agents you connect can read your audiobook and music libraries: file names, folder paths,
+            what they were matched to and what you decided about them. If an agent uses a cloud model, those are sent to it.
           </p>
           <p>Agents can start scans and look titles up online. They cannot move files or approve anything.</p>
           <p>

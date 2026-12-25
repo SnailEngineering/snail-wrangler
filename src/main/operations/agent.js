@@ -1,8 +1,16 @@
+const fs = require('fs')
+const path = require('path')
 const mediaTypes = require('../media')
 const librariesRepo = require('../db/repo/libraries')
 const scansRepo = require('../db/repo/scans')
 const { isInsideRoot } = require('../paths')
 const { fold } = require('../spelling')
+
+// A folder as the disk has it, whichever link it was given by. As it was given where the
+// disk does not answer.
+function realOf(folder) {
+  try { return fs.realpathSync.native(folder) } catch { return folder }
+}
 
 // The operations as agents get them in the app, until `close`.
 //
@@ -24,10 +32,15 @@ function operationsForAgents({ db, operations, events }) {
 
   // Two libraries can share a folder, or have one inside the other's. What a scan came
   // across in a hidden one, and left out, is not this one's to tell.
-  function withoutHidden(scan) {
-    if (!scan) return scan
-    const hidden = operations.listLibraries().filter(({ id }) => !isThere(id)).map(({ rootPath }) => fold(rootPath))
-    return { ...scan, skipped: scan.skipped.filter(row => !hidden.some(root => isInsideRoot(fold(row.path), root))) }
+  function withoutHidden(libraryId, scan) {
+    if (!scan || scan.skipped.length === 0) return scan
+    const roots = operations.listLibraries()
+    const hidden = roots.filter(({ id }) => !isThere(id)).flatMap(({ rootPath }) => [rootPath, realOf(rootPath)]).map(fold)
+    if (hidden.length === 0) return scan
+    // The walk follows no link, so only the way to a root can have one in it.
+    const own = realOf(roots.find(({ id }) => id === libraryId).rootPath)
+    const isHidden = row => [row.path, path.join(own, row.relativePath)].map(fold).some(at => hidden.some(root => isInsideRoot(at, root)))
+    return { ...scan, skipped: scan.skipped.filter(row => !isHidden(row)) }
   }
 
   function library(libraryId) {
@@ -45,7 +58,7 @@ function operationsForAgents({ db, operations, events }) {
     getMediaTypes: () => operations.getMediaTypes().filter(mayHave),
 
     getMediaType: id => (isThere(id) ? operations.getMediaType(id) : null),
-    getScan: id => (isThere(id) ? withoutHidden(operations.getScan(id)) : null),
+    getScan: id => (isThere(id) ? withoutHidden(id, operations.getScan(id)) : null),
     // Asked of a library that has since been removed, too.
     scanState: id => (isThere(id) ? operations.scanState(id) : { walking: false, lookingUp: false, stopping: false }),
     getFilters: id => operations.getFilters(library(id)),

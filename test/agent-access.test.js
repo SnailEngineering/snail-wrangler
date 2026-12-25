@@ -414,6 +414,25 @@ test('hidden: a library that shares its folder with a hidden one tells nothing o
   const around = await music(root)
   assert.equal(around.all, 3)
   assert.deepEqual(around.told.map(p => p.split('/')[0]), ['Films too', 'Ours'])
+
+  // The same place by two names: the hidden library's is a link, and then the other's.
+  const link = (to, at) => { fs.symlinkSync(to, at, 'junction'); return at }
+  const real = folder()
+  put(real, deep('Ours'))
+  put(real, deep('Films/SECRETLINKED'))
+  const way = link(real, path.join(folder(), 'way'))
+  operations.addLibrary({ mediaType: 'movies', rootPath: path.join(way, 'Films'), name: 'Linked', options: { tmdbApiKey: 'none' } })
+  const direct = await music(real)
+  assert.equal(direct.all, 2)
+  assert.deepEqual(direct.told.map(p => p.split('/')[0]), ['Ours'])
+
+  const other = folder()
+  put(other, deep('Ours'))
+  put(other, deep('Films/SECRETBEHIND'))
+  operations.addLibrary({ mediaType: 'movies', rootPath: path.join(other, 'Films'), name: 'Behind', options: { tmdbApiKey: 'none' } })
+  const through = await music(link(other, path.join(folder(), 'way')))
+  assert.equal(through.all, 2)
+  assert.deepEqual(through.told.map(p => p.split('/')[0]), ['Ours'])
   assert.doesNotMatch(one.lines.join('\n'), /SECRET/)
 })
 

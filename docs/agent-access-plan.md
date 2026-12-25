@@ -8,6 +8,33 @@ Written 24 Dec 2026 against `602ae6e` on `feat/agent-access`. Every claim about 
 there, and cited lines are from that commit. What was tried is marked *tried*; what could not be
 checked is marked **unverified**.
 
+**Carried out on 24 and 25 Dec 2026,** all sixteen chunks. What follows is the plan as it was, and the code is
+the truth where they differ. `CLAUDE.md` has the rules that last. The differences that matter:
+
+- **Film and television libraries are hidden from agents** in the app, and TMDB is never asked by the headless
+  server, key or no key. See "Changes since this was written".
+- **The socket** has a new random name on each start, not `s`: closing one removes whatever has its name by
+  then, so two copies of the app could have removed each other's. Another copy that is still running is
+  refused by asking it, and not only by the single-instance lock.
+- **The operations agents get in the app** go through one more layer, `operations/agent.js`, which hides those
+  libraries. Four came to the list that the plan does not name: `getTallies`, `getItem`, `heldRecord` and
+  `previewCorrection`. `previewProposal` is not on it, since it takes a record from whoever asks.
+- **References** hash the start of the scan as well as the path, and a list goes on from the last row it gave.
+- **The sandbox has a fourth tool,** `decide_suggestion`, and `disk-writes.js` confines the whole process, not
+  only the sandbox's own calls.
+- **Limits** came to include 60 suggestions a minute and 5 seconds between scans of a folder.
+- **Suggestions:** several dismissed ones are kept for an item, so only the *open* one of a kind is unique. A row also
+  holds the item's external id and where a rematch would lead, and its id is never used again. How one stands
+  is worked out when asked. All of them can be dismissed at once; accepting is still one at a time.
+- **Bulk actions** take only the set that was counted, by item and destination. The plan has no word of it, and
+  an agent working under the owner's pointer needed it.
+- **A swapped ASIN** (chunk 8) is not only flagged: the folder keeps its own.
+- **Pressings** (chunk 9): 100 results are asked for and not 25, and a rescan does ask again about albums already
+  matched, at most 200 records a scan.
+- **An AppImage** starts its launcher through a line of code that finds it inside the mount, and an installed app
+  on Windows has only the JSON.
+- **Not done:** anything on Windows or Linux, or against a running packaged app. See Phase 10 in `TODO.md`.
+
 Two rules hold for every chunk:
 
 - **Libraries under `/Volumes` and the real app profile are the owner's live data.** No test, manual
