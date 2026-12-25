@@ -12,11 +12,18 @@ const TOKENS = [
   { id: 'title', label: 'Episode title', help: 'Empty where the provider has none' },
 ]
 
+// The first is what a library that never chose has.
 const TEMPLATES = [
+  {
+    id: 'jellyfin',
+    label: 'Show (Year) / Season 01 / Show - S01E01 - Title',
+    help: 'The year on the show folder only. It tells two shows of one name apart, and Plex and Jellyfin both read it.',
+    pattern: '{show}{ ({year})}/Season {season:02}/{show} - S{season:02}{episode}{ - {title}}',
+  },
   {
     id: 'simple',
     label: 'Show / Season 01 / Show - S01E01 - Title',
-    help: 'What both Plex and Jellyfin read, without repeating the year on every file.',
+    help: 'No year anywhere. Two shows of one name cannot both be filed.',
     pattern: '{show}/Season {season:02}/{show} - S{season:02}{episode}{ - {title}}',
   },
   {
@@ -24,12 +31,6 @@ const TEMPLATES = [
     label: 'Show (Year) / Season 01 / Show (Year) - S01E01 - Title',
     help: "Plex's own documented shape. The year tells two shows of one name apart.",
     pattern: '{show}{ ({year})}/Season {season:02}/{show}{ ({year})} - S{season:02}{episode}{ - {title}}',
-  },
-  {
-    id: 'jellyfin',
-    label: 'Show (Year) / Season 01 / Show - S01E01 - Title',
-    help: 'The year on the show folder only, which is what Jellyfin matches on.',
-    pattern: '{show}{ ({year})}/Season {season:02}/{show} - S{season:02}{episode}{ - {title}}',
   },
 ]
 

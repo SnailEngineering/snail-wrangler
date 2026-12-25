@@ -237,10 +237,10 @@ test('an edit that takes an approval back from another card says so on that card
 
 test('an episode where it belongs reads as correct, with what is remarked of it beside it', LIMIT, async t => {
   const f = fixture(t)
-  const root = f.library('Shows', ['Made Up/Season 00/Made Up - S00E01 - Part 1.mkv'])
+  const root = f.library('Shows', ['Made Up (2020)/Season 00/Made Up - S00E01 - Part 1.mkv'])
   f.prepare(({ cache, addLibrary }) => {
     addLibrary({ mediaType: 'tv', rootPath: root, name: 'Shows', options: { tmdbApiKey: 'not-a-key' } })
-    cache('tmdb-tv').setBySearch('Made Up', null, { metadata: { showId: '1', showName: 'Made Up', showYear: '2020', coverUrl: null, seasons: [] }, matchScore: 1 })
+    cache('tmdb-tv').setBySearch('Made Up (2020)', null, { metadata: { showId: '1', showName: 'Made Up', showYear: '2020', coverUrl: null, seasons: [] }, matchScore: 1 })
     cache('tmdb-tv').setById('1:s0', { metadata: { episodes: [{ episode: 1, title: 'Part 1', airDate: null }] } })
   })
   const app = await launch(f)

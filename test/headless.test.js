@@ -336,7 +336,7 @@ const LOOPS = {
       cache.setById('1:s1', { metadata: { episodes: ['Dusk', 'Wick', 'Oil'].map((title, i) => ({ episode: i + 1, title, airDate: null })) } })
     },
     files: ['Lamplighters/season 01/lamplighters.s01e01.720p.mkv', 'Lamplighters/season 01/lamplighters.s01e01.720p.en.srt', 'Lamplighters/season 01/lamplighters.s01e02e03.mkv', 'Lamplighters/Specials/Lamplighters S00E01.mkv'],
-    files_after: ['The Lamplighters/Season 01/The Lamplighters - S01E01 - Dusk.mkv', 'The Lamplighters/Season 01/The Lamplighters - S01E01 - Dusk.en.srt', 'The Lamplighters/Season 01/The Lamplighters - S01E02-E03 - Wick.mkv', 'The Lamplighters/Season 00/The Lamplighters - S00E01 - Before Dark.mkv'],
+    files_after: ['The Lamplighters (2020)/Season 01/The Lamplighters - S01E01 - Dusk.mkv', 'The Lamplighters (2020)/Season 01/The Lamplighters - S01E01 - Dusk.en.srt', 'The Lamplighters (2020)/Season 01/The Lamplighters - S01E02-E03 - Wick.mkv', 'The Lamplighters (2020)/Season 00/The Lamplighters - S00E01 - Before Dark.mkv'],
     remarks: ['multi_episode', 'special'],
   },
   music: {

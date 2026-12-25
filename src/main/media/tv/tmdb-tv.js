@@ -1,6 +1,6 @@
 const path = require('path')
 const { getJson, rateLimiter } = require('../../http')
-const { similarity, sharesPrefix, round } = require('../../match')
+const { similarity, sharesPrefix, sameTitle, round } = require('../../match')
 const { render, parse, TemplateError } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 const { parseEpisodeName } = require('./episode')
@@ -438,10 +438,17 @@ async function fetchOneById(id, { tmdbApiKey } = {}) {
 
 // --- the proposal ---------------------------------------------------------
 
-function layoutValues(metadata, { keepTitle } = {}) {
+// The year in the show's own folder, for a show that TMDB has none for. Not where the
+// folder is another show's.
+function yearInFolder(item, metadata) {
+  const said = parseShowFolder(item.show)
+  return sameTitle(said.title, parseShowFolder(metadata.showName).title) ? said.year : null
+}
+
+function layoutValues(metadata, { keepTitle, folderYear } = {}) {
   return {
     show: metadata.showName,
-    year: metadata.showYear ?? null,
+    year: metadata.showYear ?? folderYear ?? null,
     season: metadata.season,
     // Rendered here rather than by the engine: one file may hold two episodes,
     // and a single padded number cannot say so.
@@ -481,7 +488,7 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
   if (['season', 'episode'].some(id => needed.has(id) && metadata[id] == null)) {
     throw new TemplateError('It takes both a season and an episode number to say where this goes.')
   }
-  const segments = render(pattern, layoutValues(metadata, options), { tokens: TOKENS })
+  const segments = render(pattern, layoutValues(metadata, { ...options, folderYear: yearInFolder(item, metadata) }), { tokens: TOKENS })
 
   // The last segment is the episode's name; the file keeps its own extension, and
   // which part of the episode it is.

@@ -340,7 +340,7 @@ No API key required. Rate-limit politely (1 req/s is fine).
 ## TV: target directory structure
 
 ```
-Show Name/
+Show Name (Year)/
   Season 01/
     Show Name - S01E01 - Episode Title.mkv
     Show Name - S01E02-E03 - Two Parter.mkv    ← one file, two episodes
@@ -352,6 +352,9 @@ others. The show and season folders are path roles, and an episode's own move co
 every episode of `Last of Us/season 01/` into `The Last of Us/Season 01/` renames both folders as a
 side effect, and the executor prunes the emptied ones. Rules:
 
+- **The year is on the show's folder and nowhere below it** (the first preset). Where TMDB has no year the
+  folder keeps the one it states (`yearInFolder`), and an issue is worded from the folder that is proposed:
+  compared with the bare name, every folder that has its year would be reported as wrong
 - **The show comes from the folder, not the file.** A scene release abbreviates it to
   `Star.Trek.SNW` where the folder spells it out
 - **The season comes from the file's name where it has one, the folder otherwise** — `03.mkv` in

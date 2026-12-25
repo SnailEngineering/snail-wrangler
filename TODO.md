@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 1,637 tests, none failing, and every item here should leave it
+below and Phase 10. The suite stands at 1,641 tests, none failing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -316,8 +316,9 @@ The rest:
 - [ ] **Titles taken for samples or noise:** `Proof`, `The Trailer`, `Preview`; a show "Trailer Park Kids"; `Cam (2018)`
 - [ ] **`CD1` and `CD2` beside an `Artwork` folder are two books,** and so are `Part One` and `Part Two`
 - [x] **`S01E05 - 24 Hours.mkv` reads as episodes 5 to 24.** Never bulk
-- [ ] **Two shows of one name cannot both be filed,** since the layout has no year. They are held for a person
-      now. A year could be added only where a library has two of one name, or by a preset
+- [x] **Two shows of one name could not both be filed,** since the layout had no year. The year is on the show's
+      folder by default now, as the owner wants it. Two of one name and one year are still held for a person,
+      and so are any two in a library that is set to have no year
 - [ ] **Try case and accents on a real NAS.** The rules for a disk where `One` and `one` are two folders are tested
       on a stubbed one only. Library roots are still compared exactly
 - [ ] **A mixed folder already filed as `Various Artists/1999 - Unsorted`** by an earlier version stays there

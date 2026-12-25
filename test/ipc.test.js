@@ -631,7 +631,7 @@ test('ipc: a TV library can be added, scanned, approved and executed end to end'
   assert.equal(first.metadata.title, 'System')
   assert.equal(
     first.proposedRelativePath,
-    path.join('The Bear', 'Season 01', 'The Bear - S01E01 - System.mkv'),
+    path.join('The Bear (2022)', 'Season 01', 'The Bear - S01E01 - System.mkv'),
     'the season folder is normalised and the file named for its episode'
   )
 
@@ -640,7 +640,7 @@ test('ipc: a TV library can be added, scanned, approved and executed end to end'
     scanId, approved: await invoke('items:approved', scanId),
   })
   assert.deepEqual(results.map(r => r.status).sort(), ['moved', 'moved'])
-  assert.deepEqual(fs.readdirSync(path.join(root, 'The Bear', 'Season 01')).sort(), [
+  assert.deepEqual(fs.readdirSync(path.join(root, 'The Bear (2022)', 'Season 01')).sort(), [
     'The Bear - S01E01 - System.mkv', 'The Bear - S01E02 - Hands.mkv',
   ])
   assert.ok(!fs.existsSync(path.join(root, 'The Bear', 'Season1')), 'the old season folder is gone')
@@ -659,7 +659,7 @@ test('ipc: an episode takes its subtitles with it', async () => {
   await invoke('items:approve-matching', scanId, { filter: 'all', mode: 'fixable' })
   await invoke('proposals:execute', { scanId, approved: await invoke('items:approved', scanId) })
 
-  assert.deepEqual(fs.readdirSync(path.join(root, 'The Bear', 'Season 01')).sort(), [
+  assert.deepEqual(fs.readdirSync(path.join(root, 'The Bear (2022)', 'Season 01')).sort(), [
     'The Bear - S01E01 - System.en.srt', 'The Bear - S01E01 - System.mkv',
   ])
   db.close()
@@ -706,7 +706,7 @@ test('ipc: a file holding two episodes is kept out of bulk actions too', async (
   const two = byName('The.Bear.S01E02E03.mkv')
   assert.ok(two.issues.some(i => i.code === 'multi_episode'))
   assert.equal(two.proposedRelativePath,
-    path.join('The Bear', 'Season 01', 'The Bear - S01E02-E03 - Hands.mkv'),
+    path.join('The Bear (2022)', 'Season 01', 'The Bear - S01E02-E03 - Hands.mkv'),
     'and it is named for both')
 
   await invoke('items:approve-matching', scanId, { filter: 'all', mode: 'fixable' })

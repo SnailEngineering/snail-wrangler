@@ -7,6 +7,13 @@ const { parseShowFolder, isMeant } = require('./show-name')
 // from before that was looked at, the year and the id can still be told.
 const doubted = (item, metadata) => !!metadata.showDoubted || (!metadata.showChosen && isMeant(parseShowFolder(item.show), metadata) === false)
 
+// What the show's folder is to be called, with a year in it where the layout has one. A
+// layout whose first folder is something else says nothing of that.
+function showFolder({ showName }, diff) {
+  const proposed = diff?.proposed?.roleValues.show
+  return proposed && showName && sameTitle(parseShowFolder(proposed).title, parseShowFolder(showName).title) ? proposed : showName
+}
+
 // What is wrong with an episode file's name and place.
 
 function computeIssues(item, metadata, diff = null) {
@@ -42,10 +49,11 @@ function computeIssues(item, metadata, diff = null) {
   if (metadata) {
     // The show folder disagreeing with the provider is the one that moves every
     // episode of the series, so it is worth saying plainly.
-    if (item.show && metadata.showName && !sameTitle(item.show, metadata.showName)) {
+    const folder = showFolder(metadata, diff)
+    if (item.show && folder && !sameTitle(item.show, folder)) {
       issues.push({
         code: 'wrong_show',
-        label: `Show folder should be "${metadata.showName}"`,
+        label: `Show folder should be "${folder}"`,
         severity: 'warning',
       })
     }

@@ -15,7 +15,10 @@ setOffline(true)
 const temp = name => fs.mkdtempSync(path.join(os.tmpdir(), `sw-same-${name}-`))
 const native = rel => rel.split('/').join(path.sep)
 
-async function scanned(t, mediaType, files, seed) {
+//
+// Television is laid out with no year unless `layout` says otherwise, null being what a
+// new library has: most tests are of something else, on shows filed without one.
+async function scanned(t, mediaType, files, seed, { layout = mediaType === 'tv' ? 'simple' : null } = {}) {
   const db = open(path.join(temp('db'), 'a.db'))
   t.after(() => { if (db.isOpen) db.close() })
   const events = createEvents()
@@ -28,6 +31,7 @@ async function scanned(t, mediaType, files, seed) {
     fs.writeFileSync(path.join(root, rel), contents)
   }
   const { library } = operations.addLibrary({ mediaType, rootPath: root, name: 'Shelf', options: mediaType === 'movies' || mediaType === 'tv' ? { tmdbApiKey: 'none' } : {} })
+  if (layout) operations.updateLibrary(library.id, { layout })
   const scan = async () => {
     const done = new Promise(resolve => events.on((channel, sent) => { if (channel === 'metadata:done') resolve(sent.scanId) }))
     await operations.scanLibrary(library.id)
