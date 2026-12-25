@@ -404,11 +404,15 @@ test('door: a crowd that says nothing takes nobody\'s place', async t => {
   await start()
   const crowd = Array.from({ length: 80 }, () => knock(t, dir))
   await enter(t, dir)
-  // The first of them made room for the last.
-  await Promise.all(crowd.slice(0, 48).map(one => one.closed))
+  // Those who came first made room for the last. Windows does not take them in the order
+  // they knocked in, so it can be any of them.
+  const left = () => crowd.filter(one => !one.client.destroyed).length
+  await until(() => left() <= 32, 'no more than there may be being left')
+  await new Promise(resolve => setTimeout(resolve, 200))
   assert.equal(connected(), 1)
   assert.ok(crowd.every(one => one.heard() === ''))
-  assert.equal(crowd.filter(one => !one.client.destroyed).length, 32 - 1, 'and no more than there may be are left, the one let in having been one of them')
+  // The one let in was one of them for a moment, and may have been the last.
+  assert.ok([31, 32].includes(left()), `${left()} are left`)
 })
 
 test('door: an agent that reads nothing is not read from either, and holds nobody up', async t => {

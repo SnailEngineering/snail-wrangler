@@ -243,6 +243,8 @@ test('headless: it ends when its client has gone, with answers nobody read', asy
   for (let id = 100; id < 600; id++) server.child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method: 'tools/list' })}\n`)
   await new Promise(resolve => setTimeout(resolve, 500))
   server.child.stdin.end()
+  // Windows holds up a process that writes to a pipe nobody reads, until it is shut.
+  if (process.platform === 'win32') server.child.stdout.destroy()
   const code = new Promise(resolve => server.child.on('exit', resolve))
   const late = new Promise(resolve => setTimeout(resolve, 10000, 'still running').unref())
   assert.equal(await Promise.race([code, late]), 0)

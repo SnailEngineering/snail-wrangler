@@ -145,6 +145,9 @@ const Hidden = class BrowserWindow extends electron.BrowserWindow {
     this.webContents.on('did-fail-load', (_, code, text, url) => problem(`${url} did not load: ${text}`))
     this.webContents.on('render-process-gone', (_, { reason }) => problem(`the window's process went: ${reason}`))
     this.webContents.once('did-finish-load', () => tell({ ready: true }))
+    // Only a Mac draws a window that is hidden. Undrawn, the page is told of no scrolling,
+    // and of where the mouse went only once it is pressed.
+    if (process.platform !== 'darwin') this.showInactive()
   }
   show() {}
   focus() {}

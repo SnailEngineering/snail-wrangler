@@ -58,6 +58,9 @@ test('nested: a loose film takes its folder, and several files may share one whe
   const h = await scanned(t, 'audiobooks', ['Lamp.mkv', 'Dusk/Dusk.mkv', 'Dusk/Dawn.mkv'], () => {})
   const ask = (items, capabilities) => preflight(items, { items }, h.root, { looksLikeItemFolder: movies.looksLikeItemFolder, capabilities })
   const item = (from, to, kind) => ({ path: h.at(from), proposedPath: h.at(to), kind })
-  assert.deepEqual(ask([item('Lamp.mkv', 'lamp (2001)/Lamp (2001).mkv', 'file'), item('Dusk', 'Lamp (2001)/Dusk', 'folder')], { moves: 'folder', renamesFiles: true }).map(r => r.reason), [undefined, NESTED])
+  const beside = folder => ask([item('Lamp.mkv', `${folder}/Lamp (2001).mkv`, 'file'), item('Dusk', 'Lamp (2001)/Dusk', 'folder')], { moves: 'folder', renamesFiles: true }).map(r => r.reason)
+  assert.deepEqual(beside('Lamp (2001)'), [undefined, NESTED])
+  // One folder by two names, but where the disk has them as two.
+  assert.deepEqual(beside('lamp (2001)'), [undefined, fs.existsSync(h.at('lamp.mkv')) ? NESTED : undefined])
   assert.deepEqual(ask([item('Dusk/Dusk.mkv', 'A/B/Dusk.mkv', 'file'), item('Dusk/Dawn.mkv', 'A/B/C/Dawn.mkv', 'file')], { moves: 'file', renamesFiles: true }), [{ ok: true }, { ok: true }])
 })

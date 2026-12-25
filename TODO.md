@@ -655,7 +655,8 @@ packaging are folded into Phase 10 instead of being listed twice.
       Azure Trusted Signing, which electron-builder 26 supports) before the first public build
 - [ ] **Linux.** Launch the AppImage on Ubuntu 24.04: its AppArmor restriction on unprivileged user
       namespaces stops many Electron AppImages at the sandbox. Decide whether to ship a `.deb` too
-- [ ] **Agent access on Windows and Linux,** where it has never run. On each, from a clone and installed: turn it
+- [ ] **Agent access on Windows and Linux.** Its tests pass on Linux (in a container, 25 Dec 2026), and on Windows all but
+      two did on GitHub, both corrected since and not run again there. No real client has been tried. On each, from a clone and installed: turn it
       on, set up a real client with what the dialog gives, scan, suggest, restart the app and connect again
   - [ ] Windows: the named pipe, that another account gets nothing from it, and that the JSON alone is
         enough to set a client up, since an installed app has no one-line command there
