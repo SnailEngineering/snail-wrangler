@@ -145,6 +145,21 @@ test('system files are listed first, and go only once that is confirmed', LIMIT,
   await app.close()
 })
 
+test('the album art report is started, read and changes nothing', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Music', ['Ann/Record/01 - One.mp3', 'Ann/Record/back.jpg'])
+  f.prepare(({ addLibrary }) => { addLibrary({ mediaType: 'music', rootPath: root, name: 'Music' }) })
+  const before = filesIn(root)
+  const app = await launch(f)
+  await app.click('Library settings', library('Music'))
+  await app.click('Album art report')
+  await app.click('Start report')
+  await app.see(/1 album · Today/)
+  await app.see(/Ann.Record/)
+  assert.deepEqual(filesIn(root), before)
+  await app.close()
+})
+
 test('an edit that makes an item a copy of another says so at once', LIMIT, async t => {
   const f = fixture(t)
   const root = f.library('Audio', ['Books/One [B000000001]/a.m4b', 'Books/Two [B000000002]/a.m4b'])

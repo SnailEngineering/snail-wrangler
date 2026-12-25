@@ -5,6 +5,7 @@ const classifier = require('./classifier')
 const { names, parseTrackName } = require('./track')
 const { computeIssues } = require('./issues')
 const { compactTags } = require('./tags')
+const { surveyArt } = require('./art')
 const { FILTERS, REMARKS, NOT_SAFE } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
@@ -178,6 +179,9 @@ const music = {
     ...(item.trackTitle ? { trackTitle: item.trackTitle } : {}),
     ...(item.sidecars?.length ? { sidecars: item.sidecars } : {}),
   }),
+
+  // What art each album has. Optional, and a type without it has no such report.
+  surveyArt,
 
   classifyAll: classifier.classifyAll,
   // Nothing a track's classification reads lies outside its own top-level

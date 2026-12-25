@@ -314,6 +314,9 @@ No API key required. Rate-limit politely (1 req/s is fine).
   what an OS leaves in folders (`src/main/os-junk.js` is the one list), inside book folders too. It takes only
   what it listed, by a token and never by a path from the window, and looks at each file again first. A `._` file
   has to say it is AppleDouble, or be empty. Artwork, `.nfo` and subtitles are never on that list
+- **The album art report only reads.** `media/music/art.js` says which albums have art inside every track, in an
+  image file, or neither, and how large. Only images named like a cover are judged; any other may be a scan of
+  the booklet. Nothing acts on it yet: see TODO. A type has such a report if it declares `surveyArt`
 - **Dry run first** — always show the full proposed change list before any fs operation
 - **Removing a library never touches disk** — it forgets the library and its scans. `moves.log`
   stays next to the library, so past moves survive the removal and can still be undone

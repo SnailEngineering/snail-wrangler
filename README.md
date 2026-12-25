@@ -74,6 +74,8 @@ This tool moves folders and files inside a library you care about, so:
 - **Cleaning up is only for system files.** "Clean up system files" in a library's settings lists every
   `.DS_Store`, `Thumbs.db`, `desktop.ini` and `._` file there, and deletes those once you confirm. It is the one
   thing here that cannot be undone, and the one time a file inside an audiobook folder is touched.
+- **The album art report changes nothing.** For a music library it lists which albums have good art inside every
+  track, which rely on a small image file, and which have none.
 - **Renaming files is opt-in, per media type.** Audiobooks never does it. Movies does it for one
   job: a film sitting loose in a library, which cannot be filed without moving the file — off until
   you switch it on, and when you do, the film's subtitles, `.nfo` and artwork are renamed with it,

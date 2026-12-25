@@ -154,7 +154,19 @@ async function readTags(filePath) {
   }
 }
 
+// The pictures inside one file, as they are in it. Asked for by the artwork report only:
+// a scan leaves them out, being most of what there is to read. Never throws.
+async function readPictures(filePath) {
+  try {
+    const { parseFile } = await library()
+    const { common } = await parseFile(filePath, { duration: false })
+    return { pictures: (common.picture ?? []).map(p => p.data), error: null }
+  } catch (err) {
+    return { pictures: [], error: err?.message ?? 'unreadable' }
+  }
+}
+
 module.exports = {
-  readTags, normalizeTags, complete, identifiesAlbum, empty, useLibrary,
+  readTags, readPictures, normalizeTags, complete, identifiesAlbum, empty, useLibrary,
   compactTags, yearOf, NO_TAGS, KEPT,
 }

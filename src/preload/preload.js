@@ -106,6 +106,11 @@ contextBridge.exposeInMainWorld('electron', {
   stopFindingClutter: libraryId => invoke('clutter:stop', libraryId),
   deleteClutter: (libraryId, token) => invoke('clutter:delete', libraryId, token),
 
+  // What art each album has: { running, done, total, report: { finishedAt, albums }, error }.
+  getArtReport: libraryId => invoke('art:report', libraryId),
+  startArtReport: libraryId => invoke('art:start', libraryId),
+  stopArtReport: libraryId => invoke('art:stop', libraryId),
+
   // The provider behind these is whichever one the library's media type uses.
   // `narrow` is whatever the type says a search is narrowed by beside the
   // title — an author for a book, a year for a film.
@@ -133,4 +138,7 @@ contextBridge.exposeInMainWorld('electron', {
   onUndoProgress: on('undo:progress'),
   // { libraryId, phase: 'looking' | 'deleting', done, total }
   onClutterProgress: on('clutter:progress'),
+  // { libraryId, done, total }, and { libraryId } once it is over, however it ended.
+  onArtProgress: on('art:progress'),
+  onArtDone: on('art:done'),
 })

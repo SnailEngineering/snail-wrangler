@@ -426,8 +426,9 @@ One at a time, in this order. Nothing here is ever automatic, and an agent can d
       They are deleted outright and not kept: nothing in them is the owner's. It looks inside book folders too,
       which is the one exception to never touching what is in one. *Done:* `os-junk.js`, `operations/clutter.js`.
       Tried on temp folders only, not yet on a NAS
-- [ ] **Album art, a report:** which albums have art inside every track, which have only an image file, how
-      large either is, and which have neither. It reads and changes nothing
+- [x] **Album art, a report:** which albums have art inside every track, which have only an image file, how
+      large either is, and which have neither. It reads and changes nothing. *Done:* `media/music/art.js`,
+      `operations/art.js`. 500 pixels on the shorter side is what counts as good
 - [ ] **Album art, acting on it.** Wait for the report's numbers from a real library. A poor image is removed only
       where every track has better art inside it, and otherwise replaced from the Cover Art Archive. Scans of
       booklets and back covers stay. What is removed goes to a folder the owner empties, since a deletion cannot be

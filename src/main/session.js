@@ -343,6 +343,8 @@ function describeType(type) {
     diffLabels: diffVocabulary(type).labels,
     diffOrder: diffVocabulary(type).order,
     capabilities,
+    // Whether there is a report to ask for on the artwork its items have.
+    reportsArt: typeof type.surveyArt === 'function',
   }
 }
 

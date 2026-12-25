@@ -66,6 +66,9 @@ const channelsFor = (operations, agentAccess) => ({
   'clutter:find': operations.findClutter,
   'clutter:stop': operations.stopFindingClutter,
   'clutter:delete': operations.deleteClutter,
+  'art:report': operations.getArtReport,
+  'art:start': operations.startArtReport,
+  'art:stop': operations.stopArtReport,
 
   'agent:status': agentAccess.status,
   'agent:set-access': agentAccess.set,

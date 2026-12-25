@@ -1013,3 +1013,6 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 .skipped-list li { padding: 0.15rem 0; font-size: 0.85rem; overflow-wrap: anywhere; }
 .skipped-head { display: flex; justify-content: space-between; gap: 1rem; align-items: baseline; }
 .skipped-reason { color: var(--text-muted); }
+.art-groups { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.art-groups button[aria-pressed="true"] { border-color: var(--primary); color: var(--primary); }
+.art-facts { color: var(--text-muted); }
