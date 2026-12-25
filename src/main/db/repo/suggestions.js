@@ -1,5 +1,5 @@
 const { json, nullable, parseJson } = require('../index')
-const { suggestionState, STILL_ABOUT } = require('../../filters')
+const { suggestionState, onRecord, SUGGESTION_STATES, STILL_ABOUT } = require('../../filters')
 
 // What agents have suggested about items. Nothing in here changes an item.
 //
@@ -27,23 +27,36 @@ const row = r => (r ? {
 const get = (db, scanId, id, standing) =>
   row(db.prepare(`${select(standing)} WHERE suggestion.id = ? AND item.scan_id = ?`).get(id, scanId))
 
-// The open ones of each of these items.
-function openFor(db, itemIds, standing) {
+// The open ones of each of these items, and if asked for, the ones that were dismissed and
+// still are, the newest of those first.
+function openFor(db, itemIds, standing, { withDismissed = false } = {}) {
   const byItem = new Map()
   if (itemIds.length === 0) return byItem
   const rows = db.prepare(`
-    ${select(standing)} WHERE suggestion.status = 'open' AND suggestion.item_id IN (SELECT value FROM json_each(?)) ORDER BY suggestion.id
+    ${select(standing)} WHERE ${withDismissed ? onRecord(standing) : "suggestion.status = 'open'"} AND suggestion.item_id IN (SELECT value FROM json_each(?))
+    ORDER BY suggestion.status = 'dismissed', CASE WHEN suggestion.status = 'dismissed' THEN -suggestion.id ELSE suggestion.id END
   `).all(json(itemIds))
   for (const r of rows) byItem.set(r.item_id, [...(byItem.get(r.item_id) ?? []), row(r)])
   return byItem
 }
 
-// The open ones that depend on which copies of an item there are. From the suggestions
-// to the items, of which there are far more.
-const aboutCopies = (db, scanId) => db.prepare(`
+// How many of a scan's stand in each way.
+function tallies(db, scanId, standing) {
+  const rows = db.prepare(`
+    SELECT ${suggestionState(standing)} AS state, count(*) AS n
+    FROM suggestion CROSS JOIN item ON item.id = suggestion.item_id
+    WHERE item.scan_id = ? AND ${onRecord(standing)} GROUP BY state
+  `).all(scanId)
+  return { ...Object.fromEntries(SUGGESTION_STATES.map(state => [state, 0])), ...Object.fromEntries(rows.map(r => [r.state, r.n])) }
+}
+
+// The open ones that depend on which copies of an item there are, and if asked for, the
+// dismissed ones that do. From the suggestions to the items, of which there are far more.
+const aboutCopies = (db, scanId, { withDismissed = false } = {}) => db.prepare(`
   SELECT suggestion.id, suggestion.kind, suggestion.payload, item.rel_path
   FROM suggestion CROSS JOIN item ON item.id = suggestion.item_id
-  WHERE suggestion.status = 'open' AND suggestion.kind IN ('approve', 'keep_copy') AND item.scan_id = ?
+  WHERE item.scan_id = ? AND ((suggestion.status = 'open' AND suggestion.kind IN ('approve', 'keep_copy'))
+    ${withDismissed ? "OR (suggestion.status = 'dismissed' AND suggestion.kind = 'keep_copy')" : ''})
 `).all(scanId).map(r => ({ id: r.id, kind: r.kind, ...parseJson(r.payload, {}), relPath: r.rel_path }))
 
 // How many there are in a scan: `rows` of any kind, and `open`, whatever has become of them.
@@ -82,6 +95,23 @@ function put(db, itemId, { kind, payload, result, reason, agent }) {
 
 const settle = (db, id, status) => db.prepare('UPDATE suggestion SET status = ? WHERE id = ?').run(status, id)
 
+// All but the newest that were dismissed of an item, of one kind. By their ids: one that is
+// carried to another scan gets a new one, in the same order.
+const forgetDismissed = (db, itemId, kind, most) => db.prepare(`
+  DELETE FROM suggestion WHERE id IN (
+    SELECT id FROM suggestion WHERE item_id = ? AND kind = ? AND status = 'dismissed' ORDER BY id DESC LIMIT -1 OFFSET ?)
+`).run(itemId, kind, most)
+
+// Takes away as many that are over and done with: what was accepted, then what was
+// dismissed and is about something the item no longer is, then the oldest dismissed.
+const makeRoom = (db, scanId, most, standing) => db.prepare(`
+  DELETE FROM suggestion WHERE id IN (
+    SELECT suggestion.id FROM suggestion CROSS JOIN item ON item.id = suggestion.item_id
+    WHERE item.scan_id = ? AND suggestion.status <> 'open'
+    ORDER BY CASE WHEN suggestion.status = 'accepted' THEN 0 WHEN item.pending = 0 AND NOT ${onRecord(standing)} THEN 1 ELSE 2 END, suggestion.id
+    LIMIT ?)
+`).run(scanId, most)
+
 const withdraw = (db, itemId, kind) =>
   db.prepare("DELETE FROM suggestion WHERE item_id = ? AND kind = ? AND status = 'open'").run(itemId, kind).changes > 0
 
@@ -100,4 +130,4 @@ const carry = (db, fromScanId, toScanId) => db.prepare(`
   WHERE here.scan_id = ? ORDER BY suggestion.id
 `).run(toScanId, fromScanId)
 
-module.exports = { get, openFor, aboutCopies, countAll, countUndecided, dismissedOf, put, settle, withdraw, itemMoved, carry }
+module.exports = { get, openFor, tallies, aboutCopies, countAll, countUndecided, dismissedOf, put, settle, forgetDismissed, makeRoom, withdraw, itemMoved, carry }

@@ -243,7 +243,7 @@ test('hidden: it is films and television, or the words beside the switch are wro
 })
 
 test('hidden: an agent is told nothing of a library it may not have, whatever way it asks', async t => {
-  const { dir, access, operations, films, shows, books, events } = await app(t)
+  const { dir, db, access, operations, films, shows, books, events } = await app(t)
   await access.set(true)
   const one = await agent(t, dir)
 
@@ -268,6 +268,10 @@ test('hidden: an agent is told nothing of a library it may not have, whatever wa
     ['explain_item', { item }],
     ['preview_correction', { item, fields: { title: 'x' } }],
     ['preview_correction', { item, provider_id: '1' }],
+    ['find_items', { library_id: id, suggested: 'dismissed' }],
+    ...['approve', 'keep_copy', 'rematch'].flatMap(kind => [['suggest', { item, kind, reason: 'x' }], ['withdraw_suggestion', { item, kind }]]),
+    ['suggest', { item, kind: 'rematch', reason: 'x', fields: { title: 'x' } }],
+    ['suggest', { item, kind: 'rematch', reason: 'x', provider_id: '1' }],
   ]
   const { result: { tools } } = await one.request('tools/list')
   const asked = new Set(['list_libraries', ...calls(nobody).map(([name]) => name)])
@@ -275,6 +279,13 @@ test('hidden: an agent is told nothing of a library it may not have, whatever wa
 
   const scans = () => [films, shows].map(({ id }) => operations.getScan(id))
   const before = scans()
+  // Something is suggested of each, by whoever could, and stays as it is.
+  for (const { id } of [films, shows]) {
+    const { scanId } = operations.getScan(id)
+    operations.suggest({ scanId, itemPath: operations.getPage(scanId, { filter: 'all' }).items[0].path, kind: 'rematch', reason: 'SECRETREASON', fields: { title: 'SECRETTITLE' } })
+  }
+  const suggested = () => db.prepare('SELECT * FROM suggestion ORDER BY id').all().map(row => ({ ...row }))
+  const theirSuggestions = suggested()
   for (const hidden of [films, shows]) {
     const theirs = calls(named(hidden))
     for (const [n, [name, args]] of calls(nobody).entries()) {
@@ -284,6 +295,8 @@ test('hidden: an agent is told nothing of a library it may not have, whatever wa
     }
   }
   assert.deepEqual(scans(), before)
+  assert.equal(theirSuggestions.length, 2)
+  assert.deepEqual(suggested(), theirSuggestions)
 
   // While the owner scans one, and afterwards.
   const heard = []
@@ -300,8 +313,10 @@ test('hidden: an agent is told nothing of a library it may not have, whatever wa
 
   assert.doesNotMatch(one.lines.join('\n'), /SECRET/)
   // Nor a field that only one of those types has, or a kind that is said to be here.
-  const fields = Object.keys(tools.find(tool => tool.name === 'preview_correction').inputSchema.properties.fields.properties)
-  assert.ok(fields.includes('asin') && !fields.some(field => /imdb|show|season|episode/i.test(field)), String(fields))
+  for (const name of ['preview_correction', 'suggest']) {
+    const fields = Object.keys(tools.find(tool => tool.name === name).inputSchema.properties.fields.properties)
+    assert.ok(fields.includes('asin') && !fields.some(field => /imdb|show|season|episode/i.test(field)), String(fields))
+  }
   assert.match(one.opened.instructions, /The kinds you can work on here are: Audiobooks, Music\. /)
   assert.match(one.opened.instructions, /other kinds\. They are never shown to an agent/)
 })
@@ -314,9 +329,9 @@ test('hidden: each operation keeps to itself what it is asked of such a library'
   const [item] = operations.getPage(scanId, { filter: 'all' }).items
   const ways = ({ id, scan, row, itemPath }) => ({
     getMediaType: [id], getScan: [id], scanState: [id], getFilters: [id], scanLibrary: [id], scanFolder: [id, item.path],
-    searchMetadata: [{ libraryId: id, title: 'x' }], fetchMetadataById: [{ libraryId: id, id: '1' }],
+    searchMetadata: [{ libraryId: id, title: 'x' }], fetchMetadataById: [{ libraryId: id, id: '1' }], heldRecord: [{ libraryId: id, id: '1' }],
     getItem: [scan, row], getCounts: [scan], getTallies: [scan], getPage: [scan, {}], getDuplicates: [scan],
-    previewProposal: [{ scanId: scan, itemPath, overrides: {} }],
+    previewCorrection: [{ scanId: scan, itemPath, fields: { title: 'x' } }],
     suggest: [{ scanId: scan, itemPath, kind: 'approve', reason: 'x' }], withdraw: [{ scanId: scan, itemPath, kind: 'approve' }],
   })
   const outcome = (name, args) => { try { return seen.operations[name](...args) } catch (err) { return err.message } }

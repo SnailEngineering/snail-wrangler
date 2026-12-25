@@ -22,9 +22,11 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu
 const QUERY = /(\bhttps?:\/\/[^\s?#'"]*)(?:[?#][^\s'"]*)?/gi
 const KEY = /(api_?key=)[^\s&'"]+/gi
 
-function clean(value) {
-  return cut(String(value).replace(BREAKS, ' ').replace(UNSEEN, '').replace(QUERY, '$1').replace(KEY, '$1…'), MAX_TEXT)
+function cleaned(value, most) {
+  return cut(String(value).replace(BREAKS, ' ').replace(UNSEEN, '').replace(QUERY, '$1').replace(KEY, '$1…'), most)
 }
+
+const clean = value => cleaned(value, MAX_TEXT)
 
 // By character, so that a cut never leaves half of one.
 function cut(text, most) {
@@ -37,8 +39,9 @@ function cut(text, most) {
 function createShape(roots = []) {
   const longestFirst = roots.filter(root => root?.length > 1).sort((a, b) => b.length - a.length)
 
-  const text = value =>
-    (value == null ? null : clean(longestFirst.reduce((s, root) => s.replaceAll(root, '<library>'), String(value))))
+  // `most` where it may be longer than the rest.
+  const text = (value, most = MAX_TEXT) =>
+    (value == null ? null : cleaned(longestFirst.reduce((s, root) => s.replaceAll(root, '<library>'), String(value)), most))
 
   // One value out of a metadata record, whose shape is the provider's.
   function value(v) {

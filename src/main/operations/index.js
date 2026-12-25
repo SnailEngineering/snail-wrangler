@@ -33,17 +33,18 @@ function createShared({ db, work, host, events }) {
   }
 }
 
-// One flat object of functions, called what the preload calls them. Six have no
+// One flat object of functions, called what the preload calls them. Eight have no
 // channel: `checkAllInterrupted` is asked once at startup, `scanState` is for
-// whoever cannot follow the events, and `getTallies`, `getItem`, `suggest` and
-// `withdraw` are for agents.
+// whoever cannot follow the events, and `getTallies`, `getItem`, `heldRecord`,
+// `previewCorrection`, `suggest` and `withdraw` are for agents.
 function createOperations({ db, work, host, events = createEvents() }) {
   const shared = createShared({ db, work, host, events })
-  const [items, edits] = [itemOperations(shared), editOperations(shared)]
+  const items = itemOperations(shared)
+  const { correctionFor, ...edits } = editOperations(shared)
   return {
     ...libraryOperations(shared), ...items, ...edits, ...scanOperations(shared), ...moveOperations(shared),
     // Accepting one is an approval, an edit or a choice of copy like any other.
-    ...suggestionOperations({ ...shared, ...items, ...edits }),
+    ...suggestionOperations({ ...shared, ...items, ...edits, correctionFor }),
   }
 }
 

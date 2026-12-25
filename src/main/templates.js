@@ -99,16 +99,24 @@ function formatValue(raw, { pad, fallback }) {
 // The path segments an item would live at, relative to the library root. The
 // caller joins them, so the engine never has to know what a separator is on
 // this platform.
-function render(pattern, values = {}, { tokens = [] } = {}) {
+//
+// `opensWithEmpty` is for an item without the number its name should begin with. What
+// would have kept that apart from the rest of the name is then left out of it, inside the
+// braces or not, rather than being what the name begins with.
+const APART = /^[\s\-\u2010-\u2015_.,:]+/
+function render(pattern, values = {}, { tokens = [], opensWithEmpty = false } = {}) {
   const declared = new Map(tokens.map(t => [t.id, t]))
   const out = []
 
-  for (const nodes of parse(pattern)) {
+  const parsed = parse(pattern)
+  for (const nodes of parsed) {
     let text = ''
     let drop = false
+    let emptied = false
+    const opens = said => (opensWithEmpty && emptied && !text && nodes === parsed.at(-1) ? said.replace(APART, '') : said)
 
     for (const node of nodes) {
-      if (node.literal !== undefined) { text += node.literal; continue }
+      if (node.literal !== undefined) { text += opens(node.literal); continue }
       const value = formatValue(values[node.name], {
         pad: node.pad,
         fallback: declared.get(node.name)?.fallback,
@@ -118,9 +126,10 @@ function render(pattern, values = {}, { tokens = [] } = {}) {
       // standalone book out of an empty series folder.
       if (!value) {
         if (node.optional) drop = true
+        emptied = true
         continue
       }
-      text += node.prefix + value + node.suffix
+      text += opens(node.prefix) + value + node.suffix
     }
 
     if (drop) continue

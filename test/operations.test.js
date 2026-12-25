@@ -341,10 +341,10 @@ test('operations: Electron is asked for by three files, and no operation is one'
 
 // A misspelt name would register a handler that fails only once it is called.
 // Two are not the window's to call: one runs at startup, one is for agents.
-test('operations: every one the channels name exists, and only six are left without a channel', t => {
+test('operations: every one the channels name exists, and only eight are left without a channel', t => {
   const { operations } = setUp(t)
   const table = fs.readFileSync(path.join(__dirname, '../src/main/ipc.js'), 'utf8')
   const named = [...table.matchAll(/': operations\.(\w+)/g)].map(m => m[1])
-  assert.deepEqual([...named, 'checkAllInterrupted', 'scanState', 'getTallies', 'getItem', 'suggest', 'withdraw'].sort(), Object.keys(operations).sort())
+  assert.deepEqual([...named, 'checkAllInterrupted', 'scanState', 'getTallies', 'getItem', 'heldRecord', 'previewCorrection', 'suggest', 'withdraw'].sort(), Object.keys(operations).sort())
   assert.ok(Object.values(operations).every(operation => typeof operation === 'function'))
 })

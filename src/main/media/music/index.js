@@ -38,6 +38,7 @@ const albumFor = album => ({
   // Read where a scan that was stopped is taken up by one of another folder.
   ...(album.needed ? { needed: album.needed } : {}),
   ...(album.releaseId ? { releaseId: album.releaseId } : {}),
+  ...(album.guessed ? { guessed: true } : {}),
   ...(album.inDoubt ? { inDoubt: true } : {}),
 })
 
@@ -81,10 +82,11 @@ const music = {
   // `ofItem` is what a record found by its id says nothing about: it has a track
   // list, and which of them this file is stays as it was. `known` is where the scan
   // has a field for a track nothing was found for, and `orKnown` marks what is taken
-  // from there too when a record leaves it out, as it is in a scan.
+  // from there too when a record leaves it out, as it is in a scan. `guessed` says that
+  // what is there is nothing to file by.
   editFields: [
     { id: 'albumArtist', label: 'Album artist', required: true, known: 'album.albumArtist', orKnown: true },
-    { id: 'album', label: 'Album', required: true, known: 'album.album' },
+    { id: 'album', label: 'Album', required: true, known: 'album.album', guessed: 'album.guessed' },
     { id: 'year', label: 'Year', known: 'album.year', orKnown: true, placeholder: '(none)', pattern: '^\\d{4}$', patternHelp: 'Four digits, e.g. 1969' },
     { id: 'disc', label: 'Disc', ofItem: true, known: 'disc', placeholder: '(single disc)', pattern: '^\\d{1,2}$', patternHelp: 'A number, e.g. 2' },
     { id: 'track', label: 'Track', ofItem: true, known: 'track', pattern: '^\\d{1,3}$', patternHelp: 'A number, e.g. 1' },

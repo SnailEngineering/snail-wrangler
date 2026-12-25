@@ -443,11 +443,11 @@ test('work: a correction keeps as much of a title as a scan would', async t => {
   const h = await working(t)
   await h.scan()
   const { item } = await h.item('One')
-  const volume = title => ({ asin: 'B000000103', title, subtitle: 'Ann Keeper: The Rise and Fall', authors: [{ name: 'Bea Writer' }], seriesPrimary: { name: 'Lamplight : The Next Watch (abridged)' } })
+  const volume = title => ({ asin: `B00000010${title.at(-1)}`, title, subtitle: 'Ann Keeper: The Rise and Fall', authors: [{ name: 'Bea Writer' }], seriesPrimary: { name: 'Lamplight : The Next Watch (abridged)' } })
   for (const n of [1, 2]) {
     await online(() => withProvider(saying(volume(`LAMPLIGHT: THE HARBOUR WARS, VOLUME #${n}`)), async () => {
-      const { proposed_path: proposed } = await h.ask('preview_correction', { item, provider_id: 'B000000103' })
-      assert.equal(proposed, native(`Bea Writer/Lamplight - The Next Watch (abridged)/LAMPLIGHT - THE HARBOUR WARS, VOLUME #${n} [B000000103]`))
+      const { proposed_path: proposed } = await h.ask('preview_correction', { item, provider_id: `B00000010${n}` })
+      assert.equal(proposed, native(`Bea Writer/Lamplight - The Next Watch (abridged)/LAMPLIGHT - THE HARBOUR WARS, VOLUME #${n} [B00000010${n}]`))
     }))
   }
 })
@@ -464,7 +464,7 @@ test('work: a correction the drawer would not take is refused', async t => {
   await h.scan()
   const { item } = await h.item('One')
   for (const [args, why] of [
-    [{}, /either fields or provider_id/], [{ fields: { title: 'x' }, provider_id: 'B000000001' }, /either fields or provider_id/],
+    [{}, /Give fields, provider_id or both/], [{ fields: { asin: 'B000000002' }, provider_id: 'B000000001' }, /lookup failed: offline/],
     [{ fields: {} }, /fields/], [{ fields: { nonsense: 'x' } }, /additional properties/], [{ fields: { title: 7 } }, /title/],
     [{ fields: { albumArtist: 'x' } }, /no such field here\. There are: author, title/],
     [{ fields: { title: ' ' } }, /Title: Required/], [{ fields: { asin: 'nope' } }, /ASIN: Looks like/],

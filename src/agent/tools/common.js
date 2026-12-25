@@ -9,6 +9,12 @@ const LIST_ROOM = MAX_RESULT - 1024
 const LIBRARY_ID = { type: 'integer', minimum: 1, description: 'An id list_libraries gave.' }
 const ITEM = { type: 'string', maxLength: 60, description: 'A reference find_items gave.' }
 
+const KIND = { type: 'string', enum: ['approve', 'rematch', 'keep_copy'] }
+const SUGGESTION_STATES = ['open', 'waiting', 'ignored', 'outdated', 'done', 'dismissed']
+const STATES = 'state is one of: open (the owner has it to decide about), waiting (until the item is looked up), ignored (the item is), outdated (the item is no longer what it was about), done (the owner has done as much already), dismissed (the owner said no, and the same again is no use).'
+// As long as a reason may be, and the only text that is given at more than the usual length.
+const MOST_REASON = 500
+
 const closed = (properties = {}, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 
 function libraryIn(operations, id) {
@@ -50,4 +56,19 @@ function matchOf(metadata, { card, idField }, shape) {
 const fieldsOf = (metadata, editFields, shape) =>
   Object.fromEntries(editFields.map(field => [field.id, shape.value(valueAt(metadata, field.from ?? field.id))]))
 
-module.exports = { LOOKUPS, lookupsLeft, LIST_ROOM, LIBRARY_ID, ITEM, closed, libraryIn, shown, upTo, justOver, fixedBy, matchOf, fieldsOf }
+// One suggestion, as everything that names one gives it. `proposed_path` is where a rematch
+// would have the item go, and null for the other kinds or if it would stay where it is.
+// The words in it are those of whoever suggested it.
+function suggestionOf({ kind, state, fields, proposedRelativePath: to, reason, agent, createdAt }, item, shape) {
+  const stays = to?.normalize('NFC') === item.relativePath.normalize('NFC')
+  return {
+    kind, state,
+    fields: fields && Object.fromEntries(Object.entries(fields).map(([id, value]) => [id, shape.value(value)])),
+    proposed_path: stays ? null : shape.text(to),
+    reason: shape.text(reason, MOST_REASON),
+    agent: shape.text(agent),
+    suggested_at: createdAt,
+  }
+}
+
+module.exports = { KIND, SUGGESTION_STATES, STATES, MOST_REASON, suggestionOf, LOOKUPS, lookupsLeft, LIST_ROOM, LIBRARY_ID, ITEM, closed, libraryIn, shown, upTo, justOver, fixedBy, matchOf, fieldsOf }

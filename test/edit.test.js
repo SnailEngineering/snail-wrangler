@@ -1,6 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
+const path = require('node:path')
+const mediaTypes = require('../src/main/media')
 const { scanned, id3 } = require('./support/scanned')
 const { openDrawer, rescanned, native } = require('./support/drawer')
 const itemsRepo = require('../src/main/db/repo/items')
@@ -140,7 +142,7 @@ test('edit: a field that is cleared is cleared, and stays so', async t => {
     [...CASES.audiobooks, { author: '' }, { title: 'Uno' }, 'Unknown Author/Numbers/01 - One [B000000001]', 'Unknown Author/Numbers/01 - Uno [B000000001]'],
     [...CASES.tv, { title: '' }, { showName: 'Mine' }, 'Made Up/Season 01/Made Up - S01E02-E03.mkv', 'Mine/Season 01/Mine - S01E02-E03.mkv'],
     [...CASES.music, { disc: '' }, { year: '1990' }, 'Band/Record/02 - Second Song.mp3', 'Band/1990 - Record/02 - Second Song.mp3'],
-    [...CASES.music, { track: '' }, { track: '7' }, 'Band/Record/- Second Song.mp3', 'Band/Record/2-07 - Second Song.mp3'],
+    [...CASES.music, { track: '' }, { track: '7' }, 'Band/Record/Second Song.mp3', 'Band/Record/2-07 - Second Song.mp3'],
   ]
   for (const [make, rel, cleared, next, first, second] of cases) {
     const h = await make(t)
@@ -362,13 +364,13 @@ test('edit: what was sure stays so, and a record that was picked makes it so', a
 test('edit: a disc is not written without a track, whose number it would pass for', async t => {
   const h = await album(t)
   const cleared = openDrawer(h, SECOND).type({ track: '' })
-  assert.equal(cleared.preview(), native('Band/Record/- Second Song.mp3'))
+  assert.equal(cleared.preview(), native('Band/Record/Second Song.mp3'))
   assert.ok(cleared.apply().confidence < 0.9)
   assert.throws(() => openDrawer(h, SECOND).type({ track: '', title: '' }).preview(), /without a name/)
 
   const rel = 'Artist/Album/Some Song.mp3'
   const loose = await album(t, [rel], cache => { for (const artist of ['Artist', null]) cache.setBySearch('Album', artist, { metadata: null, notFound: true, matchScore: 0 }) })
-  assert.equal(openDrawer(loose, rel).type({ disc: '3' }).apply().proposedRelativePath, native('Artist/Album/- Some Song.mp3'))
+  assert.equal(openDrawer(loose, rel).type({ disc: '3' }).apply().proposedRelativePath, native('Artist/Album/Some Song.mp3'))
 })
 
 test('edit: how many discs there are comes with the record, for a track whose disc is known', async t => {
@@ -387,7 +389,7 @@ test('edit: a number that was cleared is not brought back by the next edit', asy
   const h = await album(t)
   openDrawer(h, SECOND).type({ track: '' }).apply()
   const next = openDrawer(h, SECOND).type({ year: '1990' }).apply()
-  assert.equal(next.proposedRelativePath, native('Band/1990 - Record/- Second Song.mp3'))
+  assert.equal(next.proposedRelativePath, native('Band/1990 - Record/Second Song.mp3'))
   assert.equal(next.metadata.unnumbered, true)
   await rescanned(h)
   assert.equal(openDrawer(h, SECOND).type({ track: '2' }).apply().metadata.unnumbered, undefined)
@@ -486,4 +488,33 @@ test('edit: a series is cleared, and its number goes with it', async t => {
   assert.equal(proposedRelativePath, native('Ann Author/One [B000000001]'))
   // A number that is typed still needs one.
   assert.deepEqual(Object.keys(openDrawer(h, ONE).type({ seriesPosition: '2' }).errors), ['seriesName'])
+})
+
+// --- music with nothing to go by ----------------------------------------------------
+
+test('edit: a track by itself in a folder is not filed under that as an album too', async t => {
+  const h = await scanned(t, 'music', [['loose/Oil.mp3', 'x'], ['loose set/CD1/Oil.mp3', 'x'], ['Band/Record/Oil.mp3', 'x'], ['Tagged/Oil.mp3', id3({ TALB: 'Said', TPE1: 'Tagged' })]], () => {})
+  const drawer = rel => openDrawer(h, rel)
+  for (const [rel, artist] of [['loose/Oil.mp3', 'loose'], ['loose set/CD1/Oil.mp3', 'loose set']]) {
+    assert.deepEqual([drawer(rel).values.albumArtist, drawer(rel).values.album, drawer(rel).values.title], [artist, '', 'Oil'], 'the form says it is not known')
+    assert.equal(drawer(rel).type({ title: 'Better' }).preview(), native(`${artist}/Unknown Album/Better.mp3`))
+    assert.equal(drawer(rel).type({ title: 'Better', album: 'Mine' }).preview(), native(`${artist}/Mine/Better.mp3`))
+  }
+  assert.equal(drawer('Band/Record/Oil.mp3').type({ title: 'Better' }).preview(), native('Band/Record/Better.mp3'))
+  assert.equal(drawer('Tagged/Oil.mp3').type({ title: 'Better' }).preview(), native('Tagged/Said/Better.mp3'))
+  assert.throws(() => drawer('loose/Oil.mp3').type({ title: '' , album: 'Mine' }).preview(), /without a name for one of its folders/)
+})
+
+test('edit: a track without a number begins with its title, in every layout', async t => {
+  const h = await scanned(t, 'music', [['Band/Record/02 - Oil.mp3', id3({ TPE1: 'Band', TALB: 'Record', TIT2: 'Oil', TRCK: '2' })]], () => {})
+  const { templates } = mediaTypes.get('music')
+  for (const layout of [...templates.map(one => one.id), '{albumArtist}/{album}/{track:02} - {title}', '{albumArtist}/{album}/{disc}-{track:02}. {title}', '{albumArtist}/{album}/{{track} – }{title}', '{albumArtist}/{album}/{track}_{title}']) {
+    h.operations.updateLibrary(h.library.id, { layout })
+    h.scanId = await h.scan()
+    const drawer = openDrawer(h, 'Band/Record/02 - Oil.mp3')
+    assert.equal(path.basename(drawer.type({ track: '' }).preview()), 'Oil.mp3', layout)
+    assert.equal(path.basename(openDrawer(h, 'Band/Record/02 - Oil.mp3').type({ track: '', title: '-ish Oil' }).preview()), '-ish Oil.mp3', layout)
+    // With one, it is what the layout says.
+    assert.match(path.basename(openDrawer(h, 'Band/Record/02 - Oil.mp3').type({ track: '3' }).preview()), /3.*Oil/, layout)
+  }
 })

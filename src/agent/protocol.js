@@ -86,11 +86,20 @@ function createTurns() {
   }
 }
 
+// What the client calls itself, which it may say anything for. Those since 2026-07-28 say
+// it with every request, and the others once.
+const CLIENT = 'io.modelcontextprotocol/clientInfo'
+function nameOf(server, context) {
+  const { title, name } = context?.mcpReq?.envelope?.[CLIENT] ?? server.server.getClientVersion() ?? {}
+  return [title, name].find(said => typeof said === 'string' && said.trim())?.slice(0, 200) ?? null
+}
+
 // Speaks MCP over a pair of streams, to clients of either kind: those that open
 // with `initialize`, and those since 2026-07-28 that do not.
 //
 // `tools` are `{ name, title, description, inputSchema, annotations, call }`,
-// with a plain JSON Schema. `onClose` is told once, whichever end closed it.
+// with a plain JSON Schema. `call` gets the arguments and `{ agent }`, what the client calls
+// itself. `onClose` is told once, whichever end closed it.
 function serve({ info, instructions, tools, input, output, onClose = () => {} }) {
   const { McpServer, fromJsonSchema } = require('@modelcontextprotocol/server')
   const { serveStdio, StdioServerTransport } = require('@modelcontextprotocol/server/stdio')
@@ -103,7 +112,8 @@ function serve({ info, instructions, tools, input, output, onClose = () => {} })
   function connection() {
     const server = new McpServer(info, { instructions, capabilities: { tools: { listChanged: false } } })
     for (const { name, title, description, inputSchema, annotations, call } of tools) {
-      server.registerTool(name, { title, description, inputSchema: fromJsonSchema(inputSchema), annotations }, args => turns.take(() => call(args)))
+      server.registerTool(name, { title, description, inputSchema: fromJsonSchema(inputSchema), annotations }, (args, context) =>
+        turns.take(() => call(args, { agent: nameOf(server, context) })))
     }
     return server
   }

@@ -2,9 +2,10 @@ const { APART } = require('../../main/executor')
 const { clean, cut, fitting, sizeOf, MAX_TEXT } = require('../shape')
 const { REFERENCE, resolveItem, referenceTo } = require('../refs')
 const { stoodDown } = require('../../shared/duplicates.mjs')
-const { LIST_ROOM, LIBRARY_ID, ITEM, closed, libraryIn } = require('./common')
+const { LIST_ROOM, LIBRARY_ID, ITEM, KIND, closed, libraryIn } = require('./common')
 
-// What a sandbox has besides: a library to look at, and moving what is in it. These
+// What a sandbox has besides: a library to look at, moving what is in it, and
+// deciding about what was suggested. These
 // tools are only ever handed over with what `createSandboxMoves` made.
 
 const MOST_MOVES = 200
@@ -199,7 +200,26 @@ function sandboxTools(operations, sandboxMoves) {
     },
   }
 
-  return [createLibrary, moveItems, undoBatch]
+  const decideSuggestion = {
+    name: 'decide_suggestion',
+    title: 'Accept or dismiss a suggestion',
+    description: 'Do what the owner would do with the open suggestion of a kind on an item. Accepting an approve approves the item, a rematch corrects its match and approves nothing, and a keep_copy has the other copies stand down. Nothing is moved by it: move_items does that, and needs no approval. Dismissed, the same suggestion stays so when it is made again. approved and proposed_path are how the item is afterwards. An approval lasts until the item is moved or this server stops.',
+    inputSchema: closed({ item: ITEM, kind: KIND, decision: { type: 'string', enum: ['accept', 'dismiss'] } }, ['item', 'kind', 'decision']),
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    run({ item: reference, kind, decision }, shape) {
+      const { scan, item } = resolveItem(operations, reference)
+      const found = item.suggestions.find(one => one.kind === kind && one.state !== 'dismissed')
+      if (!found) throw new Error('There is no open suggestion of that kind on this item. explain_item shows what there is.')
+      sandboxMoves.decide(scan.libraryId, found.id, decision === 'accept')
+      const now = operations.getItem(scan.scanId, item.id).item
+      return {
+        item: referenceTo(scan, now), path: shape.text(now.relativePath), kind, decision,
+        approved: now.approved, proposed_path: now.changed ? shape.text(now.proposedRelativePath) : null,
+      }
+    },
+  }
+
+  return [createLibrary, moveItems, undoBatch, decideSuggestion]
 }
 
 module.exports = { sandboxTools }

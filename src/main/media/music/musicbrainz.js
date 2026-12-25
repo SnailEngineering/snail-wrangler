@@ -738,7 +738,8 @@ function howSure(item, metadata, matchScore) {
 
 function buildProposal(item, metadata, libraryRoot, options = {}) {
   const pattern = options.pattern || DEFAULT_PATTERN
-  const segments = render(pattern, layoutValues(metadata, item, options), { tokens: TOKENS })
+  const values = layoutValues(metadata, item, options)
+  const segments = render(pattern, values, { tokens: TOKENS, opensWithEmpty: values.track == null })
 
   // The last segment is the track's name; the file keeps its own extension.
   if (segments.length > 0) {

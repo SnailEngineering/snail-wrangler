@@ -17,14 +17,16 @@ export function fieldsFrom(metadata, editFields) {
 
 // What an edit field holds for an item as things are. Its metadata has the last
 // word, and an empty value there is an answer: an edition somebody cleared stays
-// cleared. Only what it does not mention at all is `known` from the scan. What the
+// cleared. Only what it does not mention at all is `known` from the scan, unless that
+// says it only `guessed`. What the
 // item has kept in spite of its record is `kept`.
 export function standing(item, field) {
   const kept = field.kept && valueAt(item.metadata, field.kept)
   if (kept) return kept
   const path = field.from ?? field.id
   const said = item.metadata?.[path.split('.')[0]] !== undefined
-  return said ? valueAt(item.metadata, path) : valueAt(item, field.known)
+  if (said) return valueAt(item.metadata, path)
+  return field.guessed && valueAt(item, field.guessed) ? null : valueAt(item, field.known)
 }
 
 // What the item's record says of a field that the item keeps a value of its own for, or

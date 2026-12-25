@@ -804,7 +804,8 @@ test('sandbox: the app cannot reach it, nor confine itself', () => {
   // What lets agents in, and what answers them. `agent-reach.test.js` holds those to theirs.
   assert.deepEqual(app.filter(file => file.startsWith('agent/')).sort(), [
     'agent/endpoint.js', 'agent/genuine.js', 'agent/limits.js', 'agent/listener.js', 'agent/progress.js', 'agent/protocol.js',
-    'agent/refs.js', 'agent/server.js', 'agent/shape.js', 'agent/tools/common.js', 'agent/tools/look.js', 'agent/tools/work.js',
+    'agent/refs.js', 'agent/server.js', 'agent/shape.js', 'agent/tools/common.js', 'agent/tools/correct.js', 'agent/tools/look.js',
+    'agent/tools/suggest.js', 'agent/tools/work.js',
   ])
   assert.ok(reach(path.join(src, 'agent/sandbox-moves.js')).includes('agent/sandbox.js'), 'it would be seen if it were there')
 

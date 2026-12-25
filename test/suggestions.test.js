@@ -439,25 +439,64 @@ test('bulk: what an agent put on its tab is not approved together, and can be cl
   operations.approveItem(h.scanId, h.at(rel('Three')), true)
   h.suggest('Three', { kind: 'rematch', fields: { title: 'Trois' } })
   assert.equal(h.actions('agent').selected, 1)
-  assert.equal(operations.approveMatching(h.scanId, { filter: 'agent', mode: 'clear', expected: 1 }), 1)
+  assert.equal(operations.approveMatching(h.scanId, { filter: 'agent', mode: 'clear', expected: h.actions('agent').sets.clear }), 1)
 })
 
-test('bulk: a button that would now take another number than it said takes none', async t => {
+test('bulk: a button that would now take other items than it said takes none', async t => {
   const h = await shelf(t)
   const { operations } = h
   h.suggest('One', { kind: 'rematch', fields: { title: 'Eins' } })
   const said = h.actions()
   const click = (mode, expected) => operations.approveMatching(h.scanId, { filter: 'all', mode, expected })
+  const refused = (mode, expected) => {
+    const before = h.rows()
+    assert.throws(() => click(mode, expected), /^Error: Nothing was changed\. .* no longer the ones/, mode)
+    assert.deepEqual(h.rows(), before)
+  }
+  // One more than there were.
   operations.withdraw({ scanId: h.scanId, itemPath: h.at(rel('One')), kind: 'rematch' })
-  const before = h.rows()
-  assert.throws(() => click('safe', said.unselectedSafe), new RegExp(`^Error: Nothing was changed\\. .* ${said.unselectedSafe + 1}, and not the ${said.unselectedSafe} `))
-  assert.throws(() => click('fixable', said.unselected), /Nothing was changed/)
-  assert.throws(() => click('clear', 1), /Nothing was changed/)
-  assert.deepEqual(h.rows(), before)
+  refused('safe', said.sets.safe)
+  refused('fixable', said.sets.fixable)
+  // As many as there were, and one of them another.
+  h.suggest('Two', { kind: 'rematch', fields: { title: 'Deux' } })
   const now = h.actions()
-  assert.equal(click('safe', now.unselectedSafe), said.unselectedSafe + 1)
-  assert.equal(click('clear', now.unselectedSafe), now.unselectedSafe)
+  assert.deepEqual([now.unselectedSafe, now.unselected], [said.unselectedSafe, said.unselected], 'the case this is about')
+  refused('safe', said.sets.safe)
+  refused('fixable', said.sets.fixable)
+  // Nor is a number, or another button's, one of these.
+  for (const other of [now.unselectedSafe, String(now.unselectedSafe), now.sets.clear, '', true, {}]) refused('safe', other)
+  assert.equal(click('safe', now.sets.safe), now.unselectedSafe)
+  assert.equal(h.item(rel('Two')).approved, false)
+
+  const approved = h.actions()
+  assert.equal(approved.selected, now.unselectedSafe)
+  operations.approveItem(h.scanId, h.at(rel('One')), false)
+  operations.approveItem(h.scanId, h.at(rel('Two')), true)
+  assert.equal(h.actions().selected, approved.selected)
+  refused('clear', approved.sets.clear)
+  assert.equal(click('clear', h.actions().sets.clear), approved.selected)
   assert.equal(operations.approveMatching(h.scanId, { filter: 'all', mode: 'fixable' }), now.unselected, 'one that said nothing')
+})
+
+test('bulk: what a button said is of its tab, its search and its scan', async t => {
+  const h = await shelf(t)
+  const { operations } = h
+  const exclude = [spareOf(h.group()).path]
+  for (const view of [{ filter: 'all' }, { filter: 'issues', query: 'o' }, { filter: 'all', query: 'four' }, { filter: 'all', query: 'four', exclude }, { filter: 'all', query: 'nothing at all' }]) {
+    const said = operations.getActionCounts(h.scanId, view)
+    for (const [mode, n] of [['safe', said.unselectedSafe], ['clear', said.unselectedSafe], ['fixable', said.unselected], ['clear', said.unselected]]) {
+      const { sets } = operations.getActionCounts(h.scanId, view)
+      assert.equal(operations.approveMatching(h.scanId, { ...view, mode, expected: sets[mode] }), n, JSON.stringify([view, mode]))
+    }
+  }
+  // Discarded, a scan leaves its id and its items' to the next.
+  const said = h.actions()
+  const ids = h.items().map(item => item.id)
+  operations.clearScan(h.library.id)
+  await new Promise(resolve => setTimeout(resolve, 5))
+  const again = await h.scan()
+  assert.deepEqual([again, h.items().map(item => item.id)], [h.scanId, ids], 'the case this is about')
+  assert.throws(() => operations.approveMatching(h.scanId, { filter: 'all', mode: 'safe', expected: said.sets.safe }), /Nothing was changed/)
 })
 
 // --- what an agent chose -------------------------------------------------------------
@@ -710,4 +749,87 @@ test('suggest: asked for nothing, it says so in words', async t => {
       assert.throws(() => seen[name](nothing), /no such scan/, `${name} ${nothing}`)
     }
   }
+})
+
+// --- what is remembered of it -------------------------------------------------------
+
+test('dismissed: one that differs in case, or in marks at its ends, stays so', async t => {
+  const h = await shelf(t)
+  h.operations.dismissSuggestion(h.scanId, h.suggest('One', { kind: 'rematch', fields: { title: 'Eins: Zwei' } }).id)
+  for (const title of ['eins: zwei', '"Eins: Zwei"', 'EINS: ZWEI!', '(Eins: Zwei) -']) assert.equal(h.suggest('One', { kind: 'rematch', fields: { title } }).status, 'dismissed', title)
+  for (const title of ['Eins Zwei', 'Eins: Drei', 'Eins: Zwei 2']) assert.equal(h.suggest('One', { kind: 'rematch', fields: { title } }).status, 'open', title)
+  // A mark that is part of the letter is not at the end of it, and what is only marks is itself.
+  h.operations.dismissSuggestion(h.scanId, h.suggest('Two', { kind: 'rematch', fields: { title: 'की' } }).id)
+  assert.equal(h.suggest('Two', { kind: 'rematch', fields: { title: 'क' } }).status, 'open')
+  h.operations.dismissSuggestion(h.scanId, h.suggest('Three', { kind: 'rematch', fields: { title: '!!!' } }).id)
+  assert.equal(h.suggest('Three', { kind: 'rematch', fields: { title: '???' } }).status, 'open')
+})
+
+test('dismissed: twenty of an item and kind are remembered, the newest', async t => {
+  const h = await shelf(t)
+  const title = n => ({ kind: 'rematch', fields: { title: `Number ${n}` } })
+  h.operations.dismissSuggestion(h.scanId, h.suggest('One').id)
+  h.operations.dismissSuggestion(h.scanId, h.suggest('Two', title(1)).id)
+  for (let n = 1; n <= 23; n++) h.operations.dismissSuggestion(h.scanId, h.suggest('One', title(n)).id)
+  assert.equal(h.all().length, 22)
+  h.scanId = await h.scan()
+  assert.equal(h.suggest('One', title(4)).status, 'dismissed')
+  assert.equal(h.suggest('One', title(3)).status, 'open')
+  assert.deepEqual([h.suggest('One').status, h.suggest('Two', title(1)).status], ['dismissed', 'dismissed'], 'another kind, and another item, have their own')
+})
+
+test('limits: what is over and done with makes room, and what still counts goes last', async t => {
+  const h = await shelf(t)
+  const idOf = title => h.db.prepare('SELECT id FROM item WHERE scan_id = ? AND rel_path = ?').get(h.scanId, native(rel(title))).id
+  const put = (title, n, status = 'dismissed') => {
+    const id = suggestionsRepo.put(h.db, idOf(title), { kind: 'rematch', payload: { fields: { title: `${n}` } }, result: 'x', reason: 'r' })
+    suggestionsRepo.settle(h.db, id, status)
+    return id
+  }
+  const [still, unfit, accepted] = transaction(h.db, () => {
+    const still = [put('One', 0), put('One', 1)]
+    const unfit = put('Two', 0)
+    h.db.prepare("UPDATE suggestion SET basis = 'elsewhere' WHERE id = ?").run(unfit)
+    for (let n = 2; n < 1998; n++) put('One', n)
+    return [still, unfit, put('Four', 0, 'accepted')]
+  })
+  const has = id => h.all().some(row => row.id === id)
+  assert.equal(h.all().length, 2000)
+  for (const [title, gone] of [['Three', accepted], ['Five', unfit], ['Two', still[0]], ['One', still[1]]]) {
+    assert.equal(has(gone), true)
+    assert.equal(h.suggest(title).status, 'open')
+    assert.deepEqual([has(gone), h.all().length], [false, 2000], title)
+  }
+})
+
+test('limits: where all there is is still open, there is no room to be made', async t => {
+  const h = await shelf(t)
+  const insert = h.db.prepare("INSERT INTO item (library_id, scan_id, kind, rel_path, name, depth, pending, proposed_rel_path) VALUES (?, ?, 'folder', ?, ?, 1, 0, 'x')")
+  transaction(h.db, () => {
+    for (let n = 0; n < 2000; n++) {
+      const id = suggestionsRepo.put(h.db, Number(insert.run(h.library.id, h.scanId, `X/${n}`, `${n}`).lastInsertRowid), { kind: 'approve', payload: {}, reason: 'r' })
+      h.db.prepare("UPDATE suggestion SET basis = 'elsewhere' WHERE id = ?").run(id)
+    }
+  })
+  const before = h.all()
+  assert.throws(() => h.suggest('One'), /Too many suggestions are kept/)
+  assert.deepEqual(h.all(), before)
+})
+
+// --- the bulk buttons ---------------------------------------------------------------
+
+test('bulk: what a button is counted from is what it takes, of a type that holds some back from safe', async t => {
+  const music = mediaTypes.get('music')
+  const { notSafe } = music
+  assert.ok(notSafe)
+  t.after(() => { music.notSafe = notSafe })
+  const track = (n, title) => [`Band/Record/${n} ${title}.mp3`, id3({ TPE1: 'Band', TALB: 'Record', TIT2: title, TRCK: String(n) })]
+  const h = await scanned(t, 'music', [track(1, 'First'), track(2, 'Second')], () => {})
+  const held = h.items()[0]
+  music.notSafe = `item.id = ${held.id}`
+  const { sets, unselectedSafe, unselected } = h.operations.getActionCounts(h.scanId, { filter: 'all' })
+  assert.deepEqual([unselectedSafe, unselected], [1, 2])
+  assert.notEqual(sets.safe, sets.fixable)
+  assert.equal(h.operations.approveMatching(h.scanId, { filter: 'all', mode: 'safe', expected: sets.safe }), 1)
+  assert.deepEqual(h.items().map(item => item.approved), [false, true])
 })

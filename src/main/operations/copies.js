@@ -77,9 +77,11 @@ function createCopies({ db, libraryOfScan }) {
     .update(group.items.map(copy => copy.relativePath.normalize('NFC').toLowerCase()).sort().join('\0')).digest('hex').slice(0, 16)
 
   // What the copies there are now make of the open suggestions, by id: the ones that have
-  // `lapsed`, and those that are `done` already.
-  function standingOf(scanId) {
-    const about = suggestionsRepo.aboutCopies(db, scanId)
+  // `lapsed`, and those that are `done` already. The dismissed ones that are of other
+  // copies have lapsed too, which only agents ask about: it takes grouping the whole scan,
+  // and there may be one for good.
+  function standingOf(scanId, asked) {
+    const about = suggestionsRepo.aboutCopies(db, scanId, asked)
     const [lapsed, done] = [[], []]
     if (about.length === 0) return { lapsed, done }
     const { rootPath } = libraryOfScan(scanId)

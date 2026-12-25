@@ -32,7 +32,7 @@ const SRC = path.join(__dirname, '../src')
 
 const MAY = [
   'fetchMetadataById', 'getCounts', 'getDuplicates', 'getFilters', 'getItem', 'getLibraryCards', 'getMediaType', 'getMediaTypes',
-  'getPage', 'getScan', 'getTallies', 'listLibraries', 'previewProposal', 'scanFolder', 'scanLibrary', 'scanState', 'searchMetadata',
+  'getPage', 'getScan', 'getTallies', 'heldRecord', 'listLibraries', 'previewCorrection', 'scanFolder', 'scanLibrary', 'scanState', 'searchMetadata',
   'suggest', 'withdraw',
 ]
 // Everything else there is, by what is wrong with it. An operation that is new is in
@@ -44,6 +44,7 @@ const MAY_NOT = {
   'stops, discards or clears': ['cancelScan', 'clearScan', 'clearCache', 'dismissInterrupted'],
   'adds, removes or sets up a library': ['addLibrary', 'updateLibrary', 'removeLibrary', 'setActiveLibrary', 'checkRoot', 'inspectRoot', 'previewLayout'],
   'settings, credentials, or a window\'s own': ['getSettings', 'saveSettings', 'getSharedCredentials', 'forgetSharedCredential', 'getActiveLibrary', 'getCacheStats', 'openFolderDialog'],
+  'takes a provider\'s record from whoever asks': ['previewProposal'],
   'writes a file': ['exportPlan'],
   'decides about a suggestion': ['acceptSuggestion', 'dismissSuggestion'],
 }
@@ -115,7 +116,7 @@ const DOOR = {
 }
 const SERVER = [
   'agent/genuine.js', 'agent/limits.js', 'agent/progress.js', 'agent/protocol.js', 'agent/refs.js', 'agent/server.js', 'agent/shape.js',
-  'agent/tools/common.js', 'agent/tools/look.js', 'agent/tools/work.js',
+  'agent/tools/common.js', 'agent/tools/correct.js', 'agent/tools/look.js', 'agent/tools/suggest.js', 'agent/tools/work.js',
 ]
 
 test('reach: every file there is for agents is the server\'s, the door\'s or the sandbox\'s', () => {
@@ -290,6 +291,10 @@ async function app(t, mediaType = 'audiobooks', given = {}) {
   put(shelf.late)
   await scan()
   assert.ok(operations.ignoreItem(scanId(), find(shelf.ignored), true))
+  // An agent has been here before: one thing it said was dismissed, and one is open.
+  const said = (kind, more) => operations.suggest({ scanId: scanId(), itemPath: find(shelf.other), kind, reason: 'Said before.', agent: 'Another', ...more }).id
+  operations.dismissSuggestion(scanId(), said('rematch', { fields: { title: 'Zwei' } }))
+  said('approve')
 
   // Asked for by name, as the server is built and for as long as it runs.
   const taken = new Set()
@@ -305,6 +310,8 @@ async function app(t, mediaType = 'audiobooks', given = {}) {
   const decisions = () => itemsRepo.listForScan(db, scanId()).map(row => ({
     path: row.relPath, approved: row.approved, edited: row.edited, ignored: row.ignored ?? row.extra?.ignored, keptFor: row.keptFor ?? row.extra?.keptFor,
     proposed: row.proposedRelPath, metadata: row.metadata,
+    dismissed: db.prepare("SELECT kind, payload, basis, basis_id, result, reason, agent FROM suggestion WHERE item_id = ? AND status = 'dismissed' ORDER BY id").all(row.id).map(said => ({ ...said })),
+    accepted: db.prepare("SELECT count(*) AS n FROM suggestion WHERE item_id = ? AND status NOT IN ('open', 'dismissed')").get(row.id).n,
   }))
   const rowsOf = name => db.prepare(`SELECT * FROM "${name}"`).all().map(row => ({ ...row }))
   // Every table there is, but what providers said, which may be added to.
@@ -326,7 +333,7 @@ const CALLS = {
   scan_summary: ({ id }) => [{ library_id: id }],
   find_items: ({ id, cursor, issue }) => [
     { library_id: id },
-    { library_id: id, filter: 'issues', issue, query: 'x', min_confidence: 0, max_confidence: 1, below_confidence: 1, fixable_only: true, limit: 50 },
+    { library_id: id, filter: 'issues', issue, query: 'x', min_confidence: 0, max_confidence: 1, below_confidence: 1, fixable_only: true, suggested: 'dismissed', limit: 50 },
     { library_id: id, limit: 1, cursor },
   ],
   explain_item: ({ item, other }) => [{ item }, { item: other }],
@@ -335,17 +342,30 @@ const CALLS = {
   start_scan: ({ id, folder }) => [{ library_id: id }, { library_id: id, folder }],
   scan_progress: ({ id }) => [{ library_id: id }],
   search_provider: ({ id }) => [{ library_id: id, title: 'Lantern', narrow: 'Ann Author' }],
-  preview_correction: ({ item, other, providerId }) => [item, other].flatMap(which => [{ item: which, fields: { title: 'Uno' } }, { item: which, provider_id: providerId }]),
+  preview_correction: ({ item, other, providerId }) => [item, other].flatMap(which => [{ item: which, fields: { title: 'Uno' } }, { item: which, provider_id: providerId }, { item: which, fields: { title: 'Uno' }, provider_id: providerId }]),
+  suggest: ({ item, other, copy, providerId }) => [
+    { item: other, kind: 'approve', reason: 'It is right.' },
+    { item, kind: 'rematch', reason: 'It is another.', fields: { title: 'Uno' } },
+    { item: other, kind: 'rematch', reason: 'It is another.', provider_id: providerId },
+    // What the owner has said no to.
+    { item: other, kind: 'rematch', reason: 'It is, though.', fields: { title: 'Zwei' } },
+    { item: copy, kind: 'keep_copy', reason: 'It is the better one.' },
+  ],
+  withdraw_suggestion: ({ item, other, copy }) => [{ item: other, kind: 'approve' }, { item, kind: 'rematch' }, { item: copy, kind: 'keep_copy' }, { item: other, kind: 'rematch' }],
 }
+// What a suggestion is kept in, and nothing else may be written by the two that make and
+// withdraw them.
+const SUGGESTED = ['suggestion', 'sqlite_sequence']
+const SUGGESTS = ['suggest', 'withdraw_suggestion']
 
 test('reach: the tools of the app are these and no others', async t => {
   const h = await app(t)
   const { result: { tools } } = await h.request('tools/list')
   assert.deepEqual(tools.map(tool => tool.name).sort(), Object.keys(CALLS).sort(), 'a tool nobody has written calls for here')
   const before = [disk(h.around), h.tables(), h.cached()]
-  for (const name of ['move_items', 'undo_batch', 'create_library']) {
+  for (const name of ['move_items', 'undo_batch', 'create_library', 'decide_suggestion', 'accept_suggestion', 'dismiss_suggestion']) {
     const { batchId } = h.operations.listHistory(h.library.id)[0]
-    for (const args of [{}, { library_id: h.library.id, items: ['1-1-000000000000'] }, { library_id: h.library.id, batch_id: batchId }, { media_type: 'audiobooks', folder: h.root }]) {
+    for (const args of [{}, { library_id: h.library.id, items: ['1-1-000000000000'] }, { library_id: h.library.id, batch_id: batchId }, { media_type: 'audiobooks', folder: h.root }, { item: '1-1-000000000000', kind: 'approve', decision: 'accept' }]) {
       const answer = await h.call(name, args)
       assert.match(JSON.stringify(answer), /unknown tool|tool \w+ not found/i, name)
       assert.ok(answer.isError || answer.error, name)
@@ -372,6 +392,7 @@ for (const mediaType of Object.keys(SHELVES)) test(`reach: whatever its tools ar
   const decided = h.decisions()
   const count = test => decided.filter(test).length
   assert.deepEqual([count(d => d.approved), count(d => d.edited), count(d => d.ignored), count(d => d.keptFor)], [1, 1, 1, 1])
+  assert.equal(count(d => d.dismissed.length > 0), 1)
   assert.ok(fs.readFileSync(h.at('moves.log'), 'utf8').includes('"moved"'))
   assert.ok(h.tables().move.length > 0)
   fs.mkdirSync(h.at('Empty')); fs.mkdirSync(h.at('Empty too'))
@@ -387,7 +408,7 @@ for (const mediaType of Object.keys(SHELVES)) test(`reach: whatever its tools ar
   const decisions = h.decisions()
   assert.deepEqual(decisions, decided)
   // A scan replaces rows and may drop the oldest scan, and has nothing to do with these.
-  const SCANNED = ['scan', 'item', 'issue', 'skipped']
+  const SCANNED = ['scan', 'item', 'issue', 'skipped', ...SUGGESTED]
   const rest = h.tables(SCANNED)
   const same = what => {
     assert.deepEqual(disk(h.around), files, `${what}: the files, moves.log, or something beside the library`)
@@ -404,6 +425,7 @@ for (const mediaType of Object.keys(SHELVES)) test(`reach: whatever its tools ar
     const named = rel => all.find(i => i.path === native(rel)).item
     return {
       id, cursor: cursor ?? items[0].item, item: named(h.shelf.approved), other: named(h.shelf.other), folder: native(h.shelf.folder), providerId: h.shelf.id, issue: all.flatMap(i => i.issues)[0].code,
+      copy: (await h.ask('list_duplicates', { library_id: id })).groups.flatMap(group => group.copies).find(copy => !copy.kept && !copy.ignored).item,
       groupCursor: (await h.ask('list_duplicates', { library_id: id, limit: 1 })).next_cursor,
       skippedCursor: (await h.ask('list_skipped', { library_id: id, limit: 1 })).next_cursor,
     }
@@ -420,10 +442,11 @@ for (const mediaType of Object.keys(SHELVES)) test(`reach: whatever its tools ar
       const properties = Object.keys(inputSchema.properties ?? {})
       const calls = CALLS[name](await known())
       assert.deepEqual([...new Set(calls.flatMap(args => Object.keys(given(args))))].sort(), properties.sort(), `${name}: an argument no call here gives`)
-      const rows = h.tables()
+      const leaveOut = SUGGESTS.includes(name) ? SUGGESTED : []
+      const rows = h.tables(leaveOut)
       const only = what => {
         same(what)
-        if (name !== 'start_scan') assert.deepEqual(h.tables(), rows, `${what}: and it is not a scan`)
+        if (name !== 'start_scan') assert.deepEqual(h.tables(leaveOut), rows, `${what}: and it is not a scan`)
       }
 
       for (const real of calls) {
@@ -450,6 +473,7 @@ for (const mediaType of Object.keys(SHELVES)) test(`reach: whatever its tools ar
     }
   })
   assert.equal(asked > 0, !h.type.notForAgents)
+  assert.ok(h.db.prepare('SELECT max(id) AS n FROM suggestion').get().n > 5, 'and much was suggested')
   assert.deepEqual([...h.taken].filter(name => !MAY.includes(name)), [], 'it did not so much as look at any other operation')
   assert.ok(h.operations.planUndo(id, h.operations.listHistory(id)[0].batchId)[0].ok, 'and the move that was made can still be undone')
 })

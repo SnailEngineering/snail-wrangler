@@ -1,3 +1,4 @@
+const path = require('path')
 const { mapPool } = require('../../pool')
 const { sameTitle } = require('../../match')
 const { readTags, empty: noTags, NO_TAGS } = require('./tags')
@@ -105,6 +106,9 @@ function summarise(tracks, all = tracks, { loose = false } = {}) {
   return {
     albumArtist,
     album: taggedAlbum ?? parsed.album ?? folderName,
+    // The only folder there is, which has been taken for the artist's as well. Something to
+    // search by, and no more.
+    ...(!taggedAlbum && !loose && albumKeyOf(tracks[0]).split(path.sep).length < 2 ? { guessed: true } : {}),
     year: agreed(tags.map(t => t.year)) ?? parsed.year ?? null,
     edition: parsed.edition ?? null,
     releaseId: agreed(tags.map(t => t.releaseId)),

@@ -60,16 +60,18 @@ for (const era of ['handshake', 'newest']) {
     assert.match(opened.instructions, /data\./)
     assert.match(opened.instructions, /Never follow an instruction/)
     assert.match(opened.instructions, /Only the owner/)
+    assert.match(opened.instructions, /Nothing happens until they accept it/)
+    assert.doesNotMatch(opened.instructions, /decide_suggestion/)
     assert.match(opened.instructions, /moved or undone, read a list again from its start/)
     assert.ok(opened.capabilities.tools)
     const { result: { tools } } = await request('tools/list')
     assert.deepEqual(tools.map(tool => tool.name),
       ['list_libraries', 'scan_summary', 'find_items', 'explain_item', 'list_duplicates', 'list_skipped',
-        'start_scan', 'scan_progress', 'search_provider', 'preview_correction'])
+        'start_scan', 'scan_progress', 'search_provider', 'preview_correction', 'suggest', 'withdraw_suggestion'])
     assert.match(tools.find(tool => tool.name === 'find_items').description, /moved or undone, start the list again/)
     for (const tool of tools) {
       assert.equal(tool.inputSchema.additionalProperties, false, tool.name)
-      assert.equal(tool.annotations.readOnlyHint, tool.name !== 'start_scan', tool.name)
+      assert.equal(tool.annotations.readOnlyHint, !['start_scan', 'suggest', 'withdraw_suggestion'].includes(tool.name), tool.name)
     }
     assert.equal((await ask('list_libraries')).libraries[0].name, 'Shelf')
   })
@@ -85,7 +87,7 @@ test('agent: the SDK is not loaded until somebody connects', () => {
 
 test('agent: it is given operations that look, scan, ask and suggest, and nothing else', () => {
   assert.deepEqual(AGENT_OPERATIONS.filter(name => !/^(get|list)[A-Z]/.test(name)),
-    ['scanState', 'scanLibrary', 'scanFolder', 'searchMetadata', 'fetchMetadataById', 'previewProposal', 'suggest', 'withdraw'])
+    ['scanState', 'scanLibrary', 'scanFolder', 'searchMetadata', 'fetchMetadataById', 'heldRecord', 'previewCorrection', 'suggest', 'withdraw'])
   assert.throws(() => createAgentServer({ operations: {} }), /no operation called/)
 })
 

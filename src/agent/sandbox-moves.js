@@ -126,6 +126,15 @@ function createSandboxMoves(operations, sandbox) {
     }
   }
 
+  // What the owner does with a suggestion on its card, there being no owner here. `id` is
+  // of the very one, as it is for them.
+  function decide(libraryId, id, accept) {
+    const library = libraryIn(libraryId)
+    const { scanId } = operations.getScan(library.id) ?? {}
+    if (scanId == null) throw new Error('This library has not been scanned yet.')
+    return accept ? operations.acceptSuggestion(scanId, id) : operations.dismissSuggestion(scanId, id)
+  }
+
   // moves.log is a file like any other, and can name anywhere.
   async function undo(libraryId, batchId) {
     const library = libraryIn(libraryId)
@@ -153,8 +162,8 @@ function createSandboxMoves(operations, sandbox) {
   // What the app does when it starts: a batch or an undo that a process died in the
   // middle of is settled from what is on the disk. Only where the library is still in
   // the sandbox, and so is everything its log would have looked at. Nobody but an agent
-  // approves anything in a sandbox, and only for one call, so what is still approved is
-  // left over from one that was cut short.
+  // approves anything in a sandbox: for one call, or by accepting a suggestion. Which it was
+  // is not written down, so neither outlasts the process.
   async function settleInterrupted() {
     assertOpen()
     await operations.checkAllInterrupted(({ id }) => {
@@ -173,7 +182,7 @@ function createSandboxMoves(operations, sandbox) {
   }
 
   return vouchFor(
-    Object.freeze({ libraries: sandbox.libraries, addLibrary, assertScannable, move, undo, settleInterrupted }),
+    Object.freeze({ libraries: sandbox.libraries, addLibrary, assertScannable, move, undo, decide, settleInterrupted }),
     { operations, toolsFor: sandboxTools }
   )
 }

@@ -9,15 +9,16 @@ const { csvTable } = require('../csv')
 const itemsRepo = require('../db/repo/items')
 const scansRepo = require('../db/repo/scans')
 const suggestionsRepo = require('../db/repo/suggestions')
+const { onShow } = require('./suggestions')
 
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
 function itemOperations(app) {
-  const { db, work, host, libraryOfScan, libraryOfNewest, toRelative, holdBefore, getDuplicates, standingOf } = app
+  const { db, work, host, libraryOfScan, libraryOfNewest, toRelative, holdBefore, getDuplicates, duplicatesNow, standingOf } = app
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.
-  const filtersFor = (library, scanId = null) =>
-    filters.forReview(mediaTypes.get(library?.mediaType)?.filters, scanId == null ? undefined : standingOf(scanId))
+  const filtersFor = (library, scanId = null, standing = undefined) =>
+    filters.forReview(mediaTypes.get(library?.mediaType)?.filters, standing ?? (scanId == null ? undefined : standingOf(scanId)))
   const searchFieldsFor = library => mediaTypes.get(library?.mediaType)?.searchFields
   // Which items are approvable one at a time but never in bulk — a television
   // special, a file holding two episodes.
@@ -35,32 +36,44 @@ function itemOperations(app) {
   const getCounts = scanId =>
     itemsRepo.counts(db, scanId, filtersFor(libraryOfScan(scanId), scanId))
 
-  // How many items have each issue, and how sure the matches are.
-  const getTallies = scanId => ({
-    issues: itemsRepo.issueCounts(db, scanId),
-    confidence: itemsRepo.confidenceBands(db, scanId),
-  })
-
-  // Items with the ids of their rows, which are only good for as long as their scan, and
-  // what agents have suggested about them that nobody has decided about.
-  function shown(library, rows, type, scanId) {
-    const open = suggestionsRepo.openFor(db, rows.map(row => row.id), standingOf(scanId))
-    return rows.map(row => ({
-      ...session.toItem(library.rootPath, row, type), id: row.id,
-      suggestions: (open.get(row.id) ?? []).map(({ id, kind, payload, result, reason, agent, state, createdAt }) =>
-        ({ id, kind, fields: payload.fields ?? null, proposedRelativePath: result, reason, agent, state, createdAt })),
-    }))
+  // How many items have each issue, how sure the matches are, how what was suggested
+  // stands, and how many items the bulk actions leave out for that.
+  function getTallies(scanId) {
+    const library = libraryOfScan(scanId)
+    return {
+      issues: itemsRepo.issueCounts(db, scanId),
+      confidence: itemsRepo.confidenceBands(db, scanId),
+      suggestions: suggestionsRepo.tallies(db, scanId, standingOf(scanId, { withDismissed: true })),
+      doubted: itemsRepo.doubtedCount(db, scanId, {
+        neverBulk: neverBulkFor(library), notBulk: notBulkFor(library),
+        exclude: () => toRelative(library.rootPath, [...duplicatesNow(scanId).stoodDown]),
+      }),
+    }
   }
 
-  // `exclude` is by full path, as it is for the counts and the bulk actions.
-  function getPage(scanId, options) {
+  // Items with the ids of their rows, which are only good for as long as their scan, and
+  // what agents have suggested about them that nobody has decided about. For agents, what
+  // was dismissed as well.
+  function shown(library, rows, type, scanId, { standing = standingOf(scanId), withDismissed = false } = {}) {
+    const open = suggestionsRepo.openFor(db, rows.map(row => row.id), standing, { withDismissed })
+    return rows.map(row => {
+      const item = { ...session.toItem(library.rootPath, row, type), id: row.id }
+      return { ...item, suggestions: (open.get(row.id) ?? []).map(suggestion => onShow(suggestion, item, type)) }
+    })
+  }
+
+  // `exclude` is by full path, as it is for the counts and the bulk actions. `suggested` is
+  // how something that was suggested of the item stands.
+  function getPage(scanId, { withDismissed = false, suggested = null, ...options } = {}) {
     const library = libraryOfScan(scanId)
     const type = mediaTypes.get(library.mediaType)
+    const standing = standingOf(scanId, { withDismissed: withDismissed || suggested != null })
     const { items, total, offset } = itemsRepo.page(db, scanId, {
-      ...options, filters: filtersFor(library, scanId), searchFields: type?.searchFields,
-      without: toRelative(library.rootPath, options?.exclude),
+      ...options, filters: filtersFor(library, scanId, standing), searchFields: type?.searchFields,
+      suggested: suggested == null ? null : filters.suggestedAs(suggested, standing),
+      without: toRelative(library.rootPath, options.exclude),
     })
-    return { items: shown(library, items, type, scanId), total, offset }
+    return { items: shown(library, items, type, scanId, { standing, withDismissed }), total, offset }
   }
 
   // One item by its row, for whoever kept the id. Null unless the scan is still
@@ -71,23 +84,27 @@ function itemOperations(app) {
     const row = itemsRepo.getById(db, scanId, id)
     if (!row) return null
     const library = session.libraryOr(db, libraryId)
-    const [item] = shown(library, [row], mediaTypes.get(library.mediaType), scanId)
+    const asked = { withDismissed: true }
+    const [item] = shown(library, [row], mediaTypes.get(library.mediaType), scanId, { ...asked, standing: standingOf(scanId, asked) })
     return { libraryId, scanId, item: { ...item, matchScore: row.matchScore } }
   }
 
+  // `sets` has something for each mode of `approveMatching` that stands for the very items
+  // it would take, to be given back to it as `expected`.
   function getActionCounts(scanId, options) {
     const library = libraryOfScan(scanId)
     const root = library.rootPath
+    const { counts, sets } = itemsRepo.actions(db, scanId, {
+      ...options,
+      filters: filtersFor(library, scanId),
+      searchFields: searchFieldsFor(library),
+      neverBulk: neverBulkFor(library),
+      notSafe: notSafeFor(library),
+      notBulk: notBulkFor(library, options?.filter),
+      exclude: toRelative(root, options?.exclude),
+    })
     return {
-      ...itemsRepo.actionCounts(db, scanId, {
-        ...options,
-        filters: filtersFor(library, scanId),
-        searchFields: searchFieldsFor(library),
-        neverBulk: neverBulkFor(library),
-        notSafe: notSafeFor(library),
-        notBulk: notBulkFor(library, options?.filter),
-        exclude: toRelative(root, options?.exclude),
-      }),
+      ...counts, sets,
       approved: itemsRepo.approvedCount(db, scanId),
       // Approved in an earlier scan, and still to be looked up in this one.
       waiting: itemsRepo.waitingApproved(db, scanId).length,
@@ -101,13 +118,13 @@ function itemOperations(app) {
     return true
   }
 
-  // `expected` is how many the button said it would take. If it would now take another
-  // number, by what an agent or a lookup did in the meantime, it takes none.
+  // `expected` is what `getActionCounts` had among its `sets` for this. If it would now take
+  // any other items, by what an agent or a lookup did in the meantime, it takes none.
   function approveMatching(scanId, { expected = null, ...options } = {}) {
     const library = libraryOfNewest(scanId)
     holdBefore(library.id, scanId)
     return transaction(db, () => {
-      const taken = itemsRepo.approveMatching(db, scanId, {
+      const taken = itemsRepo.takeMatching(db, scanId, {
         ...options,
         filters: filtersFor(library, scanId),
         searchFields: searchFieldsFor(library),
@@ -116,10 +133,10 @@ function itemOperations(app) {
         notBulk: notBulkFor(library, options.filter),
         exclude: toRelative(library.rootPath, options.exclude),
       })
-      if (expected != null && taken !== expected) {
-        throw new Error(`Nothing was changed. That would now take ${taken}, and not the ${expected} it said. Look over the list, then try again.`)
+      if (expected != null && itemsRepo.setOf(db, scanId, taken) !== expected) {
+        throw new Error('Nothing was changed. The items this would take are no longer the ones it was counted from. Look over the list, then try again.')
       }
-      return taken
+      return taken.length
     })
   }
 

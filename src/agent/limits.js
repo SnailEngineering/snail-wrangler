@@ -2,33 +2,42 @@
 // its user turned away by a provider, or a share read over and over. The numbers
 // are the caller's: nobody else is using a sandbox, so it has none.
 
-const IN_APP = { searchesAtOnce: 1, searchesPerMinute: 20, scansAtOnce: 1, minutesBetweenScans: 10, secondsBetweenFolders: 5 }
+const IN_APP = { searchesAtOnce: 1, searchesPerMinute: 20, suggestionsPerMinute: 60, scansAtOnce: 1, minutesBetweenScans: 10, secondsBetweenFolders: 5 }
 const NONE = {}
 
 const MINUTE = 60 * 1000
 const count = (n, noun) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
 function createLimits({
-  searchesAtOnce = Infinity, searchesPerMinute = Infinity, scansAtOnce = Infinity, minutesBetweenScans = 0,
+  searchesAtOnce = Infinity, searchesPerMinute = Infinity, suggestionsPerMinute = Infinity, scansAtOnce = Infinity, minutesBetweenScans = 0,
   secondsBetweenFolders = 0,
 } = {}, now = () => performance.now()) {
   let searching = 0
-  let recent = []
+  const searches = perMinute(searchesPerMinute, 'lookup')
+  const suggestions = perMinute(suggestionsPerMinute, 'suggestion', ' made or withdrawn')
   // Libraries an agent began to scan, and when it last scanned the whole of each.
   const scanning = new Set()
   const scannedWhole = new Map()
   // And when a scan of one folder of it was last over.
   const scannedFolder = new Map()
 
+  // Counts one more of something, or refuses it.
+  function perMinute(most, noun, how = '') {
+    let recent = []
+    return () => {
+      recent = recent.filter(at => now() - at < MINUTE)
+      if (recent.length >= most) {
+        const wait = Math.ceil((recent[0] + MINUTE - now()) / 1000)
+        throw new Error(`That is ${count(most, noun)}${how} in a minute, which is the most there may be. Try again in ${count(wait, 'second')}.`)
+      }
+      recent.push(now())
+    }
+  }
+
   // Runs one request to a provider, or refuses to.
   async function search(ask) {
     if (searching >= searchesAtOnce) throw new Error('Another lookup is still running. Wait for its answer.')
-    recent = recent.filter(at => now() - at < MINUTE)
-    if (recent.length >= searchesPerMinute) {
-      const wait = Math.ceil((recent[0] + MINUTE - now()) / 1000)
-      throw new Error(`That is ${count(searchesPerMinute, 'lookup')} in a minute, which is the most there may be. Try again in ${count(wait, 'second')}.`)
-    }
-    recent.push(now())
+    searches()
     searching++
     try {
       return await ask()
@@ -63,7 +72,8 @@ function createLimits({
     }
   }
 
-  return { search, scan }
+  // Whether anything comes of it or not: finding out is most of the work.
+  return { search, scan, suggestion: suggestions }
 }
 
 module.exports = { createLimits, IN_APP, NONE }

@@ -53,13 +53,15 @@ function operationsForAgents({ db, operations, events }) {
     scanFolder: (id, folder) => operations.scanFolder(library(id), folder),
     searchMetadata: asked => operations.searchMetadata({ ...asked, libraryId: library(asked.libraryId) }),
     fetchMetadataById: asked => operations.fetchMetadataById({ ...asked, libraryId: library(asked.libraryId) }),
+    heldRecord: asked => operations.heldRecord({ ...asked, libraryId: library(asked.libraryId) }),
 
     getItem: (scanId, id) => (isScanThere(scanId) ? operations.getItem(scanId, id) : null),
     getCounts: scanId => operations.getCounts(scan(scanId)),
     getTallies: scanId => operations.getTallies(scan(scanId)),
     getPage: (scanId, options) => operations.getPage(scan(scanId), options),
     getDuplicates: scanId => operations.getDuplicates(scan(scanId)),
-    previewProposal: asked => operations.previewProposal({ ...asked, scanId: scan(asked.scanId) }),
+    // Not `previewProposal`, which takes a record from whoever asks.
+    previewCorrection: asked => operations.previewCorrection({ ...asked, scanId: scan(asked.scanId) }),
     // What comes of a suggestion is the owner's, and is not here.
     suggest: asked => operations.suggest({ ...asked, scanId: scan(asked?.scanId) }),
     withdraw: asked => operations.withdraw({ ...asked, scanId: scan(asked?.scanId) }),

@@ -61,6 +61,18 @@ const suggestionState = ({ lapsed = [], done = [] } = {}) => `CASE
   WHEN (suggestion.kind = 'approve' AND item.approved = 1) OR suggestion.id IN (${idList(done)}) THEN 'done'
   ELSE 'open' END`
 
+// The states a suggestion can be asked for by. What the owner said no to is among them for
+// as long as the same again would be answered with that, and what was accepted is not.
+const SUGGESTION_STATES = ['open', 'waiting', 'ignored', 'outdated', 'done', 'dismissed']
+const onRecord = ({ lapsed = [] } = {}) => `(suggestion.status = 'open'
+  OR (suggestion.status = 'dismissed' AND ${STILL_ABOUT} AND suggestion.id NOT IN (${idList(lapsed)})))`
+
+// Items with a suggestion that stands so.
+function suggestedAs(state, standing) {
+  if (!SUGGESTION_STATES.includes(state)) throw new Error(`A suggestion is one of: ${SUGGESTION_STATES.join(', ')}.`)
+  return `EXISTS (SELECT 1 FROM suggestion WHERE suggestion.item_id = item.id AND ${onRecord(standing)} AND ${suggestionState(standing)} = '${state}')`
+}
+
 const AGENT_TAB = 'agent'
 const agentTab = standing => ({
   id: AGENT_TAB,
@@ -125,4 +137,4 @@ function describe(filters) {
   return (filters ?? []).map(({ id, label, help }) => ({ id, label, help }))
 }
 
-module.exports = { NOT_IDENTIFIED, IGNORED, AGENT_TAB, STILL_ABOUT, DOUBTED, suggestionState, forReview, whereFor, describe, diffFlag, anyIssue, needsAttention, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }
+module.exports = { NOT_IDENTIFIED, IGNORED, AGENT_TAB, STILL_ABOUT, DOUBTED, SUGGESTION_STATES, suggestionState, onRecord, suggestedAs, forReview, whereFor, describe, diffFlag, anyIssue, needsAttention, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }

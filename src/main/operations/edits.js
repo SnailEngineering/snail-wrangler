@@ -3,6 +3,11 @@ const mediaTypes = require('../media')
 const itemsRepo = require('../db/repo/items')
 const { TemplateError } = require('../templates')
 const { noted, editedConfidence } = require('../media/edit')
+const { correctionFrom } = require('../../shared/correction.mjs')
+
+// For how long a record that was fetched does for whoever asks for it again, and how many are kept.
+const HELD_FOR_MS = 5 * 60 * 1000
+const MOST_HELD = 50
 
 // The edit drawer: searching a provider, and proposing an item again.
 function editOperations(app) {
@@ -28,7 +33,34 @@ function editOperations(app) {
 
   async function fetchMetadataById({ libraryId, id }) {
     const { type, options } = lookupContext(libraryId)
-    return type.fetchById(id, options)
+    const answer = await type.fetchById(id, options)
+    if (answer?.metadata) hold(type, id, answer.metadata)
+    return answer
+  }
+
+  // The records fetched by their id of late, the newest last. An agent only ever names
+  // one of these: what it says itself a record holds is not believed.
+  const held = new Map()
+  const heldAs = (type, id) => `${type.id} ${String(id).toLowerCase()}`
+  function hold(type, id, metadata) {
+    held.delete(heldAs(type, id))
+    held.set(heldAs(type, id), { metadata, at: performance.now() })
+    if (held.size > MOST_HELD) held.delete(held.keys().next().value)
+  }
+
+  // For agents: one of those, if it is new enough to do without asking again.
+  function heldRecord({ libraryId, id }) {
+    const found = held.get(heldAs(lookupContext(libraryId).type, id))
+    return found && performance.now() - found.at < HELD_FOR_MS ? found.metadata : null
+  }
+
+  // What a correction comes to for the item in this row. Waits for nothing: a record that
+  // is named has to have been fetched before.
+  function correctionFor(library, row, { fields, providerId = null }) {
+    const type = typeFor(library)
+    const record = providerId == null ? null : held.get(heldAs(type, providerId))?.metadata
+    if (providerId != null && !record) throw new Error('The record with that id is not at hand any more. Try again.')
+    return correctionFrom(session.toItem(library.rootPath, row, type), type, fields, record)
   }
 
   // The title an item's name has and its proposal keeps, though the provider words
@@ -84,14 +116,21 @@ function editOperations(app) {
     // Not of the item as it was before it was looked up.
     flushLibrary(libraryOfScan(scanId))
     const result = computeOverride(scanId, itemPath, overrides)
-    if (!result) return null
-    return {
-      proposedPath: result.rebuilt.proposedPath,
-      proposedRelativePath: result.proposedRelativePath,
-      confidence: result.rebuilt.confidence,
-      changed: result.diff.changed,
-      diff: result.diff,
-    }
+    return result && previewed(result)
+  }
+
+  const previewed = ({ rebuilt, proposedRelativePath, diff }) =>
+    ({ proposedPath: rebuilt.proposedPath, proposedRelativePath, confidence: rebuilt.confidence, changed: diff.changed, diff })
+
+  // For agents: where an item would go, corrected as `suggest` would have it.
+  function previewCorrection({ scanId, itemPath, fields, providerId }) {
+    const library = libraryOfScan(scanId)
+    flushLibrary(library)
+    const relPath = typeof itemPath === 'string' ? session.relativeWithin(library.rootPath, itemPath) : null
+    const row = relPath ? itemsRepo.getByRelPath(db, scanId, relPath) : null
+    if (!row) return null
+    const correction = correctionFor(library, row, { fields, providerId })
+    return { ...previewed(computeOverride(scanId, itemPath, correction.edit)), fields: correction.fields }
   }
 
   function rebuildProposal({ scanId, itemPath, overrides, unsure = false }) {
@@ -123,7 +162,7 @@ function editOperations(app) {
     return { ...now(item.relativePath), ...(others.length > 0 ? { others: others.map(now) } : {}) }
   }
 
-  return { searchMetadata, fetchMetadataById, previewProposal, rebuildProposal }
+  return { searchMetadata, fetchMetadataById, heldRecord, correctionFor, previewProposal, previewCorrection, rebuildProposal }
 }
 
 module.exports = { editOperations }

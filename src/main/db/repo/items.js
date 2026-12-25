@@ -1,3 +1,4 @@
+const crypto = require('crypto')
 const path = require('path')
 const { transaction, bool, nullable, json, parseJson } = require('../index')
 const { whereFor, searchText, likePattern, anyIssue, ALL, IGNORED, DOUBTED } = require('../../filters')
@@ -377,7 +378,7 @@ const MATCHED = `item.pending = 0 AND item.metadata IS NOT NULL AND NOT (${IGNOR
 
 function conditions({
   filter = 'all', query = '', filters = [ALL], searchFields,
-  issue = null, minConfidence = null, belowConfidence = null, fixableOnly = false, without = [],
+  issue = null, minConfidence = null, belowConfidence = null, fixableOnly = false, without = [], suggested = null,
 } = {}) {
   const clauses = [`(${whereFor(filters, filter)})`]
   const params = []
@@ -399,6 +400,8 @@ function conditions({
     params.push(belowConfidence)
   }
   if (fixableOnly) clauses.push(`(${FIXABLE})`)
+  // A fragment, like a filter's.
+  if (suggested != null) clauses.push(`(${suggested})`)
   // One parameter however many there are: SQLite has a limit on those.
   if (without.length > 0) {
     clauses.push('item.rel_path NOT IN (SELECT value FROM json_each(?))')
@@ -488,8 +491,18 @@ function excludeClause(exclude) {
   }
 }
 
-// What the bulk buttons need to label themselves.
-function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe, notBulk } = {}) {
+// Something that stands for exactly these items of a scan, whatever order they are in. When
+// the scan was begun goes in as well: one that is discarded leaves its id and those of its
+// items to the next.
+function setOf(db, scanId, ids) {
+  const { started_at: startedAt } = db.prepare('SELECT started_at FROM scan WHERE id = ?').get(scanId)
+  return crypto.createHash('sha256').update(`${scanId}\0${startedAt}\0`).update(Float64Array.from(ids).sort()).digest('hex').slice(0, 32)
+}
+const idsIn = list => (list ? list.split(',').map(Number) : [])
+
+// What the bulk buttons need to label themselves, and what each of them would take. The
+// ids are had by the one look at each item that counting them takes.
+function actions(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe, notBulk } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
   // Counted the way the buttons would actually select, so "Select safe fixes
@@ -502,54 +515,72 @@ function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchF
     SELECT
       SUM(CASE WHEN ${FIXABLE} AND ${bulk} THEN 1 ELSE 0 END) AS fixable,
       SUM(CASE WHEN ${safe(notSafe)} AND ${bulk} THEN 1 ELSE 0 END) AS safe,
-      SUM(CASE WHEN ${safe(notSafe)} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselectedSafe,
-      SUM(CASE WHEN ${FIXABLE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselected,
+      group_concat(CASE WHEN ${safe(notSafe)} AND ${bulk} AND item.approved = 0 THEN item.id END) AS unselectedSafe,
+      group_concat(CASE WHEN ${FIXABLE} AND ${bulk} AND item.approved = 0 THEN item.id END) AS unselected,
       ${leftOut(safe(notSafe))} AS doubtedSafe,
       ${leftOut(FIXABLE)} AS doubted
     FROM item WHERE scan_id = ? AND ${sql}${ex.sql}
   `).get(scanId, ...params, ...ex.params)
-  const selected = db.prepare(`SELECT count(*) AS n FROM item WHERE scan_id = ? AND approved = 1 AND ${sql}`)
-    .get(scanId, ...params).n
+  // Clearing takes in everything selected here, whatever put it there.
+  const { ids } = db.prepare(`SELECT group_concat(id) AS ids FROM item WHERE scan_id = ? AND approved = 1 AND ${sql}`)
+    .get(scanId, ...params)
+  const taken = { safe: idsIn(row.unselectedSafe), fixable: idsIn(row.unselected), clear: idsIn(ids) }
   return {
-    fixable: row?.fixable ?? 0,
-    safe: row?.safe ?? 0,
-    unselectedSafe: row?.unselectedSafe ?? 0,
-    unselected: row?.unselected ?? 0,
-    doubtedSafe: row?.doubtedSafe ?? 0,
-    doubted: row?.doubted ?? 0,
-    // Clearing takes in everything selected here, whatever put it there.
-    selected,
+    counts: {
+      fixable: row.fixable ?? 0,
+      safe: row.safe ?? 0,
+      unselectedSafe: taken.safe.length,
+      unselected: taken.fixable.length,
+      doubtedSafe: row.doubtedSafe ?? 0,
+      doubted: row.doubted ?? 0,
+      selected: taken.clear.length,
+    },
+    sets: Object.fromEntries(Object.entries(taken).map(([mode, of]) => [mode, setOf(db, scanId, of)])),
   }
+}
+const actionCounts = (...asked) => actions(...asked).counts
+
+// How many items "Approve all" leaves out because an agent says they are matched wrongly:
+// `doubted` above, of the whole scan. From the suggestions, of which there may be none.
+// `exclude` answers the copies that are stood down, and is only asked if there are any.
+function doubtedCount(db, scanId, { neverBulk, notBulk, exclude }) {
+  const rows = db.prepare(`
+    SELECT item.rel_path FROM suggestion CROSS JOIN item ON item.id = suggestion.item_id
+    WHERE item.scan_id = ? AND suggestion.status = 'open' AND suggestion.kind = 'rematch'
+      AND ${DOUBTED} AND item.approved = 0 AND ${FIXABLE} AND ${bulkable(neverBulk, notBulk)}
+  `).all(scanId)
+  if (rows.length === 0) return 0
+  const down = new Set(exclude())
+  return rows.filter(r => !down.has(r.rel_path)).length
 }
 
 // Bulk selection, done in SQL rather than by shipping the whole filtered list
 // to the renderer and back. `mode` mirrors the three buttons: approve
 // everything offerable, approve only the near-certain structural fixes, or
-// clear the selection for what is on screen.
-function approveMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe, notBulk } = {}) {
+// clear the selection for what is on screen. Answers the ids of what it changed.
+function takeMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe, notBulk } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
 
   if (mode === 'clear') {
-    const info = db.prepare(`
+    return db.prepare(`
       UPDATE item SET approved = 0
       WHERE scan_id = ? AND approved = 1 AND rel_path IN (
         SELECT rel_path FROM item WHERE scan_id = ? AND ${sql}
-      )
-    `).run(scanId, scanId, ...params)
-    return info.changes
+      ) RETURNING id
+    `).all(scanId, scanId, ...params).map(r => r.id)
   }
 
   const predicate = mode === 'safe' ? safe(notSafe) : FIXABLE
-  const info = db.prepare(`
+  return db.prepare(`
     UPDATE item SET approved = 1
     WHERE scan_id = ? AND approved = 0 AND rel_path IN (
       SELECT rel_path FROM item
       WHERE scan_id = ? AND ${sql}${ex.sql} AND ${predicate} AND ${bulkable(neverBulk, notBulk)} AND NOT ${DOUBTED}
-    )
-  `).run(scanId, scanId, ...params, ...ex.params)
-  return info.changes
+    ) RETURNING id
+  `).all(scanId, scanId, ...params, ...ex.params).map(r => r.id)
 }
+const approveMatching = (...asked) => takeMatching(...asked).length
 
 function setApprovedOne(db, scanId, relPath, approved) {
   db.prepare(`UPDATE item SET approved = ? WHERE scan_id = ? AND rel_path = ? AND (? = 0 OR NOT (${IGNORED}))`)
@@ -705,7 +736,7 @@ function carryApprovals(db, fromScanId, toScanId) {
 module.exports = {
   insertMany, enrichMany, holdShared, lookupsLeft, listForScan, getByRelPath, getById, listApproved,
   setApproved, applyEdit, relocate, recaseFolder, respell, relPaths, relPathsByCase, STALE, countForScan,
-  counts, issueCounts, confidenceBands, page, actionCounts, approveMatching, setApprovedOne,
+  counts, issueCounts, confidenceBands, page, actions, actionCounts, setOf, doubtedCount, takeMatching, approveMatching, setApprovedOne,
   approvedCount, waitingApproved, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,
 }

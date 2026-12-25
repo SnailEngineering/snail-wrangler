@@ -365,8 +365,11 @@ The rest:
 - [ ] **An id cleared or changed and then typed back** leaves the item at 50% until its record is picked
 - [ ] **A harmless edit of a book or film matched by title, or of any episode, drops it to 40-60%:** the match
       score is not used when an edited item is proposed again
-- [ ] **A track with no number is named with a dash in front,** `- Some Song.mp3`; and a layout that gives the disc
-      a folder of its own loses that folder with the number
+- [x] **A track with no number was named with a dash in front,** and correcting only the title of an untagged track in a
+      lone folder took that folder for the artist and the album: `loose/loose/- Oil.mp3`. *Reproduced,* in main too
+- [ ] **A numbered track with no tags in a lone folder** may still be filed by a scan as `X/X/01 - …` when the provider
+      finds nothing. From reading the code
+- [ ] **A layout that gives the disc a folder of its own** loses that folder where a track has no number
 - [ ] **A pair of episodes the old drawer cut to one** cannot be put back in the drawer
 - [ ] Tests: typing another id over a picked record, `trackTotal` from one, a required field that began empty
 - [x] **A bare number ignored its season folder.** *Verified:* `Season 2/01.mkv` was proposed as S01E01 at 90%.
