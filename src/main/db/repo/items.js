@@ -1,6 +1,7 @@
 const path = require('path')
 const { transaction, bool, nullable, json, parseJson } = require('../index')
-const { whereFor, searchText, likePattern, anyIssue, ALL, IGNORED } = require('../../filters')
+const { whereFor, searchText, likePattern, anyIssue, ALL, IGNORED, DOUBTED } = require('../../filters')
+const suggestionsRepo = require('./suggestions')
 
 // One row per thing the scanner found. Everything here is relative to the
 // library root — see migration 001.
@@ -293,6 +294,7 @@ function relocate(db, scanId, fromRel, toRel, { name, kind, issues = [], sidecar
     }
     db.prepare('DELETE FROM issue WHERE item_id = ?').run(found.id)
     insertIssues(db, found.id, issues)
+    suggestionsRepo.itemMoved(db, found.id)
     return found.id
   })
 }
@@ -492,13 +494,18 @@ function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchF
   const ex = excludeClause(exclude)
   // Counted the way the buttons would actually select, so "Select safe fixes
   // (5)" never turns out to mean three.
-  const bulk = bulkable(neverBulk, notBulk)
+  const undoubted = bulkable(neverBulk, notBulk)
+  const bulk = `${undoubted} AND NOT ${DOUBTED}`
+  // What a button would take as well, had an agent not said that its match is wrong.
+  const leftOut = wanted => `SUM(CASE WHEN ${DOUBTED} AND item.approved = 0 AND ${wanted} AND ${undoubted} THEN 1 ELSE 0 END)`
   const row = db.prepare(`
     SELECT
       SUM(CASE WHEN ${FIXABLE} AND ${bulk} THEN 1 ELSE 0 END) AS fixable,
       SUM(CASE WHEN ${safe(notSafe)} AND ${bulk} THEN 1 ELSE 0 END) AS safe,
       SUM(CASE WHEN ${safe(notSafe)} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselectedSafe,
-      SUM(CASE WHEN ${FIXABLE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselected
+      SUM(CASE WHEN ${FIXABLE} AND ${bulk} AND item.approved = 0 THEN 1 ELSE 0 END) AS unselected,
+      ${leftOut(safe(notSafe))} AS doubtedSafe,
+      ${leftOut(FIXABLE)} AS doubted
     FROM item WHERE scan_id = ? AND ${sql}${ex.sql}
   `).get(scanId, ...params, ...ex.params)
   const selected = db.prepare(`SELECT count(*) AS n FROM item WHERE scan_id = ? AND approved = 1 AND ${sql}`)
@@ -508,6 +515,8 @@ function actionCounts(db, scanId, { filter = 'all', query = '', filters, searchF
     safe: row?.safe ?? 0,
     unselectedSafe: row?.unselectedSafe ?? 0,
     unselected: row?.unselected ?? 0,
+    doubtedSafe: row?.doubtedSafe ?? 0,
+    doubted: row?.doubted ?? 0,
     // Clearing takes in everything selected here, whatever put it there.
     selected,
   }
@@ -536,7 +545,7 @@ function approveMatching(db, scanId, { filter = 'all', query = '', filters, sear
     UPDATE item SET approved = 1
     WHERE scan_id = ? AND approved = 0 AND rel_path IN (
       SELECT rel_path FROM item
-      WHERE scan_id = ? AND ${sql}${ex.sql} AND ${predicate} AND ${bulkable(neverBulk, notBulk)}
+      WHERE scan_id = ? AND ${sql}${ex.sql} AND ${predicate} AND ${bulkable(neverBulk, notBulk)} AND NOT ${DOUBTED}
     )
   `).run(scanId, scanId, ...params, ...ex.params)
   return info.changes

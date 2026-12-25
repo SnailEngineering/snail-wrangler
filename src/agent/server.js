@@ -14,6 +14,7 @@ const AGENT_OPERATIONS = Object.freeze([
   'listLibraries', 'getLibraryCards', 'getMediaTypes', 'getMediaType', 'getFilters',
   'getScan', 'scanState', 'getCounts', 'getTallies', 'getPage', 'getItem', 'getDuplicates',
   'scanLibrary', 'scanFolder', 'searchMetadata', 'fetchMetadataById', 'previewProposal',
+  'suggest', 'withdraw',
 ])
 
 const instructionsFor = kinds => [

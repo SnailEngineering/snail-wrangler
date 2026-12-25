@@ -515,7 +515,7 @@ test('items: bulk approve takes everything offerable under the current filter', 
   })
 
   assert.deepEqual(items.actionCounts(db, scanId, { filter: 'all' }), {
-    fixable: 4, safe: 2, unselectedSafe: 2, unselected: 4, selected: 0,
+    fixable: 4, safe: 2, unselectedSafe: 2, unselected: 4, selected: 0, doubted: 0, doubtedSafe: 0,
   })
 
   assert.equal(items.approveMatching(db, scanId, { filter: 'all', mode: 'safe' }), 2)

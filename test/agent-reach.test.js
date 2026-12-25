@@ -33,6 +33,7 @@ const SRC = path.join(__dirname, '../src')
 const MAY = [
   'fetchMetadataById', 'getCounts', 'getDuplicates', 'getFilters', 'getItem', 'getLibraryCards', 'getMediaType', 'getMediaTypes',
   'getPage', 'getScan', 'getTallies', 'listLibraries', 'previewProposal', 'scanFolder', 'scanLibrary', 'scanState', 'searchMetadata',
+  'suggest', 'withdraw',
 ]
 // Everything else there is, by what is wrong with it. An operation that is new is in
 // neither list, and has to be put in one.
@@ -44,6 +45,7 @@ const MAY_NOT = {
   'adds, removes or sets up a library': ['addLibrary', 'updateLibrary', 'removeLibrary', 'setActiveLibrary', 'checkRoot', 'inspectRoot', 'previewLayout'],
   'settings, credentials, or a window\'s own': ['getSettings', 'saveSettings', 'getSharedCredentials', 'forgetSharedCredential', 'getActiveLibrary', 'getCacheStats', 'openFolderDialog'],
   'writes a file': ['exportPlan'],
+  'decides about a suggestion': ['acceptSuggestion', 'dismissSuggestion'],
 }
 
 test('reach: every operation is one an agent may have, or one it may not', () => {

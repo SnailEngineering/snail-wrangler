@@ -60,6 +60,9 @@ function operationsForAgents({ db, operations, events }) {
     getPage: (scanId, options) => operations.getPage(scan(scanId), options),
     getDuplicates: scanId => operations.getDuplicates(scan(scanId)),
     previewProposal: asked => operations.previewProposal({ ...asked, scanId: scan(asked.scanId) }),
+    // What comes of a suggestion is the owner's, and is not here.
+    suggest: asked => operations.suggest({ ...asked, scanId: scan(asked?.scanId) }),
+    withdraw: asked => operations.withdraw({ ...asked, scanId: scan(asked?.scanId) }),
   }
 
   // A call that is still being worked on when agents are cut off gets no further, and

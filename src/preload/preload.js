@@ -76,6 +76,11 @@ contextBridge.exposeInMainWorld('electron', {
 
   ignoreItem: (scanId, itemPath, ignored) => invoke('items:ignore', scanId, itemPath, ignored),
 
+  // What an agent suggested about an item, by the id it has among that item's
+  // `suggestions`. Accepting answers the item as it then is.
+  acceptSuggestion: (scanId, id) => invoke('suggestions:accept', scanId, id),
+  dismissSuggestion: (scanId, id) => invoke('suggestions:dismiss', scanId, id),
+
   executeProposals: (scanId, approved) => invoke('proposals:execute', { scanId, approved }),
   previewProposal: (scanId, itemPath, overrides) =>
     invoke('proposals:preview', { scanId, itemPath, overrides }),

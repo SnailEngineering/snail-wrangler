@@ -2,20 +2,22 @@ const path = require('path')
 const fs = require('fs')
 const session = require('../session')
 const filters = require('../filters')
-const { findDuplicates } = require('../../shared/duplicates.mjs')
 const { standing } = require('../../shared/fields.mjs')
 const mediaTypes = require('../media')
+const { transaction } = require('../db')
 const { csvTable } = require('../csv')
 const itemsRepo = require('../db/repo/items')
 const scansRepo = require('../db/repo/scans')
+const suggestionsRepo = require('../db/repo/suggestions')
 
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
 function itemOperations(app) {
-  const { db, work, host, libraryOfScan, libraryOfNewest, toRelative, holdBefore } = app
+  const { db, work, host, libraryOfScan, libraryOfNewest, toRelative, holdBefore, getDuplicates, standingOf } = app
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.
-  const filtersFor = library => filters.forReview(mediaTypes.get(library?.mediaType)?.filters)
+  const filtersFor = (library, scanId = null) =>
+    filters.forReview(mediaTypes.get(library?.mediaType)?.filters, scanId == null ? undefined : standingOf(scanId))
   const searchFieldsFor = library => mediaTypes.get(library?.mediaType)?.searchFields
   // Which items are approvable one at a time but never in bulk — a television
   // special, a file holding two episodes.
@@ -23,14 +25,15 @@ function itemOperations(app) {
   // And which are never taken for safe, as the type's own SQL.
   const notSafeFor = library => mediaTypes.get(library?.mediaType)?.notSafe
 
-  // Nor in bulk at all, issue or no issue, said the same way.
-  const notBulkFor = library => mediaTypes.get(library?.mediaType)?.notBulk
+  // Nor in bulk at all, issue or no issue, said the same way. What an agent put on its tab
+  // is decided about one at a time, or it would be choosing what a click approves.
+  const notBulkFor = (library, filter) => (filter === filters.AGENT_TAB ? '1' : mediaTypes.get(library?.mediaType)?.notBulk)
 
   const getFilters = libraryId =>
     filters.describe(filtersFor(session.libraryOr(db, libraryId)))
 
   const getCounts = scanId =>
-    itemsRepo.counts(db, scanId, filtersFor(libraryOfScan(scanId)))
+    itemsRepo.counts(db, scanId, filtersFor(libraryOfScan(scanId), scanId))
 
   // How many items have each issue, and how sure the matches are.
   const getTallies = scanId => ({
@@ -38,18 +41,26 @@ function itemOperations(app) {
     confidence: itemsRepo.confidenceBands(db, scanId),
   })
 
-  // An item with the id of its row, which is only good for as long as its scan.
-  const withId = (library, row, type) => ({ ...session.toItem(library.rootPath, row, type), id: row.id })
+  // Items with the ids of their rows, which are only good for as long as their scan, and
+  // what agents have suggested about them that nobody has decided about.
+  function shown(library, rows, type, scanId) {
+    const open = suggestionsRepo.openFor(db, rows.map(row => row.id), standingOf(scanId))
+    return rows.map(row => ({
+      ...session.toItem(library.rootPath, row, type), id: row.id,
+      suggestions: (open.get(row.id) ?? []).map(({ id, kind, payload, result, reason, agent, state, createdAt }) =>
+        ({ id, kind, fields: payload.fields ?? null, proposedRelativePath: result, reason, agent, state, createdAt })),
+    }))
+  }
 
   // `exclude` is by full path, as it is for the counts and the bulk actions.
   function getPage(scanId, options) {
     const library = libraryOfScan(scanId)
     const type = mediaTypes.get(library.mediaType)
     const { items, total, offset } = itemsRepo.page(db, scanId, {
-      ...options, filters: filtersFor(library), searchFields: type?.searchFields,
+      ...options, filters: filtersFor(library, scanId), searchFields: type?.searchFields,
       without: toRelative(library.rootPath, options?.exclude),
     })
-    return { items: items.map(item => withId(library, item, type)), total, offset }
+    return { items: shown(library, items, type, scanId), total, offset }
   }
 
   // One item by its row, for whoever kept the id. Null unless the scan is still
@@ -60,7 +71,7 @@ function itemOperations(app) {
     const row = itemsRepo.getById(db, scanId, id)
     if (!row) return null
     const library = session.libraryOr(db, libraryId)
-    const item = withId(library, row, mediaTypes.get(library.mediaType))
+    const [item] = shown(library, [row], mediaTypes.get(library.mediaType), scanId)
     return { libraryId, scanId, item: { ...item, matchScore: row.matchScore } }
   }
 
@@ -70,11 +81,11 @@ function itemOperations(app) {
     return {
       ...itemsRepo.actionCounts(db, scanId, {
         ...options,
-        filters: filtersFor(library),
+        filters: filtersFor(library, scanId),
         searchFields: searchFieldsFor(library),
         neverBulk: neverBulkFor(library),
         notSafe: notSafeFor(library),
-        notBulk: notBulkFor(library),
+        notBulk: notBulkFor(library, options?.filter),
         exclude: toRelative(root, options?.exclude),
       }),
       approved: itemsRepo.approvedCount(db, scanId),
@@ -90,17 +101,25 @@ function itemOperations(app) {
     return true
   }
 
-  function approveMatching(scanId, options) {
+  // `expected` is how many the button said it would take. If it would now take another
+  // number, by what an agent or a lookup did in the meantime, it takes none.
+  function approveMatching(scanId, { expected = null, ...options } = {}) {
     const library = libraryOfNewest(scanId)
     holdBefore(library.id, scanId)
-    return itemsRepo.approveMatching(db, scanId, {
-      ...options,
-      filters: filtersFor(library),
-      searchFields: searchFieldsFor(library),
-      neverBulk: neverBulkFor(library),
-      notSafe: notSafeFor(library),
-      notBulk: notBulkFor(library),
-      exclude: toRelative(library.rootPath, options?.exclude),
+    return transaction(db, () => {
+      const taken = itemsRepo.approveMatching(db, scanId, {
+        ...options,
+        filters: filtersFor(library, scanId),
+        searchFields: searchFieldsFor(library),
+        neverBulk: neverBulkFor(library),
+        notSafe: notSafeFor(library),
+        notBulk: notBulkFor(library, options.filter),
+        exclude: toRelative(library.rootPath, options.exclude),
+      })
+      if (expected != null && taken !== expected) {
+        throw new Error(`Nothing was changed. That would now take ${taken}, and not the ${expected} it said. Look over the list, then try again.`)
+      }
+      return taken
     })
   }
 
@@ -123,48 +142,6 @@ function itemOperations(app) {
     const { folderOfOne } = mediaTypes.get(library.mediaType)
     if (folderOfOne) itemsRepo.holdShared(db, scanId, folderOfOne)
     return true
-  }
-
-  // Duplicate grouping is scan-wide by nature — the second copy of an item is
-  // rarely on the same page as the first — so it runs here over the whole scan
-  // and returns only the groups.
-  function getDuplicates(scanId) {
-    const library = libraryOfScan(scanId)
-    const type = mediaTypes.get(library.mediaType)
-    const root = library.rootPath
-    const idField = type?.dupeId ?? type?.idField
-    const split = type?.dupeSplit ?? []
-    // What the grouping reads off an item's name, as `toItem` gives it.
-    const named = item => {
-      const fields = split.length > 0 ? type.fieldsFromName(item.name) : {}
-      return Object.fromEntries(split.map(f => [f, fields[f]]))
-    }
-    const candidates = itemsRepo.listForGrouping(db, scanId, { withExtra: !!type?.dupeDoubt }).map(item => ({
-      id: item.id,
-      path: path.join(root, item.relPath),
-      relativePath: item.relPath,
-      folderName: item.name,
-      externalId: item.externalId,
-      // The id under the name this type calls it, since that is what the
-      // grouping looks for when there is no metadata to read one out of.
-      ...(idField ? { [idField]: item.externalId } : {}),
-      ...named(item),
-      ...type?.dupeDoubt?.(item),
-      ...type?.dupeOwn?.(item),
-      metadata: item.metadata,
-      diff: item.diff,
-      pending: item.pending,
-      proposedRelativePath: item.proposedRelPath,
-      keptFor: item.keptFor,
-      ignored: item.ignored,
-    }))
-    return [...findDuplicates(candidates, type).values()].map(group => ({
-      key: group.key,
-      suggested: group.suggested,
-      chosen: group.chosen,
-      occupied: group.occupied,
-      items: group.items.map(b => ({ id: b.id, path: b.path, relativePath: b.relativePath, ignored: b.ignored })),
-    }))
   }
 
   // Keep this copy. The others are stood down, so whatever approval they had
@@ -193,7 +170,7 @@ function itemOperations(app) {
     const excluded = new Set(toRelative(libraryPath, exclude))
 
     const offerable = itemsRepo.page(db, scanId, {
-      filter, query, filters: filtersFor(library), searchFields: searchFieldsFor(library),
+      filter, query, filters: filtersFor(library, scanId), searchFields: searchFieldsFor(library),
       limit: Number.MAX_SAFE_INTEGER,
     })
       .items

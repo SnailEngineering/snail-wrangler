@@ -317,6 +317,7 @@ test('hidden: each operation keeps to itself what it is asked of such a library'
     searchMetadata: [{ libraryId: id, title: 'x' }], fetchMetadataById: [{ libraryId: id, id: '1' }],
     getItem: [scan, row], getCounts: [scan], getTallies: [scan], getPage: [scan, {}], getDuplicates: [scan],
     previewProposal: [{ scanId: scan, itemPath, overrides: {} }],
+    suggest: [{ scanId: scan, itemPath, kind: 'approve', reason: 'x' }], withdraw: [{ scanId: scan, itemPath, kind: 'approve' }],
   })
   const outcome = (name, args) => { try { return seen.operations[name](...args) } catch (err) { return err.message } }
   const theirs = ways({ id: films.id, scan: scanId, row: item.id, itemPath: item.path })

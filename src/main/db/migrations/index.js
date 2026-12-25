@@ -5,6 +5,7 @@ const { transaction } = require('../tx')
 // has shipped, because an installed database has already run it.
 const MIGRATIONS = [
   require('./001-initial'),
+  require('./002-suggestions'),
 ]
 
 function version(db) {

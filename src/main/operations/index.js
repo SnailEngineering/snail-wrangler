@@ -1,11 +1,13 @@
 const { createContext, createEvents } = require('./context')
 const { createRoots } = require('./roots')
 const { createEnrichment } = require('./enrichment')
+const { createCopies } = require('./copies')
 const { libraryOperations } = require('./libraries')
 const { itemOperations } = require('./items')
 const { editOperations } = require('./edits')
 const { scanOperations } = require('./scans')
 const { moveOperations } = require('./moves')
+const { suggestionOperations } = require('./suggestions')
 
 // Everything the app can be asked to do, by concern, as plain functions. Nothing
 // in here knows about Electron: `host` is what a window would provide, and
@@ -22,7 +24,7 @@ function createShared({ db, work, host, events }) {
     for (const run of context.unfinished) if (run.libraryId === id) enrichment.flush(run)
   }
   return {
-    ...context, ...createRoots(context), ...enrichment, flushLibrary,
+    ...context, ...createRoots(context), ...enrichment, ...createCopies(context), flushLibrary,
     libraryOfNewest(...asked) {
       const library = context.libraryOfNewest(...asked)
       flushLibrary(library)
@@ -31,14 +33,17 @@ function createShared({ db, work, host, events }) {
   }
 }
 
-// One flat object of functions, called what the preload calls them. Four have no
+// One flat object of functions, called what the preload calls them. Six have no
 // channel: `checkAllInterrupted` is asked once at startup, `scanState` is for
-// whoever cannot follow the events, and `getTallies` and `getItem` are for agents.
+// whoever cannot follow the events, and `getTallies`, `getItem`, `suggest` and
+// `withdraw` are for agents.
 function createOperations({ db, work, host, events = createEvents() }) {
   const shared = createShared({ db, work, host, events })
+  const [items, edits] = [itemOperations(shared), editOperations(shared)]
   return {
-    ...libraryOperations(shared), ...itemOperations(shared), ...editOperations(shared),
-    ...scanOperations(shared), ...moveOperations(shared),
+    ...libraryOperations(shared), ...items, ...edits, ...scanOperations(shared), ...moveOperations(shared),
+    // Accepting one is an approval, an edit or a choice of copy like any other.
+    ...suggestionOperations({ ...shared, ...items, ...edits }),
   }
 }
 

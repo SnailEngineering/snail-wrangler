@@ -51,7 +51,10 @@ function editOperations(app) {
   // work out where it would land. `overrides` is what was changed and nothing
   // else: an empty text clears a field, and one left out stays as it is. Pure: no
   // write, so it is safe to call on every keystroke for the live preview.
-  function computeOverride(scanId, itemPath, overrides = {}) {
+  //
+  // `unsure` is for what somebody other than the owner chose, who has only agreed to it:
+  // that makes nothing sure, whatever was known of the item before.
+  function computeOverride(scanId, itemPath, overrides = {}, { unsure = false } = {}) {
     const library = libraryOfScan(scanId)
     const type = typeFor(library)
     const root = library.rootPath
@@ -67,6 +70,7 @@ function editOperations(app) {
       keptTitle: overrides.title === undefined ? keptTitle(type, item, root, pattern) : null,
       safe: itemsRepo.SAFE_CONFIDENCE,
     })
+    if (unsure) merged.unconfirmed = true
     const { proposal, proposedRelativePath, diff } = type.rebuild(item, merged, root, { pattern })
     const rebuilt = { ...proposal, confidence: editedConfidence(merged, proposal.confidence) }
     return { root, type, item, merged, rebuilt, diff, proposedRelativePath }
@@ -90,9 +94,9 @@ function editOperations(app) {
     }
   }
 
-  function rebuildProposal({ scanId, itemPath, overrides }) {
+  function rebuildProposal({ scanId, itemPath, overrides, unsure = false }) {
     libraryOfNewest(scanId)
-    const result = computeOverride(scanId, itemPath, overrides)
+    const result = computeOverride(scanId, itemPath, overrides, { unsure })
     if (!result) return null
     const { root, type, item, merged, rebuilt, diff, proposedRelativePath } = result
 

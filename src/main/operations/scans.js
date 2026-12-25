@@ -7,6 +7,7 @@ const { fold, sameEntry } = require('../spelling')
 const { isHidden, isSystemFolder, systemFolderIn } = require('../ignored')
 const scansRepo = require('../db/repo/scans')
 const itemsRepo = require('../db/repo/items')
+const suggestionsRepo = require('../db/repo/suggestions')
 const { transaction } = require('../db')
 
 // Walking a library, or one folder of it, and reading or discarding what was found.
@@ -295,6 +296,7 @@ function scanOperations(app) {
       if (previous) {
         itemsRepo.carryApprovals(db, previous.id, id)
         itemsRepo.carryKept(db, previous.id, id)
+        suggestionsRepo.carry(db, previous.id, id)
       }
       // Last, so that nothing carried above leaves an ignored item approved. A
       // scan that found nothing cannot hold the parked marks, so they wait.

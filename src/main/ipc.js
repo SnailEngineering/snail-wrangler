@@ -48,6 +48,9 @@ const channelsFor = (operations, agentAccess) => ({
   'items:keep-copy': operations.keepCopy,
   'plan:export': operations.exportPlan,
 
+  'suggestions:accept': operations.acceptSuggestion,
+  'suggestions:dismiss': operations.dismissSuggestion,
+
   'metadata:search': operations.searchMetadata,
   'metadata:fetch-by-id': operations.fetchMetadataById,
   'proposals:preview': operations.previewProposal,

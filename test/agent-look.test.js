@@ -83,9 +83,9 @@ test('agent: the SDK is not loaded until somebody connects', () => {
   assert.equal(execFileSync(process.execPath, ['-e', script], { encoding: 'utf8' }).trim(), '0')
 })
 
-test('agent: it is given operations that look, scan and ask, and nothing else', () => {
+test('agent: it is given operations that look, scan, ask and suggest, and nothing else', () => {
   assert.deepEqual(AGENT_OPERATIONS.filter(name => !/^(get|list)[A-Z]/.test(name)),
-    ['scanState', 'scanLibrary', 'scanFolder', 'searchMetadata', 'fetchMetadataById', 'previewProposal'])
+    ['scanState', 'scanLibrary', 'scanFolder', 'searchMetadata', 'fetchMetadataById', 'previewProposal', 'suggest', 'withdraw'])
   assert.throws(() => createAgentServer({ operations: {} }), /no operation called/)
 })
 
