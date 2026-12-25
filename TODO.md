@@ -421,10 +421,11 @@ The rest:
 
 One at a time, in this order. Nothing here is ever automatic, and an agent can do none of it.
 
-- [ ] **Files an operating system left behind:** `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`. A screen per
+- [x] **Files an operating system left behind:** `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`. A screen per
       library, for every type, that counts them, lists every one and deletes those and no others once confirmed.
       They are deleted outright and not kept: nothing in them is the owner's. It looks inside book folders too,
-      which is the one exception to never touching what is in one
+      which is the one exception to never touching what is in one. *Done:* `os-junk.js`, `operations/clutter.js`.
+      Tried on temp folders only, not yet on a NAS
 - [ ] **Album art, a report:** which albums have art inside every track, which have only an image file, how
       large either is, and which have neither. It reads and changes nothing
 - [ ] **Album art, acting on it.** Wait for the report's numbers from a real library. A poor image is removed only

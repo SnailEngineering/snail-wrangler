@@ -21,3 +21,14 @@ export function scanTime(iso) {
 }
 
 export const count = n => (n == null ? '—' : Number(n).toLocaleString())
+
+// A size on disk, the way Finder says it.
+export function size(bytes) {
+  if (bytes < 1000) return `${bytes} byte${bytes === 1 ? '' : 's'}`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let n = bytes / 1000
+  let i = 0
+  // What would be written as 1000 is one of the next.
+  while (n >= 999.5 && i < units.length - 1) { n /= 1000; i++ }
+  return `${n.toFixed(i === 0 || n >= 99.95 ? 0 : 1)} ${units[i]}`
+}

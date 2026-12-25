@@ -7,6 +7,7 @@ import ScanView from './components/ScanView'
 import LibraryView from './components/LibraryView'
 import SummaryView from './components/SummaryView'
 import HistoryView from './components/HistoryView'
+import CleanUpView from './components/CleanUpView'
 import ConfirmMoves from './components/ConfirmMoves'
 import {
   NO_PROGRESS, walked, walkStarted, walkStopping, walkSettled, resumed, isWalking, walkStatus,
@@ -323,10 +324,14 @@ export default function App() {
           onRemoved={handleRemove}
           onDiscardScan={handleDiscardScan}
           onHistory={() => setView('history')}
+          onCleanUp={() => setView('cleanup')}
         />
       )}
       {view === 'history' && (
         <HistoryView libraryId={activeId} walking={isWalking(progress, activeId)} onBack={() => setView(active ? 'settings' : 'home')} />
+      )}
+      {view === 'cleanup' && active && (
+        <CleanUpView libraryId={active.id} name={active.name} walking={isWalking(progress, active.id)} onBack={() => setView('settings')} />
       )}
       {view === 'scanning' && (
         <ScanView

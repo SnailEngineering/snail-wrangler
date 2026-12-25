@@ -310,6 +310,10 @@ No API key required. Rate-limit politely (1 req/s is fine).
   pin that: one at preflight, one that walks a whole audiobook scan and shows it produces no file
   item even when the caller claims otherwise. Movies declares it for one purpose only (below); TV
   and Music declare it because their items *are* files
+- **System files are the one exception, and the only thing the app deletes.** "Clean up system files" removes
+  what an OS leaves in folders (`src/main/os-junk.js` is the one list), inside book folders too. It takes only
+  what it listed, by a token and never by a path from the window, and looks at each file again first. A `._` file
+  has to say it is AppleDouble, or be empty. Artwork, `.nfo` and subtitles are never on that list
 - **Dry run first** — always show the full proposed change list before any fs operation
 - **Removing a library never touches disk** — it forgets the library and its scans. `moves.log`
   stays next to the library, so past moves survive the removal and can still be undone

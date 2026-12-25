@@ -4,6 +4,7 @@ const disk = require('./disk-writes')
 const { isInsideRoot } = require('./paths')
 const { fileMoves } = require('../shared/sidecars.mjs')
 const { sameEntry } = require('./preflight')
+const { isOsJunk } = require('./os-junk')
 
 // moves.log is an append-only event journal, one JSON object per line:
 //   { event: 'planned'|'moved'|'failed'|'skipped'|'undone',
@@ -347,21 +348,14 @@ async function moveFolder(proposal, libraryPath, batchId) {
   return withJournal({ from, to, status: 'moved', timestamp: new Date().toISOString(), recased }, journalError)
 }
 
-// Files an OS leaves in a folder on its own account: Finder's view settings
-// and AppleDouble resource forks (routine on a NAS browsed from a Mac), and
-// Explorer's thumbnail cache and folder settings. A folder holding only these
-// is empty to anyone who looks at it, and leaving it behind after a move is
-// exactly the clutter this tool exists to remove.
-const OS_JUNK = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini', '.localized'])
-const isOsJunk = name => OS_JUNK.has(name) || name.startsWith('._')
-
 // Tidy up the container folders an item just vacated, as far up as they are
 // empty: a track moved out of `Artist/Album/CD1/` can empty all three.
 // Bounded by the library root: an unguarded walk upwards from an arbitrary
 // path has no business calling rmdir, even where the current call sites
 // cannot reach past it.
 //
-// The junk is only deleted once it is the *only* thing in the folder, and only
+// A folder holding only what an OS left there is empty to anyone who looks at
+// it. That junk is only deleted once it is the *only* thing in the folder, and only
 // files — a folder inside is somebody's, and keeps its parent alive.
 function pruneEmptyAncestors(dir, libraryPath) {
   if (!libraryPath) return

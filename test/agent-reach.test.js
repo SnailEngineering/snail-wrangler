@@ -39,6 +39,7 @@ const MAY = [
 // neither list, and has to be put in one.
 const MAY_NOT = {
   'moves files, or reads the log of it': ['executeProposals', 'undoBatch', 'planUndo', 'listHistory', 'checkAllInterrupted'],
+  'deletes files, or looks for ones to': ['findClutter', 'stopFindingClutter', 'deleteClutter'],
   'approves': ['approveItem', 'approveMatching', 'getApproved', 'getActionCounts'],
   'edits, sets aside or keeps a copy': ['rebuildProposal', 'ignoreItem', 'keepCopy'],
   'stops, discards or clears': ['cancelScan', 'clearScan', 'clearCache', 'dismissInterrupted'],

@@ -10,6 +10,7 @@ const STOP = 1
 const STAY = 2
 
 function question(jobs) {
+  const cleaning = jobs.every(job => job.kind === 'clean')
   const undoing = jobs.every(job => job.kind === 'undo')
   const names = jobs.map(job => `“${job.libraryName}”`).join(' and ')
   const [only] = jobs
@@ -22,8 +23,10 @@ function question(jobs) {
     defaultId: FINISH,
     cancelId: STAY,
     noLink: true,
-    message: `Snail Wrangler is still ${undoing ? 'undoing moves' : 'moving files'} in ${names}${progress}.`,
-    detail: undoing
+    message: `Snail Wrangler is still ${cleaning ? 'deleting system files' : undoing ? 'undoing moves' : 'moving files'} in ${names}${progress}.`,
+    detail: cleaning
+      ? 'If you stop, the files that have not been deleted yet stay where they are.'
+      : undoing
       ? 'If you stop, the item being put back is finished and the rest stay where they are. You can undo them later from Move history.'
       : 'If you stop, the item being moved is finished and the rest stay where they are, still approved. What has moved can be undone from Move history.',
   }

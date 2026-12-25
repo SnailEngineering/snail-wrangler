@@ -8,6 +8,7 @@ const { editOperations } = require('./edits')
 const { scanOperations } = require('./scans')
 const { moveOperations } = require('./moves')
 const { suggestionOperations } = require('./suggestions')
+const { clutterOperations } = require('./clutter')
 
 // Everything the app can be asked to do, by concern, as plain functions. Nothing
 // in here knows about Electron: `host` is what a window would provide, and
@@ -43,6 +44,7 @@ function createOperations({ db, work, host, events = createEvents() }) {
   const { correctionFor, ...edits } = editOperations(shared)
   return {
     ...libraryOperations(shared), ...items, ...edits, ...scanOperations(shared), ...moveOperations(shared),
+    ...clutterOperations(shared),
     // Accepting one is an approval, an edit or a choice of copy like any other.
     ...suggestionOperations({ ...shared, ...items, ...edits, correctionFor, suggestedItems }),
   }

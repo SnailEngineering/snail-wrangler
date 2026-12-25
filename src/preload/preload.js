@@ -100,6 +100,12 @@ contextBridge.exposeInMainWorld('electron', {
   planUndo: (libraryId, batchId) => invoke('history:plan-undo', libraryId, batchId),
   undoBatch: (libraryId, batchId) => invoke('history:undo', libraryId, batchId),
 
+  // What an OS left in a library's folders: { token, count, bytes, kinds, files, unread }.
+  // Null when it was stopped. Deleting takes that token, and only what was listed.
+  findClutter: libraryId => invoke('clutter:find', libraryId),
+  stopFindingClutter: libraryId => invoke('clutter:stop', libraryId),
+  deleteClutter: (libraryId, token) => invoke('clutter:delete', libraryId, token),
+
   // The provider behind these is whichever one the library's media type uses.
   // `narrow` is whatever the type says a search is narrowed by beside the
   // title — an author for a book, a year for a film.
@@ -125,4 +131,6 @@ contextBridge.exposeInMainWorld('electron', {
   onSuggestionsChanged: on('suggestions:changed'),
   onExecuteProgress: on('execute:progress'),
   onUndoProgress: on('undo:progress'),
+  // { libraryId, phase: 'looking' | 'deleting', done, total }
+  onClutterProgress: on('clutter:progress'),
 })

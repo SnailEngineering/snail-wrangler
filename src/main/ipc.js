@@ -63,6 +63,10 @@ const channelsFor = (operations, agentAccess) => ({
   'history:plan-undo': operations.planUndo,
   'history:undo': operations.undoBatch,
 
+  'clutter:find': operations.findClutter,
+  'clutter:stop': operations.stopFindingClutter,
+  'clutter:delete': operations.deleteClutter,
+
   'agent:status': agentAccess.status,
   'agent:set-access': agentAccess.set,
   'agent:copy-setup': agentAccess.copySetup,

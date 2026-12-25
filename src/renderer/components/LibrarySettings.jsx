@@ -10,7 +10,7 @@ import { scanTime, count } from '../format'
 // LibraryConfig screen's region picker and cache stats ended up, now that the
 // home screen — not a single hardcoded path — is what the app opens on.
 
-export default function LibrarySettings({ card, walking, onBack, onSaved, onRemoved, onHistory, onDiscardScan }) {
+export default function LibrarySettings({ card, walking, onBack, onSaved, onRemoved, onHistory, onCleanUp, onDiscardScan }) {
   const [name, setName] = useState(card.name)
   const [rootPath, setRootPath] = useState(card.rootPath)
   const [options, setOptions] = useState(card.options ?? {})
@@ -217,6 +217,7 @@ export default function LibrarySettings({ card, walking, onBack, onSaved, onRemo
         <h2>Scans and history</h2>
         <div className="settings-actions left">
           <button onClick={onHistory}>Move history</button>
+          <button onClick={onCleanUp}>Clean up system files</button>
           {card.scanId && (
             <ConfirmButton onConfirm={attempt(onDiscardScan)} confirmLabel="Confirm discard">
               Discard current scan

@@ -122,3 +122,9 @@ test('disk work: one change at a time per library, and a failed one lets go', as
   await assert.rejects(job(1, () => { throw new Error('no') }), /no/)
   assert.equal(work.busy(), false)
 })
+
+test('quit guard: a clean-up is called one, and is not said to be undoable', () => {
+  const { message, detail } = question([{ libraryId: 1, libraryName: 'Films', kind: 'clean', current: 3, total: 9 }])
+  assert.equal(message, 'Snail Wrangler is still deleting system files in “Films” (3 of 9).')
+  assert.doesNotMatch(detail, /undone|undo/)
+})

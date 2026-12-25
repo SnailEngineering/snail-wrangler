@@ -193,6 +193,9 @@ button.primary:hover:not(:disabled) {
 .history-entry-reason { color: var(--danger); }
 .history-entry.more { color: var(--text-muted); font-style: italic; }
 .undo-result .failures { margin-top: 0.5rem; max-width: none; }
+.clutter-kinds { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; font-size: 0.85rem; }
+.clutter-kinds code { font-family: var(--mono); }
+.clutter-files { border-top: 1px solid var(--border); border-radius: var(--radius); }
 
 .link-btn {
   background: transparent;

@@ -71,6 +71,9 @@ This tool moves folders and files inside a library you care about, so:
   is not a setting you can turn on for an audiobook library, and it is not a default waiting to be
   flipped — it is refused twice over, once before a batch is planned and once inside the code that
   does the renaming.
+- **Cleaning up is only for system files.** "Clean up system files" in a library's settings lists every
+  `.DS_Store`, `Thumbs.db`, `desktop.ini` and `._` file there, and deletes those once you confirm. It is the one
+  thing here that cannot be undone, and the one time a file inside an audiobook folder is touched.
 - **Renaming files is opt-in, per media type.** Audiobooks never does it. Movies does it for one
   job: a film sitting loose in a library, which cannot be filed without moving the file — off until
   you switch it on, and when you do, the film's subtitles, `.nfo` and artwork are renamed with it,

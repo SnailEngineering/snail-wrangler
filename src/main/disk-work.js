@@ -1,4 +1,4 @@
-// The moves and undos under way: what is touching a library's files right now.
+// The moves, undos and clean-ups under way: what is touching a library's files right now.
 //
 // Quitting asks this before it lets the app go, and a second move or undo in a
 // library is refused while the first is still running: each was checked against
@@ -15,8 +15,9 @@ function createDiskWork() {
 
   // Refuses while a library's files are being moved.
   function assertIdle({ id, name }) {
-    if ([...jobs].some(job => job.libraryId === id)) {
-      throw new Error(`"${name}" is still being changed by a move or an undo. Wait for it to finish, then try again.`)
+    const busy = [...jobs].find(job => job.libraryId === id)
+    if (busy) {
+      throw new Error(`"${name}" is still being changed by ${busy.kind === 'clean' ? 'a clean-up' : 'a move or an undo'}. Wait for it to finish, then try again.`)
     }
   }
 

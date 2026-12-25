@@ -127,6 +127,24 @@ test('a loose film moves as its card says, and is put back after a restart', LIM
   await app.close()
 })
 
+test('system files are listed first, and go only once that is confirmed', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Audio', ['Ann/One/a.m4b', 'Ann/One/cover.jpg', 'Ann/One/.DS_Store', 'Ann/Thumbs.db'])
+  f.prepare(({ addLibrary }) => { addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' }) })
+  const before = filesIn(root)
+  const app = await launch(f)
+  await app.click('Library settings', library('Audio'))
+  await app.click('Clean up system files')
+  await app.click('Delete 2 files')
+  await app.see(/Confirm: delete 2 files/)
+  assert.deepEqual(filesIn(root), before, 'the first click only asks')
+  await app.click('Confirm: delete 2 files')
+  await app.see(/Deleted 2 files/)
+  await app.see(/Nothing to clean up/)
+  assert.deepEqual(Object.keys(filesIn(root)).sort(), ['Ann/One/a.m4b', 'Ann/One/cover.jpg'])
+  await app.close()
+})
+
 test('an edit that makes an item a copy of another says so at once', LIMIT, async t => {
   const f = fixture(t)
   const root = f.library('Audio', ['Books/One [B000000001]/a.m4b', 'Books/Two [B000000002]/a.m4b'])
