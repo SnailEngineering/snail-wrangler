@@ -47,3 +47,23 @@ test('writeFileAtomic: a failed write leaves the previous file intact', () => {
   assert.equal(fs.readFileSync(target, 'utf8'), 'original')
   assert.deepEqual(fs.readdirSync(dir), ['out.json'], 'no temp file left over')
 })
+
+test('writeFileAtomic: a file with a mode has it from the start, and is never one that was there', { skip: process.platform === 'win32' }, t => {
+  const dir = tmpDir()
+  const target = path.join(dir, 'secret.json')
+  const tmp = path.join(dir, `.secret.json.${process.pid}.tmp`)
+  fs.writeFileSync(target, 'old', { mode: 0o644 })
+  fs.writeFileSync(tmp, 'left by a crash', { mode: 0o644 })
+  const before = process.umask(0)
+  t.after(() => process.umask(before))
+  const { openSync } = fs
+  const modes = []
+  t.mock.method(fs, 'openSync', (...args) => {
+    const fd = openSync(...args)
+    modes.push(fs.fstatSync(fd).mode & 0o777)
+    return fd
+  })
+  writeFileAtomic(target, 'secret', { mode: 0o600 })
+  assert.deepEqual([modes, fs.statSync(target).mode & 0o777, fs.readFileSync(target, 'utf8')], [[0o600], 0o600, 'secret'])
+  assert.deepEqual(fs.readdirSync(dir), ['secret.json'])
+})

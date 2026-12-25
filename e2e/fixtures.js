@@ -40,7 +40,7 @@ function fixture(t) {
     prepare(fill) {
       const db = open(path.join(userData, 'snail-wrangler.db'))
       try {
-        fill({ cache: provider => cacheRepo.forProvider(db, provider), addLibrary: options => session.addLibrary(db, options) })
+        fill({ db, cache: provider => cacheRepo.forProvider(db, provider), addLibrary: options => session.addLibrary(db, options) })
       } finally {
         db.close()
       }

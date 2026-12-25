@@ -1,8 +1,12 @@
+const fs = require('fs')
+const path = require('path')
+const { visible } = require('../ignored')
 const session = require('../session')
 const templates = require('../templates')
 const scansRepo = require('../db/repo/scans')
 const itemsRepo = require('../db/repo/items')
 const { transaction } = require('../db')
+const { editedConfidence } = require('../media/edit')
 
 // How many enriched books to gather before writing them. Each write is an
 // indexed UPDATE, so the batch is only about amortising transaction overhead
@@ -16,7 +20,7 @@ const KEEP_SCANS = 3
 
 // The lookups that run behind a scan: what each item turns out to be, and where it should go.
 function createEnrichment(app) {
-  const { db, send, enrichments, unfinished } = app
+  const { db, events, enrichments, unfinished } = app
 
   // --- enrichment ---------------------------------------------------------
 
@@ -37,7 +41,9 @@ function createEnrichment(app) {
     // is exactly the shape of a bad title-search match calcifying across
     // every rescan forever — the fix has to re-identify, not carry it over.
     const byId = identity && carriedOver.get(identity)
-    const carried = (byId && !byId.editedAt && byId) || (identity == null && carriedOver.get(item.relativePath)) || null
+    const known = (byId && !byId.editedAt && byId) || (identity == null && carriedOver.get(item.relativePath)) || null
+    // A type can say that a match made before would not be made now.
+    const carried = known && type.stillHolds?.(item, known.metadata, run.asking) === false ? null : known
 
     let metadata = carried?.metadata ?? null
     let lookupError = null
@@ -48,12 +54,26 @@ function createEnrichment(app) {
 
     let stale = false
     let refresh = null
+    let putBack = false
+    let lookupLeft = null
     if (!metadata) {
-      const res = await type.identify(item, cache, options)
-      metadata = res.metadata
+      const res = await type.identify(item, cache, options, { scan: run.asking, again: !!known }).catch(err => {
+        // Reported by `enrichOrReport`, but not at the price of a match it had.
+        if (!known) throw err
+        console.error(`[scan] ${item.relativePath}:`, err)
+        return { metadata: null, error: messageOf(err) }
+      })
       lookupError = res.error
-      matchScore = res.matchScore ?? 0
-      usedApi = !!metadata && !res.fromCache
+      // A match let go of to be made anew, and nobody to make it: it was the best
+      // there is, and is what it was before. `later` is a type leaving it for the
+      // next scan to ask about.
+      putBack = !!known && !res.metadata && !!(res.error || res.later)
+      // Why the provider had no say in it, for `itemsRepo.lookupsLeft` to count.
+      if (res.later) lookupLeft = 'later'
+      else if (res.error) lookupLeft = res.unasked ? 'unasked' : 'failed'
+      metadata = putBack ? known.metadata : res.metadata
+      matchScore = putBack ? known.matchScore : res.matchScore ?? 0
+      usedApi = !putBack && !!metadata && !res.fromCache
       stale = !!res.stale
       refresh = res.refresh ?? null
     }
@@ -65,7 +85,7 @@ function createEnrichment(app) {
     let layoutError = null
     if (metadata) {
       try {
-        proposed = type.propose(item, metadata, libraryPath, { matchScore, pattern })
+        proposed = type.propose(item, metadata, libraryPath, { matchScore, pattern, putBack })
       } catch (err) {
         if (!(err instanceof templates.TemplateError)) throw err
         layoutError = err.message
@@ -80,6 +100,8 @@ function createEnrichment(app) {
         matchScore,
         item: {
           ...proposal,
+          // No surer than it was.
+          confidence: putBack ? Math.min(proposal.confidence, known.confidence) : proposal.confidence,
           proposedRelativePath,
           diff,
           // Any difference is offerable; `structural` is what separates a
@@ -92,15 +114,17 @@ function createEnrichment(app) {
           cosmetic: diff.cosmetic,
           issues: type.computeIssues(item, metadata, diff),
           lookupError: null,
+          lookupLeft,
           pending: false,
           edited: false,
         },
         usedApi,
-        lookupError: null,
+        // Counted against the scan, though the item has what it had.
+        lookupError,
       }
     }
 
-    return unresolved(item, type, { metadata: layoutError ? metadata : null, matchScore, layoutError, lookupError })
+    return unresolved(item, type, { metadata: layoutError ? metadata : null, matchScore, layoutError, lookupError: layoutError ? null : lookupError, lookupLeft })
   }
 
   // The hand edit this item carries, if it has one. An edit belongs to the item
@@ -109,11 +133,15 @@ function createEnrichment(app) {
   // name it has now states the edit's own id, and nothing else has it: not an
   // unedited item before, and no second folder now.
   function editFor(item, run, carriedOver) {
-    const here = carriedOver.edits.get(item.relativePath)
+    const here = carriedOver.edits.get(item.relativePath) ?? (item.kind === 'file' ? null : carriedOver.filed.get(item.relativePath))
     if (here) return here
     const identity = run.type.identityOf?.(item) ?? null
     const known = identity && carriedOver.get(identity)
-    return known?.editedAt && !run.present.has(known.editedAt) && run.claims.get(identity) === 1 ? known : null
+    if (!known?.editedAt || run.present.has(known.editedAt) || run.claims.get(identity) !== 1) return null
+    // The title it kept was the one in its name, which it may not have any longer.
+    if (item.nameTitle === known.metadata.keptTitle) return known
+    const { keptTitle: _, ...metadata } = known.metadata
+    return { ...known, metadata }
   }
 
   // What a scan found, as `editFor` asks about it.
@@ -134,10 +162,10 @@ function createEnrichment(app) {
       return {
         stale: false, refresh: null, matchScore: 0, usedApi: false, lookupError: null,
         item: {
-          ...proposal, proposedRelativePath, diff,
+          ...proposal, proposedRelativePath, diff, confidence: editedConfidence(metadata, proposal.confidence),
           changed: diff.changed, structural: diff.structural, cosmetic: false,
-          issues: run.type.computeIssues(item, metadata, diff),
-          lookupError: null, pending: false, edited: true,
+          issues: run.type.computeIssues({ ...item, edited: true }, metadata, diff),
+          lookupError: null, lookupLeft: null, pending: false, edited: true,
         },
       }
     } catch (err) {
@@ -147,7 +175,7 @@ function createEnrichment(app) {
   }
 
   // An item with nowhere to go, saying why.
-  function unresolved(item, type, { metadata = null, matchScore = 0, layoutError = null, lookupError = null, edited = false } = {}) {
+  function unresolved(item, type, { metadata = null, matchScore = 0, layoutError = null, lookupError = null, lookupLeft = null, edited = false } = {}) {
     const issues = type.computeIssues(item, null)
     if (layoutError) {
       issues.push({ code: 'layout_unfillable', label: layoutError, severity: 'warning' })
@@ -170,6 +198,7 @@ function createEnrichment(app) {
         diff: null,
         issues,
         lookupError,
+        lookupLeft,
         pending: false,
         edited,
       },
@@ -202,6 +231,15 @@ function createEnrichment(app) {
     run.pending = []
   }
 
+  // What two things would share is only looked for once everything is looked up, so
+  // whoever approves or moves something before that asks first.
+  function holdBefore(libraryId, scanId) {
+    const run = enrichments.get(libraryId)
+    if (run?.scanId !== scanId || !run.type?.folderOfOne) return
+    flush(run)
+    itemsRepo.holdShared(db, scanId, run.type.folderOfOne)
+  }
+
   // The run itself failed: the database would not take a write, say. Whatever
   // state that leaves, the library must stop reading "Scanning…" and the review
   // screen must be told, so nothing in here may throw.
@@ -221,20 +259,17 @@ function createEnrichment(app) {
     counts.analysed -= run.pending.length
     run.pending = []
     try {
+      if (run.type.folderOfOne) itemsRepo.holdShared(db, run.scanId, run.type.folderOfOne)
       scansRepo.update(db, run.scanId, { ...counts, status, finishedAt: new Date().toISOString() })
     } catch (updateErr) {
       // Left reading "enriching", and settled as interrupted at the next launch.
       console.error(`[scan] library ${run.libraryId}: the scan could not be marked stopped:`, updateErr)
     }
 
-    try {
-      send('metadata:done', {
-        libraryId: run.libraryId, scanId: run.scanId, ...counts,
-        cancelled: true, enriching: false, error: messageOf(err),
-      })
-    } catch (sendErr) {
-      console.error(`[scan] library ${run.libraryId}: the window could not be told:`, sendErr)
-    }
+    events.emit('metadata:done', {
+      libraryId: run.libraryId, scanId: run.scanId, ...counts,
+      cancelled: true, enriching: false, error: messageOf(err),
+    })
   }
 
   // Refresh entries that were served stale, quietly, after the visible pass is
@@ -264,6 +299,14 @@ function createEnrichment(app) {
     const staleTargets = new Map()
 
     run.pending = []
+    // The type's own, to remember what it asked and was not answered in this scan, and
+    // what the items it is to look up were matched to before.
+    run.asking = type.startLookups?.({
+      tracks: items.filter(item => !editFor(item, run, carriedOver))
+        .map(item => ({ item, metadata: carriedOver.get(item.relativePath)?.metadata ?? null })),
+      copied: run.copied ?? [],
+      pattern: run.pattern,
+    }) ?? {}
     run.stats = () => ({
       analysed: done,
       discovered: items.length,
@@ -297,30 +340,29 @@ function createEnrichment(app) {
         for (const t of targets) if (t != null) staleTargets.set(JSON.stringify(t), t)
       }
 
-      const record = session.toRecord(enriched, { matchScore, type })
-      // Approved last scan for a different proposal than this one: the user
-      // never saw where this would go, so it is not approved any more.
-      if (run.approvedBefore?.has(record.relPath) && run.approvedBefore.get(record.relPath) !== record.proposedRelPath) {
-        record.approved = false
-      }
-      run.pending.push(record)
+      // Edited by hand while this was being looked up: that stands, and is what is shown.
+      const row = itemsRepo.getByRelPath(db, scanId, enriched.relativePath)
+      const settled = !!row && !row.pending
+      if (!settled) run.pending.push(session.toRecord(enriched, { matchScore, type }))
       done++
       if (run.pending.length >= WRITE_BATCH) flush(run)
 
       // Whether it is approved or ignored is the user's, and either may have
       // changed since the walk read it.
-      const { approved: _a, ignored: _i, ...shown } = enriched
-      send('metadata:item', { libraryId, scanId, item: shown, done, total: items.length })
+      const { approved: _a, ignored: _i, ...shown } = settled ? session.toItem(run.libraryPath, row, type) : enriched
+      events.emit('metadata:item', { libraryId, scanId, item: shown, done, total: items.length })
     }
 
     if (run.discarded) return
     flush(run)
+    // With what a scan of one folder took over from the last one.
+    if (type.folderOfOne) itemsRepo.holdShared(db, scanId, type.folderOfOne)
     scansRepo.update(db, scanId, { ...run.stats(), finishedAt: new Date().toISOString() })
     scansRepo.prune(db, libraryId, KEEP_SCANS)
     if (enrichments.get(libraryId) === run) enrichments.delete(libraryId)
     unfinished.delete(run)
 
-    send('metadata:done', { libraryId, scanId, ...progress() })
+    events.emit('metadata:done', { libraryId, scanId, ...progress(), ...itemsRepo.lookupsLeft(db, scanId) })
 
     // Not awaited: the library is already usable and this only warms the cache
     // for next time.
@@ -332,26 +374,45 @@ function createEnrichment(app) {
   // Metadata already resolved by a previous scan of this library, keyed by the
   // type's own identity and by relative path, so a rescan does not re-fetch
   // something it already knows.
-  function carryOverFrom(libraryId) {
+  function isFiled({ relPath, name, extra }, type, rootPath) {
+    const folder = path.dirname(relPath)
+    if (folder === '.') return false
+    try {
+      return type.isAllIn({ name, sidecars: extra?.sidecars ?? [], entries: visible(fs.readdirSync(path.join(rootPath, folder), { withFileTypes: true })) })
+    } catch {
+      return false
+    }
+  }
+
+  function carryOverFrom({ id: libraryId, rootPath }, type) {
     const previous = scansRepo.latest(db, libraryId)
     const carried = new Map()
     // Hand edits, by path: see editFor.
     carried.edits = new Map()
+    // And by the folder that a loose file was filed into, which is the item from then on:
+    // as long as that file is what the folder holds, and nothing else could be meant.
+    carried.filed = new Map()
     if (!previous) return carried
     const items = itemsRepo.listForScan(db, previous.id).filter(item => item.metadata)
     // Edited ones first, so that what a provider said about an id is what
     // anything else with that id gets.
     for (const item of [...items.filter(i => i.edited), ...items.filter(i => !i.edited)]) {
       if (item.edited) {
-        const edit = { metadata: item.metadata, matchScore: null, editedAt: item.relPath }
+        // An id made of other fields is made again from them: an edit saved by an
+        // earlier version may have been left with the one it had before.
+        const metadata = type.withOwnId?.(item.metadata) ?? item.metadata
+        const edit = { metadata, matchScore: null, editedAt: item.relPath }
+        const id = type.withOwnId ? type.externalIdOf(metadata) : item.externalId
         carried.edits.set(item.relPath, edit)
-        if (item.externalId) carried.set(item.externalId, edit)
+        if (item.kind === 'file' && type.isAllIn && isFiled(item, type, rootPath)) carried.filed.set(path.dirname(item.relPath), edit)
+        if (id) carried.set(id, edit)
         continue
       }
       const known = {
         metadata: item.metadata,
         // Null rather than 0: "unscored" is what lets a type judge for itself.
         matchScore: item.matchScore > 0 ? item.matchScore : null,
+        confidence: item.confidence,
       }
       if (item.metadata.asin) carried.set(item.metadata.asin, known)
       if (item.externalId) carried.set(item.externalId, known)
@@ -360,7 +421,7 @@ function createEnrichment(app) {
     return carried
   }
 
-  return { editFor, sightings, messageOf, flush, failEnrichment, runEnrichment, carryOverFrom }
+  return { editFor, sightings, messageOf, flush, holdBefore, failEnrichment, runEnrichment, carryOverFrom }
 }
 
 module.exports = { createEnrichment }

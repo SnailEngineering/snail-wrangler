@@ -12,6 +12,15 @@ const quote = code => `'${String(code).replace(/'/g, "''")}'`
 const anyIssue = codes =>
   `EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id AND issue.code IN (${codes.map(quote).join(', ')}))`
 
+// Something is wrong with it: an issue that is more than its type's `remarks`, or a
+// move that would put it where it belongs, which a remark must not hide. A type with
+// no remarks has an issue for everything it counts.
+const needsAttention = (remarks = []) => {
+  if (remarks.length === 0) return 'EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)'
+  return `(EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id AND issue.code NOT IN (${remarks.map(quote).join(', ')}))
+    OR (item.structural = 1 AND item.proposed_rel_path IS NOT NULL))`
+}
+
 // Looked up, and nothing was found. Not one still waiting, and not one whose
 // lookup failed: that says nothing about whether the provider knows it, and
 // carries an issue of its own.
@@ -27,10 +36,60 @@ const IGNORED_TAB = {
   where: IGNORED,
 }
 
+// Whether an item is still what it was when something was suggested about it: going to
+// the same place, and matched to the same thing.
+const STILL_ABOUT = '(suggestion.basis IS item.proposed_rel_path AND suggestion.basis_id IS item.external_id)'
+
+// How a suggestion stands as things are now, whatever has happened to its item since:
+//
+//   open       the owner can accept it
+//   ignored    its item is
+//   waiting    its item is still to be looked up
+//   outdated   the item is no longer what it was about
+//   done       the owner has done it already, without it
+//   accepted, dismissed
+//
+// Which copies of an item there are is not in any column, so what depends on that is
+// handed in, as the ids of suggestions: see `standingOf` in operations/copies.js.
+const idList = ids => ids.map(Number).join(', ')
+const suggestionState = ({ lapsed = [], done = [] } = {}) => `CASE
+  WHEN suggestion.status <> 'open' THEN suggestion.status
+  WHEN ${IGNORED} THEN 'ignored'
+  WHEN item.pending = 1 THEN 'waiting'
+  WHEN NOT ${STILL_ABOUT} OR suggestion.id IN (${idList(lapsed)}) THEN 'outdated'
+  WHEN suggestion.kind = 'approve' AND ${diffFlag('changed')} = 0 THEN 'outdated'
+  WHEN (suggestion.kind = 'approve' AND item.approved = 1) OR suggestion.id IN (${idList(done)}) THEN 'done'
+  ELSE 'open' END`
+
+// The states a suggestion can be asked for by. What the owner said no to is among them for
+// as long as the same again would be answered with that, and what was accepted is not.
+const SUGGESTION_STATES = ['open', 'waiting', 'ignored', 'outdated', 'done', 'dismissed']
+const onRecord = ({ lapsed = [] } = {}) => `(suggestion.status = 'open'
+  OR (suggestion.status = 'dismissed' AND ${STILL_ABOUT} AND suggestion.id NOT IN (${idList(lapsed)})))`
+
+// Items with a suggestion that stands so.
+function suggestedAs(state, standing) {
+  if (!SUGGESTION_STATES.includes(state)) throw new Error(`A suggestion is one of: ${SUGGESTION_STATES.join(', ')}.`)
+  return `EXISTS (SELECT 1 FROM suggestion WHERE suggestion.item_id = item.id AND ${onRecord(standing)} AND ${suggestionState(standing)} = '${state}')`
+}
+
+const AGENT_TAB = 'agent'
+const agentTab = standing => ({
+  id: AGENT_TAB,
+  label: 'Agent suggestions',
+  help: 'What an agent has suggested and you have not decided about. Nothing is done about one unless you accept it.',
+  where: `EXISTS (SELECT 1 FROM suggestion WHERE suggestion.item_id = item.id AND suggestion.status = 'open' AND ${suggestionState(standing)} = 'open')`,
+})
+
+// An agent says it is matched to the wrong thing, and nobody has decided about that.
+const DOUBTED = `EXISTS (SELECT 1 FROM suggestion WHERE suggestion.item_id = item.id AND suggestion.status = 'open'
+  AND suggestion.kind = 'rematch' AND ${STILL_ABOUT})`
+
 // A type's filters as the review screen uses them. "All" is everything found,
-// ignored or not; every other tab is work, and an ignored item is not.
-const forReview = filters => [
-  ...(filters ?? [ALL]).map(f => (f.id === 'all' ? f : { ...f, where: `(${f.where}) AND NOT (${IGNORED})` })),
+// ignored or not; every other tab is work, and an ignored item is not. `standing` is
+// for `suggestionState`.
+const forReview = (filters, standing) => [
+  ...[...(filters ?? [ALL]), agentTab(standing)].map(f => (f.id === 'all' ? f : { ...f, where: `(${f.where}) AND NOT (${IGNORED})` })),
   IGNORED_TAB,
 ]
 
@@ -78,4 +137,4 @@ function describe(filters) {
   return (filters ?? []).map(({ id, label, help }) => ({ id, label, help }))
 }
 
-module.exports = { NOT_IDENTIFIED, IGNORED, forReview, whereFor, describe, diffFlag, anyIssue, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }
+module.exports = { NOT_IDENTIFIED, IGNORED, AGENT_TAB, STILL_ABOUT, DOUBTED, SUGGESTION_STATES, suggestionState, onRecord, suggestedAs, forReview, whereFor, describe, diffFlag, anyIssue, needsAttention, searchText, DEFAULT_SEARCH_FIELDS, likePattern, ALL }

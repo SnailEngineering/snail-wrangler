@@ -4,11 +4,13 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 const { shelf } = require('./support/shelf')
+const { dyingAt } = require('./support/dying-at')
 const executor = require('../src/main/executor')
 const history = require('../src/main/history')
 const session = require('../src/main/session')
 const { reconcile, settleLog, QUIET_FOR } = require('../src/main/reconcile')
 const { open } = require('../src/main/db')
+const { createDiskWork } = require('../src/main/disk-work')
 const movesRepo = require('../src/main/db/repo/moves')
 
 const fixture = files => {
@@ -179,10 +181,9 @@ async function dieInUndo(t, h, nth, { before = false, unannounced = false } = {}
     if (last && before) gone()
     real(a, b)
   })
-  h.win.on = (c, d) => { if (c === 'undo:progress' && d.current === nth + 1) throw new Error('died') }
+  h.start({ work: dyingAt(createDiskWork(), nth + 1) })
   await assert.rejects(h.invoke('history:undo', h.library.id, h.batchId), /died/)
   t.mock.restoreAll()
-  h.win.on = null
 }
 
 for (const [name, how, back] of [

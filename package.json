@@ -13,12 +13,14 @@
     "dev:electron": "wait-on http://localhost:5173 && electron .",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "node --test test/*.test.js",
+    "test": "node --require ./test/support/temp.js --test test/*.test.js",
     "e2e": "node scripts/check-electron.js && npm run build && node --test e2e/app.e2e.js",
+    "headless": "node src/agent/headless.js",
     "dist": "npm run build && electron-builder",
     "dist:dir": "npm run build && electron-builder --dir"
   },
   "dependencies": {
+    "@modelcontextprotocol/server": "2.6.0",
     "music-metadata": "^11.16.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -45,7 +47,10 @@
     "files": [
       "src/**/*",
       "dist/**/*",
-      "package.json"
+      "package.json",
+      "!**/node_modules/**/*.map",
+      "!**/node_modules/**/*.d.{cts,mts}",
+      "!node_modules/zod/src/**"
     ],
     "directories": {
       "output": "release",

@@ -75,6 +75,9 @@ function saveShared(db, name, value) {
   settingsRepo.set(db, SHARED_CREDENTIALS, value ? { ...rest, [name]: secrets.seal(value) } : rest)
 }
 
+// For a key that comes from somewhere other than a library's settings.
+const saveSharedCredential = (db, name, value) => saveShared(db, name, trimmed(value))
+
 // Whose key each of a library's shareable credentials is: its 'own', the
 // 'shared' one, or null for neither.
 function credentialSources(db, row) {
@@ -164,6 +167,7 @@ function describeLibrary(db, library) {
     name: library.name,
     rootPath: library.rootPath,
     layout: library.layout,
+    createdAt: library.createdAt,
     // The type's declared defaults underneath whatever this library was given,
     // so a setting added to a type later reaches libraries created before it.
     options: {
@@ -303,7 +307,7 @@ function describeType(type) {
   if (!type) return null
   const {
     id, label, kind, service, status, unit, metric, icon, settings, roles, names,
-    capabilities, idLabel, idField, templates, tokens, card, editFields, searchWith, dupeFields, searchHint,
+    capabilities, idLabel, idField, templates, tokens, card, editFields, record, searchFrom, searchWith, dupeFields, dupeId, dupeSplit, dupeNote, searchHint, notForAgents, remarks,
   } = type
   return {
     id, label, kind, service, status, unit, metric, icon, settings, idLabel, idField,
@@ -314,9 +318,20 @@ function describeType(type) {
     // without ever having been told what a film is.
     card: card ?? null,
     editFields: editFields ?? [],
+    // What one of its provider's records is known by, and what is taken from it
+    // beside the fields of the form.
+    record: record ?? null,
+    searchFrom: searchFrom ?? null,
     searchWith: searchWith ?? null,
     dupeFields: dupeFields ?? [],
+    dupeId: dupeId ?? idField ?? null,
+    dupeSplit: dupeSplit ?? [],
+    dupeNote: dupeNote ?? null,
     searchHint: searchHint ?? null,
+    // The issue codes that say what an item is, and nothing wrong with it.
+    remarks: remarks ?? [],
+    // Why its provider may not be asked for an agent, where it may not.
+    notForAgents: notForAgents?.why ?? null,
     // The layout presets this type offers and the tokens a hand-written
     // pattern may use, so the settings screen can offer both without knowing
     // that an audiobook has a series.
@@ -358,7 +373,7 @@ function libraryCards(db, { isScanning = () => false, isWalking = () => false } 
   return librariesRepo.list(db).map(row => {
     const library = describeLibrary(db, row)
     const type = mediaTypes.get(library.mediaType)
-    const { scan, items, issues, unidentified, pending } = librariesRepo.overview(db, library.id)
+    const { scan, items, issues, unidentified, pending } = librariesRepo.overview(db, library.id, { remarks: type?.remarks })
     return {
       ...library,
       type: describeType(type),
@@ -480,7 +495,7 @@ function describeScan(db, libraryId) {
       relativePath: s.relativePath,
       reason: s.reason,
     })),
-    scan: scanSummary(scan),
+    scan: { ...scanSummary(scan), ...itemsRepo.lookupsLeft(db, scan.id) },
   }
 }
 
@@ -597,6 +612,7 @@ function toRecord(item, { matchScore = 0, type = null } = {}) {
     pending: !!item.pending,
     edited: !!item.edited,
     lookupError: item.lookupError ?? null,
+    lookupLeft: item.lookupLeft ?? null,
     issues: item.issues ?? [],
   }
 }
@@ -604,7 +620,7 @@ function toRecord(item, { matchScore = 0, type = null } = {}) {
 module.exports = {
   globalSettings, saveGlobalSettings,
   activeLibrary, setActive, ensureLibrary, updateLibrary, listLibraries, libraryOr,
-  forRenderer, sealStoredCredentials, sharedCredentials, forgetSharedCredential, adoptSharedCredentials,
+  forRenderer, sealStoredCredentials, sharedCredentials, forgetSharedCredential, saveSharedCredential, adoptSharedCredentials,
   mediaTypeList, describeTypeFor, libraryCards, addLibrary, removeLibrary,
   currentScan, describeScan, clearScans, scanSummary,
   parkedIgnored, dropParkedIgnored, moveParkedIgnored,

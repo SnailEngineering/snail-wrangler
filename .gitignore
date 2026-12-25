@@ -20,3 +20,8 @@ release/
 
 # OS
 Thumbs.db
+
+# Keys. The sample shows which ones there are and holds none.
+.env
+.env.*
+!.env.sample

@@ -20,7 +20,7 @@ test('db: migrations bring an empty file up to the current version', () => {
     .all().map(r => r.name)
   assert.deepEqual(tables, [
     'app_setting', 'issue', 'item', 'library', 'metadata_cache',
-    'move', 'move_batch', 'scan', 'skipped',
+    'move', 'move_batch', 'scan', 'skipped', 'sqlite_sequence', 'suggestion',
   ])
   db.close()
 })

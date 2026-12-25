@@ -45,4 +45,8 @@ const parseJson = (v, fallback = null) => {
   try { return JSON.parse(v) } catch { return fallback }
 }
 
-module.exports = { open, transaction, bool, nullable, json, parseJson }
+// Goes up with every row that is written through this connection, which is the only one.
+// Something worked out from the database still holds for as long as this is the same.
+const changesSoFar = db => db.prepare('SELECT total_changes() AS n').get().n
+
+module.exports = { open, changesSoFar, transaction, bool, nullable, json, parseJson }

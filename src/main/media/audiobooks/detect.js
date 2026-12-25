@@ -1,5 +1,6 @@
 const path = require('path')
 const { extractAsin, ASIN_BODY } = require('./asin')
+const { parseBookFolder } = require('./folder-name')
 
 // What makes a folder an audiobook. The shared scanner walks the tree, guards
 // the depth and reports what it skipped; this answers the one question that
@@ -87,6 +88,11 @@ async function isDiscSet(dir, subdirs, readDir) {
   return false
 }
 
+// The fields this type reads off a folder name.
+function fieldsFromName(name) {
+  return { asin: extractAsin(name), nameTitle: parseBookFolder(name).title }
+}
+
 // One folder, one verdict: `item` (with the fields only this type knows how to
 // read off the name), `skip` with a reason the UI can report, or `recurse`.
 //
@@ -94,17 +100,17 @@ async function isDiscSet(dir, subdirs, readDir) {
 // the scanner can hand over its own `readDir` — the walk swallows unreadable
 // directories in one place and a media type should not have to repeat that.
 async function detectItem({ dir, entries, subdirs, readDir }) {
-  const asin = extractAsin(path.basename(dir))
+  const named = fieldsFromName(path.basename(dir))
 
   // Audio sitting directly in this folder makes it the book, whatever else it
   // contains.
   if (hasAudioFile(entries)) {
-    return { kind: 'item', fields: { asin } }
+    return { kind: 'item', fields: named }
   }
 
   // No audio here, but the children are the discs of one book.
   if (await isDiscSet(dir, subdirs, readDir)) {
-    return { kind: 'item', fields: { asin, multiDisc: true, discCount: subdirs.length } }
+    return { kind: 'item', fields: { ...named, multiDisc: true, discCount: subdirs.length } }
   }
 
   // Nothing below and no audio: an empty folder, or one holding only artwork
@@ -117,4 +123,4 @@ async function detectItem({ dir, entries, subdirs, readDir }) {
   return { kind: 'recurse' }
 }
 
-module.exports = { detectItem, looksLikeItemFolder, discOf, isDiscPartName, AUDIO_EXTENSIONS }
+module.exports = { detectItem, looksLikeItemFolder, discOf, fieldsFromName, isDiscPartName, AUDIO_EXTENSIONS }

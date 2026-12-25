@@ -130,6 +130,8 @@ test('session: the scan summary keeps the shape the renderer reads', () => {
     apiCalls: 4,
     apiErrors: 1,
     completedAt: scansRepo.get(db, scanId).startedAt,
+    // Nothing was left unasked.
+    kept: 0, later: 0, gaveUp: false,
   })
   db.close()
 })

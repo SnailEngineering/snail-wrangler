@@ -119,6 +119,108 @@ npm run e2e     # builds the window, then drives the real app on temp folders
 npm run dist    # packaged app for macOS / Windows / Linux
 ```
 
+## Letting an AI agent help
+
+An agent such as Claude Code can go through a library with you and point out what the app has wrong
+or is unsure of. It talks to the running app over MCP. This is **off until you turn it on**.
+
+An agent can:
+
+- **look** at what was found, what it was matched to, what is wrong and which moves are proposed;
+- **scan** a library or one folder of it, and look titles up online;
+- **suggest**, with a reason, that a move is right, that an item is something else, or which of
+  several copies to keep.
+
+It cannot approve, move, undo, edit or ignore anything, change a setting, or add or remove a library.
+A suggestion waits on the item's card on the review screen until you accept or dismiss it. Accepting
+another match corrects the match and approves nothing: you see where the item would go, and decide.
+One thing a suggestion does do by itself: an item that an agent says is matched wrongly is left out
+when you approve many at once.
+
+Film and TV libraries are hidden from agents altogether. They are looked up on TMDB, whose terms do
+not allow its data to be used with AI.
+
+### Turning it on
+
+Press **Agent access…** on the home screen and tick **Let AI agents on this computer connect**. The
+dialog then has a command to copy, and the same as JSON. Either one goes on working after a restart,
+as long as the app is open, this is turned on, and neither the app nor the clone has been moved.
+
+From a clone, the command looks like this:
+
+```
+node /path/to/snail-wrangler/src/agent/launcher.js --endpoint '/path/to/the app data folder/agent-access.json'
+```
+
+An installed app gives one that starts the app's own program instead. On Windows it gives only the
+JSON.
+
+**[Claude Code](https://code.claude.com/docs/en/mcp)** and
+**[Codex](https://learn.chatgpt.com/docs/extend/mcp)** take the command after a `--`:
+
+```
+claude mcp add --scope user snail-wrangler -- <the copied command>
+codex mcp add snail-wrangler -- <the copied command>
+```
+
+**[Claude Desktop](https://modelcontextprotocol.io/docs/develop/connect-local-servers)** (Settings →
+Developer → Edit Config, then restart it),
+**[Gemini CLI](https://geminicli.com/docs/tools/mcp-server)** (`~/.gemini/settings.json`) and many
+others take the JSON. If the file has an `mcpServers` already, add the `snail-wrangler` part to it:
+
+```json
+{
+  "mcpServers": {
+    "snail-wrangler": {
+      "command": "node",
+      "args": [
+        "/path/to/snail-wrangler/src/agent/launcher.js",
+        "--endpoint",
+        "/path/to/the app data folder/agent-access.json"
+      ]
+    }
+  }
+}
+```
+
+If the agent cannot find `node`, give its full path instead.
+
+So far this has only been run on macOS.
+
+### What the agent's model sees
+
+If your agent uses a cloud model, whatever the agent reads is sent there. For audiobook and music
+libraries that is the libraries' names, file and folder names with their paths inside the library,
+what an item was matched to (which for music is often the file's own tags), what is wrong with it,
+what a scan skipped and when it ran, what agents have suggested, and what you decided: what you have
+approved, edited, ignored, dismissed or chosen to keep.
+
+It is never given your API keys, where on your computer or NAS a library is, what is in your files
+beyond those tags, your move history, or that you have film and TV libraries at all.
+
+### Trying it without your libraries
+
+`npm run headless` is the same server with no window, on an empty profile and a temp folder of its
+own: a sandbox, for seeing what an agent does and for testing the app by driving it. There an agent can
+also add libraries, move, undo and decide about suggestions, because nothing outside that folder can
+be written to. Your own libraries and settings are not in it.
+
+```
+npm run headless -- --offline
+```
+
+That says where the sandbox is and waits for an agent. Ctrl+C ends it and deletes the sandbox. An
+agent has to start it itself, so for Claude Code, in the folder of the clone:
+
+```
+claude mcp add snail-wrangler-sandbox -- node src/agent/headless.js --offline
+```
+
+Then ask for something like "make a few badly named music folders in the sandbox, scan them, move them
+and undo it". `--offline` asks no provider anything, so music is filed from its tags alone; leave it
+out to have books and records looked up. `--keep` leaves the sandbox there afterwards, and
+`--dir <sandbox>` opens it again. Films and TV are never looked up here either.
+
 ## License
 
 MIT

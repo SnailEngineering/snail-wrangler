@@ -1,3 +1,5 @@
+const { sanitizeSegment } = require('../../paths')
+
 // Clean an author name into something fit to be a folder.
 //
 // Audible contributor strings are not curated for this purpose. Real records
@@ -94,4 +96,17 @@ function cleanAuthorNames(names) {
   return out
 }
 
-module.exports = { cleanAuthorName, cleanAuthorNames }
+// The same but for case and accents, whichever way the disk writes those.
+const folded = name => sanitizeSegment(name).normalize('NFKD').toLowerCase().replace(/(?<=\p{Script=Latin}\p{M}*)\p{M}/gu, '')
+const oneCase = name => name === name.toLowerCase() || name === name.toUpperCase()
+
+// The author's folder a book is in, where it is the record's author in another spelling.
+// Two records may spell one author two ways, and the books of both share the folder: it
+// keeps the name it has, or each scan would have it renamed for the other. One all in
+// small letters, or all in capitals, is put right, which no scan then undoes.
+function authorFolder({ segments }, author) {
+  if (!author || !(segments?.length > 1) || folded(segments[0]) !== folded(author)) return null
+  return oneCase(segments[0]) && !oneCase(sanitizeSegment(author)) ? null : segments[0]
+}
+
+module.exports = { cleanAuthorName, cleanAuthorNames, authorFolder }

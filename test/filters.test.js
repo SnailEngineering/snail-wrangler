@@ -138,6 +138,14 @@ const BOOKS = [
     metadata: null,
     issues: [issue('ep_export', 'error'), issue('anomaly')],
   },
+  {
+    rel: 'Books/The Hollow Crown [B000000001]',
+    metadata: { ...meta('The Hollow Crown', 'Ann Author'), asin: 'B000000002', folderAsin: 'B000000001' },
+    diff: diff({ author: true, structural: true }),
+    proposed: 'Ann Author/The Hollow Crown [B000000001]',
+    structural: true, confidence: 0.95,
+    issues: [issue('flat_books', 'error'), issue('different_edition')],
+  },
   { rel: 'theemporersblades', metadata: null, issues: [issue('anomaly')] },
   { rel: 'A/B/C/D/E/Too Deep', metadata: null, issues: [issue('deep_nesting')] },
   {

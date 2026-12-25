@@ -21,10 +21,13 @@ deliberately and the phase order carries real dependencies.
 - **File ops**: Node `fs` — folder moves, plus file renames for the types that declare the capability
 - **Package manager**: npm
 - **Entry point**: `npm start`
-- **Tests**: `npm test` (`node --test`)
+- **Tests**: `npm test` (`node --test`, with everything the tests write in one temp folder that goes
+  afterwards)
 - **End-to-end**: `npm run e2e` builds the renderer and drives the real app on temp folders, with its
   own profile and no network. It needs a display, so it is not part of `npm test`. Isolation lives in
   `e2e/app.js`; nothing in `src/` knows about it
+- **Agents**: an MCP server on the official SDK, pinned exactly and known to one file only
+  (`src/agent/protocol.js`). `npm run headless` is that server with no window, in a sandbox
 
 ## Media types
 
@@ -60,8 +63,8 @@ of them. A type has two halves:
 
 - **What it is:** name, icon, the noun for one item, its provider, the settings it needs from the
   user, its path `roles` (audiobooks are author / series / book), and `status` —
-  `ready` | `beta` | `coming-soon`. Every type has this, including the three with no implementation
-  behind them, which is what makes them render as "coming soon" rather than being special-cased.
+  `ready` | `beta` | `coming-soon`. A type can have this and nothing behind it yet, and then renders
+  as "coming soon" rather than being special-cased.
 - **What it does:** `detectItem`, `classifyAll`, `identify`, `propose`, `computeIssues`, its
   `filters` (SQL fragments over the `item` table), its layout `templates` and `tokens`, and a parser
   and comparer for the item folder's own name. Only a `ready` type has these. `mediaTypes.ready(id)`
@@ -71,6 +74,27 @@ of them. A type has two halves:
   valid value and which field another depends on), `searchWith`, `dupeFields` (what identifies one
   item when no provider id is known) and `searchFields`. All of it names fields, never values, which
   is why the same card renders a book and a film.
+
+Some declarations exist because the core got it wrong without them. Each is optional, and the core
+asks for it by name and never for the type:
+
+- **What may be done in bulk.** `neverBulk` is issue codes, `notBulk` the same as SQL for what no
+  issue says, and both are left out of every bulk action and its count. `notSafe` is only kept out of
+  "Select safe fixes"
+- **`remarks`** — issues that say what an item *is* (a special, a live album) and not that something
+  is wrong. Without it, everything filed correctly but remarked on reads as needing attention
+- **`stillHolds`** — whether a match carried over from the last scan would still be made. Without it a
+  bad match lasts for ever, since a rescan does not ask again. If nobody answers, the old match stays
+- **`outdated`** — why preflight refuses a move an earlier version proposed and somebody approved
+- **`dupeId`** — the id of one item, where `idField` is of something larger. Music's is the release,
+  and every track on a record would be a duplicate of the others
+- **`folderOfOne`** — a folder that may only hold one of something: two shows of one name go to one
+  folder, and are held for a person. It is asked of the whole scan again after an edit or an ignore
+- **`isAllIn`** — whether a loose film that was filed is all its folder holds. The folder is the item
+  from then on, and takes over the hand edit made to the file
+- **`record.beside`** — what a picked record changes that the form does not show, so that a suggestion
+  can say all that accepting it does
+- **`notForAgents`** — see Agents
 
 Adding a media type means adding a directory and one line in `media/index.js`.
 
@@ -182,6 +206,16 @@ Brent Weeks/Shadow's Edge [B002V8DLIM]   ← should be in Night Angel series
 ```
 **Fix**: Audnexus lookup reveals series membership; propose moving into series subfolder.
 
+### 7. An ASIN that cannot be taken at its word
+Neither of these is ever taken in bulk.
+`different_edition`: the folder's ASIN was not found and a title search matched another one. The folder
+**keeps its own ASIN** (`folderAsin`) and takes the rest from the match, because swapping it filed a book
+under another edition's id with nothing to show for it. `another_book`: the ASIN was found, and the
+record's title has next to nothing in common with the folder's.
+
+What of a title goes in the folder's name is decided in `title.js`. It is cut at a colon only where the
+book does not lose its name or its volume number with it.
+
 ## Movies: target directory structure
 
 ```
@@ -206,6 +240,8 @@ reported as a move the roles cannot name. Rules:
 - **A film in parts** is one item, filed as `Title (Year) - cd1.ext`, `- cd2.ext` (`parts.js`). A folder
   per disc is one film too, and nothing inside it is renamed (`discs.js`)
 - **A folder of videos** is one film unless its files clearly name different ones (`shelf.js`)
+- **An id in the folder's name** is that film, whatever a title search finds. Where the match is another,
+  the folder keeps its id and the item is held from bulk as `different_film` (`ids.js`)
 
 ## TMDB API
 
@@ -216,6 +252,9 @@ libraries share one key unless a library has its own (see Storage).
   nothing is retried without the year: the year in a folder name is often the thing that is wrong
 - `GET /movie/{id}?append_to_response=credits` — the IMDb id and the director, which a search result
   does not carry. Cached under the id, so later scans pay for it once
+- `GET /find/{imdb id}?external_source=imdb_id` — for a folder that names its film by an IMDb id
+
+TMDB's terms do not allow its data to be used with AI. That is what `notForAgents` is for.
 
 ## Audnexus API
 
@@ -247,8 +286,8 @@ No API key required. Rate-limit politely (1 req/s is fine).
    top-level folder declares `classifiesLocally` (music, so the rest of the library's tags are not
    read again)
 2. **Classify** — tag each item from its folder name and depth alone. Audiobook classifications are
-   `clean`, `needs_number`, `flat_books`, `ep_export`, `duplicate`, `anomaly`. Issues are a separate,
-   richer layer computed once metadata is in hand (`root_level_series_book`, `wrong_author`,
+   `clean`, `needs_number`, `flat_books`, `ep_export`, `duplicate`, `deep_nesting`, `anomaly`. Issues are
+   a separate, richer layer computed once metadata is in hand (`root_level_series_book`, `wrong_author`,
    `missing_asin`, `deep_nesting`, …) and are what the filter bar is built on
 3. **Fetch metadata** — query the type's provider (id lookup where an id is embedded in the name,
    title search otherwise), through the shared cache
@@ -256,7 +295,8 @@ No API key required. Rate-limit politely (1 req/s is fine).
    a confidence score. The filter tabs, the path roles, the layout presets and the words for what a
    move fixes all come from the media type over IPC, so the review screen renders a TV library
    without being changed
-5. **Approve / edit / skip** — user acts on each proposal; bulk-approve by filter
+5. **Approve / edit / skip** — user acts on each proposal; bulk-approve by filter. What an agent
+   suggested is on the item's card, to accept or dismiss
 6. **Execute** — move in a single pass, writing a `moves.log` journal alongside the library
 7. **Summary** — what moved, what was skipped, what failed
 
@@ -278,6 +318,17 @@ No API key required. Rate-limit politely (1 req/s is fine).
 - **One thing at a time per library** — while it is being walked, a library refuses moves, undo and a
   new root; while its files are moving, it refuses a scan, a discard and removal. Other libraries
   carry on
+- **Only a sure match is safe.** "Select safe fixes" takes 90% and up. An edit makes nothing surer than
+  it was: unless a record was picked, one that was not safe before is marked `unconfirmed` and stays at
+  50% at most, and a match accepted from an agent always is. A track matched by its number to a title that
+  is not its own is held at 40%
+- **A bulk click takes only what its button counted.** `items:action-counts` answers `sets`, a hash per
+  button of the items *and where each would go*, and the click gives it back as `expected`. If that is no
+  longer the set, nothing is taken; with `orFewer`, which the window uses, it takes those that were
+  counted and still go to the same place. Agents and lookups change the list under the pointer, and
+  a count that is recomputed on click would approve what nobody saw
+- **Only a library's newest scan can be changed.** An agent may have scanned it again while somebody was
+  looking at the last one, so approving, editing or moving from an older scan is refused in words
 - **Quitting never cuts a single move short** — `disk-work.js` knows what is running and
   `quit-guard.js` asks: finish, stop after the current one, or stay
 - **NAS access** — assumes the library path is locally mounted; no SFTP layer
@@ -307,9 +358,15 @@ side effect, and the executor prunes the emptied ones. Rules:
   `Season 02` is placed, and `S03E01.mkv` in `Season 02` is believed over its folder
 - **Anything that cannot be placed is reported, never guessed.** An episode filed as the wrong
   episode is worse than one left alone
-- **`neverBulk`** — specials and multi-episode files are approvable one at a time and never swept
-  up by a bulk action. A file holding two episodes cannot be renamed for one without losing the
-  other
+- **A number standing alone is placed by the folder it is in** (`number.js`): `Season 2/01.mkv` was once
+  offered as S01E01. One that could be read two ways is `episode_in_doubt`
+- **What a show's folder says in brackets** — a year, a country, an id — chooses between shows of one name
+  (`show-name.js`)
+- **An episode in several files** keeps its part number (`parts.js`), or the second half would look like a
+  copy of the first
+- **`neverBulk`** — specials, multi-episode files, episodes in parts and anything in doubt are approvable
+  one at a time and never swept up by a bulk action. A file holding two episodes cannot be renamed for one
+  without losing the other
 - **`parent_item_id` is unused.** The hierarchy is the path roles; show and season rows would be
   items that never move
 
@@ -345,11 +402,17 @@ copying between drives that mangled the path. So:
   compilation, a box set or a live album is invisible in one track and obvious in twenty of them
   agreeing or disagreeing about who they are by, so tracks are grouped by the folder they share
   before any of them is labelled. That grouping is also what makes one lookup do for a whole record
-- **Nothing is guessed that would file a track as another track.** A number is believed wherever
-  there is one; a title is only used to find a track when nothing numbered it at all, and then only
-  against a record already identified
-- **`neverBulk`** — `untagged` and `box_set`. An untagged track is placed from its path alone, and a
-  box set's disc folders are a shape somebody chose on purpose
+- **Nothing is guessed that would file a track as another track.** A number places a track, and the
+  file's own title is then held against the record's (`title.js`): if it is another song's the match is
+  shown and never safe. A title finds a track by itself only when nothing numbered it at all, and then
+  only against a record already identified
+- **What is true of an album is decided once for the album.** Which pressing it is (`pressing.js`, and
+  `own-pressing.js` for one it already has), what its folder is called (`album-folder.js`) and who it is by
+  (`credits.js`). Asked track by track, the answers differ and the move splits the album in two
+- **A dumping ground is not an album** (`loose.js`). Files of several albums in `Unsorted/` each go by
+  their own tags. Any other folder of several albums may be somebody's own selection and stays whole
+- **`neverBulk`** — `untagged`, `box_set`, `artist_in_doubt` and `album_in_doubt`. An untagged track is
+  placed from its path alone, and a box set's disc folders are a shape somebody chose on purpose
 
 Classifications: `clean`, `unnumbered`, `no_album_folder`, `untagged`, `box_set`, `multi_disc`,
 `various_artists`, `live`, `remaster`.
@@ -360,8 +423,10 @@ Base URL: `https://musicbrainz.org/ws/2`, no key — but a **contactable `User-A
 their policy** and `src/main/http.js` sends one. Rate-limited to one request a second; exceeding it
 gets a client blocked.
 
-- `GET /release/?query=release:"…" AND artist:"…"&fmt=json` — the search. The query is Lucene, so a
-  quote inside an album name is escaped before it can end a term and turn the rest into syntax
+- `GET /release/?query=release:"…" AND artist:"…"&fmt=json&limit=100` — the search. Every pressing of a
+  record scores the same, so many are asked for and `pressing.js` picks by what the files say. The query
+  is Lucene, so a quote inside an album name is escaped before it can end a term and turn the rest into
+  syntax
 - `GET /release/{mbid}?inc=recordings+artist-credits+release-groups` — the track list, which a
   search result does not carry. If it cannot be fetched the lookup has failed: a record without its
   tracks is never cached as an answer. Resolved once per record and cached, so a hundred-track box set is
@@ -399,6 +464,60 @@ folders; an episode and a track are files, and moving one renames it.
   planned with what is there, appends what it finds and never moves anything. `reconcile` is one
   uninterrupted step and must not await; `lookAhead` reads the disk for it beforehand, at startup
   only, and is dropped if the log changed or the app moved a file meanwhile
+- **Every write of a move, an undo or `moves.log` goes through `src/main/disk-writes.js`.** The sandbox
+  confines a process there. A plain `fs.renameSync` in the executor would work, pass in the app, and let
+  an agent out of the sandbox
+
+## Agents
+
+An agent reaches the running app over MCP, off by default and turned on in "Agent access…". It may look,
+scan, ask the provider and suggest. **It may not approve, move, undo, edit or set anything**, and
+everything below exists to keep that so.
+
+- **What it may reach is a list.** `AGENT_OPERATIONS` in `src/agent/server.js` names the operations its
+  tools are handed, and `src/main/operations/agent.js` writes each one out for the app.
+  `test/agent-reach.test.js` holds the exact lists: every operation is in "may" or "may not", every file in
+  `src/agent/` is accounted for, and so is what each may `require`. It fails when something is
+  added and nobody thought about it. **Never loosen it to have it pass**: ask whether an agent may do that
+  to a real library
+- **`notForAgents`** hides a type's libraries from agents, in lists, by id, in events and in what another
+  library's scan skipped. Films and television have it, for TMDB's terms. It is decided once, before an
+  operation is called, so that no tool has to remember it
+- **Moving is for the sandbox.** `src/agent/sandbox.js` makes a folder in the temp folder with a profile
+  and libraries of its own, or opens one it made before, and refuses `/Volumes` and network paths whatever
+  they are called. `createSandboxMoves` takes nothing else, known by a `WeakSet` and not by how it looks,
+  and the server adds its tools only for what that made (`genuine.js`). Nothing `index.js` loads can
+  reach these files
+- **The way in is a socket, not a port** (a named pipe on Windows), so no web page can reach it.
+  `listener.js` says nothing until it has the token, which is new at each start and, with the socket's
+  address, in `agent-access.json` in `userData`, readable by this user only. The agent's client starts
+  `launcher.js`, which copies bytes and may load nothing but Node's own modules. That file's path is all
+  a client's settings hold, so nothing secret is in them and they outlive a restart
+- **An item is named by a reference** (`refs.js`): scan, row and a hash of the scan's start and the item's
+  path, checked each time. SQLite hands ids out again, and paths are cleaned before an agent sees them, so
+  neither finds the item reliably. Cursors are made the same way
+- **Text goes out through `shape.js` only**, and every tool names the fields it gives; a row is never spread
+  into a result. Names and tags are written by strangers and may be written *for* the agent, so unseen
+  characters go, lengths are capped, and library roots and keys are taken out
+- **Limits** (`limits.js`) keep an agent going in circles from getting its owner blocked by a provider or
+  the share read over and over. The sandbox has none
+
+**Suggestions** are rows of their own (migration 002), on the item's row, and are copied by path to the next
+scan. Moving or undoing an item settles them: only what was dismissed is kept, and follows it.
+
+- `status` is what was decided. How one *stands* is worked out when asked, from the item as it is now
+  (`suggestionState` in `filters.js`): `outdated` once the item goes elsewhere or is matched to something
+  else, `waiting`, `ignored`, `done`. One that is not `open` is refused, but for
+  a `done` one, where there is nothing left to do
+- Accepting does what the card's own button does and is refused where that would be. A `rematch` corrects
+  the match and approves nothing
+- What was dismissed stays so when the same is suggested again, whatever the reason given
+- An open `rematch` holds its item from bulk actions, and nothing on the agents' tab is approved in bulk:
+  an agent would be choosing what one click approves
+- It is accepted by its id, which is never used twice, so a click cannot land on what took its place
+- **Nothing an agent does may move the list, the cursor or the focus.** It can suggest something every
+  second. What is new is said beside the list and comes in when the owner asks (`useSuggestions.js`);
+  otherwise a click or a key lands on another item than the one that was read
 
 ## Storage
 
@@ -408,7 +527,8 @@ Audiobook words (book, author, series, ASIN) live inside `media/audiobooks/`.
 One SQLite database, `snail-wrangler.db`, in `app.getPath('userData')`, opened once in the main
 process. The renderer never sees it and talks over IPC. `src/main/db/index.js` is the only place
 `node:sqlite` is spoken to directly; `db/migrations/` holds the schema, versioned with
-`PRAGMA user_version`; `db/repo/*` is one module per table group.
+`PRAGMA user_version`, and a build refuses a database from a newer one; `db/repo/*` is one module per
+table group.
 
 A stored `diff` holds its flags and **not** both sides of its own comparison. `diffLocation` hands
 back `current` and `proposed` in full because the issue rules read them to word an issue ("No year
@@ -424,9 +544,9 @@ into the object shape the renderer works in.
 The renderer never holds a library. It asks for a page (`items:page`), the filter counts
 (`items:counts`) and the duplicate groups (`items:duplicates`), and bulk selection is one statement
 (`items:approve-matching`). The filters live in `src/main/filters.js` as SQL fragments — the same
-fragment answers a tab's count and its list, so the two cannot disagree. Every handler that touches
-library state takes a library id; global settings (the theme) live in `app_setting` and
-per-library settings in `library.options` — which fields those are is declared by the media type,
+fragment answers a tab's count and its list, so the two cannot disagree. Every operation on library
+state takes a library id or the id of one of its scans; global settings (the theme) live in
+`app_setting` and per-library settings in `library.options` — which fields those are is declared by the media type,
 so the Audible region and a TMDB key are rendered by the same component and neither the add flow
 nor the settings screen knows what an audiobook library wants.
 
@@ -441,12 +561,18 @@ What the user decided about an item belongs to the item at that path and survive
 edits, which duplicate to keep (`keptFor`), and being ignored (`item.extra.ignored`). An ignored item
 is never approved, moved or counted as work.
 
-IPC handlers live in `src/main/ipc/`, one file per concern. `src/main/ipc.js` builds what they share
-(`context.js`) and hands it to each.
+What the app can be asked to do is in `src/main/operations/`, one file per concern, as plain functions
+that share `context.js`. `src/main/ipc.js` is only a table of channel to operation, so the window and the
+agents go through the same guards. **Nothing in `operations/` may require Electron**: the headless server
+runs it in plain Node. What a window provides comes in as `host`, and progress goes out as `events`. A new
+operation needs its line in the table and its place in `test/agent-reach.test.js`.
+
+Two paths that differ only in case or in how an accent is encoded can be one place on disk.
+`src/main/spelling.js` is where that is asked; comparing the strings files one folder twice.
 
 The home screen's cards come from `librariesRepo.overview` — one query per library for the newest
-scan, its item count and how many of those items have at least one issue. Whether a scan is
-*running* is not in that query: it lives in the main process's enrichment map, because a crash
+scan, its item count and how many of those items need attention (an issue that is not a remark, or a
+move). Whether a scan is *running* is not in that query: it lives in the main process's enrichment map, because a crash
 mid-scan would otherwise leave a row saying `enriching` for good.
 
 `moves.log` is a plain append-only file next to each library and stays the authoritative, portable

@@ -1,4 +1,6 @@
 const { parseEpisodeName, seasonFromFolder, isSpecial, isMultiEpisode } = require('./episode')
+const { withNumbers } = require('./number')
+const { withParts } = require('./parts')
 
 // The single most notable thing about an episode file's name and place,
 // answered from those two alone. What metadata later disagrees with is an
@@ -21,13 +23,21 @@ function seasonFolderOf(item) {
   return segments.length >= 3 ? segments[segments.length - 2] : null
 }
 
+// The season a folder is, by its name and by where it is: `Show/2` may be the second
+// one, and a number any deeper is a disc or a part as like as not.
+function seasonOf(item) {
+  const folder = seasonFolderOf(item)
+  const bare = item.segments?.length === 3 && folder !== showFolderOf(item) && /^\d{1,2}$/.test(folder) ? Number(folder) : 0
+  return seasonFromFolder(folder) ?? (bare || null)
+}
+
 function classify(item) {
-  const parsed = parseEpisodeName(item.folderName)
+  const { date } = parseEpisodeName(item.folderName)
 
   // Nothing in the name says which episode this is, and nothing in the folder
   // makes up for it. Guessing would file it as some other episode.
-  if (item.season == null && !parsed.absolute && !parsed.date) return 'unnumbered'
-  if (item.episodes?.length === 0 && !parsed.absolute && !parsed.date) return 'unnumbered'
+  if (item.season == null && !item.absolute && !date) return 'unnumbered'
+  if (item.episodes?.length === 0 && !item.absolute && !date) return 'unnumbered'
 
   if (isMultiEpisode(item.episodes)) return 'multi_episode'
   if (isSpecial(item.season)) return 'special'
@@ -40,7 +50,7 @@ function classify(item) {
 }
 
 function classifyAll(items) {
-  return items.map(item => {
+  return withParts(withNumbers(items)).map(item => {
     // The show and season folders as they stand, carried alongside so the
     // provider is asked about the folder's spelling rather than the file's.
     const show = showFolderOf(item)
@@ -50,7 +60,10 @@ function classifyAll(items) {
       show,
       seasonFolder,
       // A season stated by neither the file nor its folder stays unknown.
-      season: item.season ?? seasonFromFolder(seasonFolder),
+      season: item.season ?? seasonOf(item),
+      // Said by a number and nothing else, which could be a disc's: `placeNumber` asks
+      // for more.
+      bareSeason: item.season == null && seasonFromFolder(seasonFolder) == null && seasonOf(item) != null,
       classification: classify({ ...item, show, segments: item.segments }),
     }
   })

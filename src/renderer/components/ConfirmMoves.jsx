@@ -23,9 +23,14 @@ const moving = (type, n) => {
   return `${n.toLocaleString()} ${noun}${n !== 1 ? 's' : ''}`
 }
 
-export default function ConfirmMoves({ items, type, onCancel, onConfirm }) {
+// `scanning` is the library being scanned again behind this. Nothing is moved while it
+// is, and this closes if that comes to a new list. `waiting` is how many are approved and
+// not in here, being looked up still.
+export default function ConfirmMoves({ items, waiting = 0, type, scanning = false, onCancel, onConfirm }) {
   const ref = useRef(null)
   const listRef = useRef(null)
+  const cancelRef = useRef(null)
+  const moveRef = useRef(null)
   const [query, setQuery] = useState('')
   const [page, setPage] = useState(0)
 
@@ -38,6 +43,12 @@ export default function ConfirmMoves({ items, type, onCancel, onConfirm }) {
   // Once. `onCancel` is new on every render of the app, which lookups running
   // behind this dialog cause constantly, and would take the focus each time.
   useEffect(() => { ref.current?.querySelector('button')?.focus() }, [])
+
+  // A button that is disabled keeps the keyboard from everything.
+  useEffect(() => {
+    const at = document.activeElement
+    if (scanning && (at === moveRef.current || !ref.current?.contains(at))) cancelRef.current?.focus()
+  }, [scanning])
 
   const uncertain = items.filter(b => (b.confidence ?? 0) < LOW_CONFIDENCE)
   // Identified without the provider's own id — a title search alone.
@@ -119,9 +130,23 @@ export default function ConfirmMoves({ items, type, onCancel, onConfirm }) {
           {shown.total === 0 && <p className="confirm-more">None of these moves match “{query.trim()}”.</p>}
         </div>
 
+        {waiting > 0 && (
+          <p className="confirm-more">
+            {waiting.toLocaleString()} more {waiting === 1 ? 'is' : 'are'} approved and still being looked up.{' '}
+            {waiting === 1 ? 'It is' : 'They are'} not moved now, and {waiting === 1 ? 'stays' : 'stay'} approved.
+          </p>
+        )}
+
+        {scanning && (
+          <p className="confirm-more" role="status">
+            This library is being scanned again. Nothing can be moved until that is over, and if it
+            finds a new list you will be asked to look that over first.
+          </p>
+        )}
+
         <div className="drawer-actions">
-          <button onClick={onCancel}>Cancel</button>
-          <button className="primary" onClick={onConfirm}>
+          <button ref={cancelRef} onClick={onCancel}>Cancel</button>
+          <button ref={moveRef} className="primary" onClick={onConfirm} disabled={scanning}>
             Move {moving(type, items.length)}
           </button>
         </div>

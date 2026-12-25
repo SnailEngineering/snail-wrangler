@@ -243,6 +243,17 @@ test('items: enrichment updates in place and replaces the issue list', () => {
   db.close()
 })
 
+test('items: what was looked up is not written over a hand edit', () => {
+  const db = fresh()
+  const { library, scanId } = seed(db)
+  items.insertMany(db, { libraryId: library.id, scanId, items: [item('A/B')] })
+  items.applyEdit(db, scanId, 'A/B', { metadata: { title: 'By hand' }, confidence: 1, proposedRelPath: 'A/By hand', diff: { changed: true } })
+  assert.equal(items.enrichMany(db, scanId, [{ relPath: 'A/B', metadata: { title: 'Looked up' }, pending: false, issues: [] }]), 0)
+  const row = items.getByRelPath(db, scanId, 'A/B')
+  assert.deepEqual([row.metadata.title, row.edited, row.proposedRelPath], ['By hand', true, 'A/By hand'])
+  db.close()
+})
+
 test('items: enrichment for one scan does not touch another scan of the same folder', () => {
   const db = fresh()
   const { library } = seed(db)
@@ -504,7 +515,7 @@ test('items: bulk approve takes everything offerable under the current filter', 
   })
 
   assert.deepEqual(items.actionCounts(db, scanId, { filter: 'all' }), {
-    fixable: 4, safe: 2, unselectedSafe: 2, unselected: 4, selected: 0,
+    fixable: 4, safe: 2, unselectedSafe: 2, unselected: 4, selected: 0, doubted: 0, doubtedSafe: 0,
   })
 
   assert.equal(items.approveMatching(db, scanId, { filter: 'all', mode: 'safe' }), 2)
@@ -636,5 +647,20 @@ test('items: each bulk button counts what pressing it would change', () => {
   assert.equal(after.unselected, 0)
   assert.equal(items.approveMatching(db, scanId, { ...view, mode: 'clear' }), after.selected)
   assert.equal(after.selected, 4)
+  db.close()
+})
+
+test('items: more approved at once than a statement may have parameters', () => {
+  const db = fresh()
+  const { library, scanId } = seed(db)
+  const issues = [{ code: 'special', severity: 'info', label: 's' }]
+  items.insertMany(db, { libraryId: library.id, scanId, items: Array.from({ length: 33000 }, (_, i) => fixable(`Many/${i}`, { issues })) })
+  items.approveMatching(db, scanId, { filter: 'all' })
+  const approved = items.listApprovedItems(db, scanId).filter(row => row.relPath.startsWith('Many'))
+  assert.equal(approved.length, 33000)
+  const exclude = Array.from({ length: 33000 }, (_, i) => `Many/${i}`)
+  assert.equal(items.actionCounts(db, scanId, { exclude }).fixable, 0)
+  assert.equal(items.actionCounts(db, scanId, { exclude: exclude.slice(1) }).fixable, 1)
+  assert.ok(approved.every(row => row.issues.length === 1))
   db.close()
 })

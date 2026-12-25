@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react'
-import { valueAt } from '../../shared/fields.mjs'
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react'
+import { valueAt, startOf, editFrom, pickedFrom, recordNote, validate } from '../../shared/fields.mjs'
 
 // Override an item's metadata by hand, or by picking a different match from the
 // provider. Typing only ever previews — nothing is written until Apply — so
@@ -9,18 +9,9 @@ import { valueAt } from '../../shared/fields.mjs'
 // Which fields the form has is the media type's answer, down to what a valid
 // one looks like: a book is edited by author, series and ASIN, a film by year,
 // edition and IMDb id. Nothing here names any of them.
-
-function fieldsFrom(metadata, editFields, fallbackTitle = '') {
-  const out = {}
-  for (const field of editFields) {
-    const found = valueAt(metadata, field.from ?? field.id)
-    out[field.id] = String(found ?? (field.required && fallbackTitle ? fallbackTitle : '') ?? '')
-  }
-  return out
-}
-
-const initialFields = (item, editFields) =>
-  fieldsFrom(item.metadata ?? {}, editFields, item.folderName)
+//
+// What is sent, to preview and to apply alike, is what was changed and nothing
+// else: see `editFrom`.
 
 // A pasted provider URL ends in the id's own path segment
 // (.../Honourbound-Audiobook/B01HIRMCAI) and a pasted bare id is just that
@@ -39,42 +30,25 @@ function extractProviderId(raw, pattern) {
   return null
 }
 
-// A field is wrong when it does not match the shape the type declared, or when
-// it has been filled in without the field it depends on — a series number
-// means nothing without a series.
+const REPLACED = 'This library has been scanned again since you opened this, so it can no longer be applied. What you typed is still here to copy. Close this, then edit the item again.'
 const GONE = 'This item is not in the current scan any more. Re-scan, then try again.'
 
-function validate(values, editFields) {
-  const errors = {}
-  for (const field of editFields) {
-    const value = String(values[field.id] ?? '').trim()
-
-    if (field.required && !value) {
-      errors[field.id] = 'Required'
-      continue
-    }
-    if (value && field.pattern && !new RegExp(field.pattern, 'i').test(value)) {
-      errors[field.id] = field.patternHelp ?? 'Not a valid value'
-      continue
-    }
-    if (value && field.requires && !String(values[field.requires] ?? '').trim()) {
-      errors[field.requires] = field.requiresHelp ?? 'Needed for this'
-    }
-  }
-  return errors
-}
-
-export default function EditDrawer({ item, type, libraryId, scanId, onClose, onApplied }) {
+// `replaced` is the scan it was opened in no longer being the library's newest. It stays
+// open, since what was typed is nowhere else.
+export default function EditDrawer({ item, type, libraryId, scanId, replaced = false, onClose, onApplied }) {
   const editFields = type?.editFields ?? []
-  const [fields, setFields] = useState(() => initialFields(item, editFields))
-  const [baseline] = useState(() => initialFields(item, editFields))
+  const [start] = useState(() => startOf(item, editFields))
+  const [fields, setFields] = useState(start)
+  // What was taken from a search result, if one was picked.
+  const [picked, setPicked] = useState(null)
 
   const [searchQuery, setSearchQuery] = useState('')
   const [searching, setSearching] = useState(false)
   const [searchResults, setSearchResults] = useState(null)
   const [searchError, setSearchError] = useState(null)
 
-  const [preview, setPreview] = useState(item.proposedPath ?? item.path)
+  const unchanged = item.proposedPath ?? item.path
+  const [preview, setPreview] = useState(unchanged)
   const [previewing, setPreviewing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [previewError, setPreviewError] = useState(null)
@@ -92,9 +66,10 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
     return detail ? `${pill} ${card.pillDetail.prefix ?? ''}${detail}` : String(pill)
   }
 
-  const errors = validate(fields, editFields)
+  const errors = validate(fields, editFields, start)
   const hasErrors = Object.keys(errors).length > 0
-  const dirty = Object.keys(fields).some(k => fields[k] !== baseline[k])
+  const edit = useMemo(() => editFrom(start, fields, picked), [start, fields, picked])
+  const dirty = Object.keys(edit).length > 0
 
   function set(key, value) {
     setFields(f => ({ ...f, [key]: value }))
@@ -108,12 +83,17 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   // Preview only. This never writes to the session, so abandoning the drawer
   // leaves the saved proposal exactly as it was.
   useEffect(() => {
-    if (hasErrors) return
+    if (hasErrors || replaced) return
+    if (!dirty) {
+      setPreview(unchanged)
+      setPreviewError(null)
+      return
+    }
     let cancelled = false
     const t = setTimeout(async () => {
       setPreviewing(true)
       try {
-        const result = await window.electron.previewProposal(scanId, item.path, fields)
+        const result = await window.electron.previewProposal(scanId, item.path, edit)
         if (cancelled) return
         // No answer is an item the scan no longer holds. The destination
         // already on show must not stand as though it were this one's.
@@ -126,7 +106,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
       }
     }, 250)
     return () => { cancelled = true; clearTimeout(t); setPreviewing(false) }
-  }, [item.path, fields, hasErrors])
+  }, [item.path, unchanged, edit, dirty, hasErrors, replaced])
 
   useEffect(() => {
     function onKey(e) {
@@ -134,15 +114,20 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
     }
     const node = drawerRef.current
     node?.addEventListener('keydown', onKey)
-    node?.querySelector('input')?.focus()
     return () => node?.removeEventListener('keydown', onKey)
   }, [requestClose])
+
+  // Once. `onClose` is new on every render of the app, which a scan running behind this
+  // causes constantly, and would take the focus out of the box being typed in.
+  useEffect(() => { drawerRef.current?.querySelector('input')?.focus() }, [])
 
   // A pasted link or id is unambiguous, so it skips fuzzy search entirely —
   // exactly the fast path for when a human has already gone and confirmed the
   // right one themselves. Detection needs no network call: the id field's own
   // `pattern` (already sent for its own validation) says what one looks like.
   const idPattern = editFields.find(f => f.id === type?.idField)?.pattern
+
+  const searchFrom = fields[type?.searchFrom] ?? ''
 
   async function runSearch() {
     // Enter in the box gets here too, whatever the button says.
@@ -173,9 +158,9 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
       return
     }
 
-    const q = raw || fields.title
-    // What narrows the search beside the title is the type's — an author for a
-    // book, a year for a film.
+    const q = raw || searchFrom
+    // What it starts from is the type's: a show or an album, where the item is part
+    // of one. So is what narrows it — an author for a book, a year for a film.
     const narrow = type?.searchWith ? (fields[type.searchWith] || null) : null
     const res = await window.electron.searchMetadata(libraryId, q, narrow)
     setSearchError(res.error)
@@ -183,15 +168,17 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   }
 
   function pickResult(r) {
-    setFields(fieldsFrom(r, editFields))
+    const taken = pickedFrom(r, item, type)
+    setPicked(taken)
+    setFields(f => ({ ...f, ...taken.fields }))
   }
 
   async function handleApply() {
-    if (hasErrors) return
+    if (hasErrors || replaced) return
     setSaving(true)
     setSaveError(null)
     try {
-      const updated = await window.electron.rebuildProposal(scanId, item.path, fields)
+      const updated = await window.electron.rebuildProposal(scanId, item.path, edit)
       if (!updated) throw new Error(GONE)
       onApplied?.(updated)
       onClose()
@@ -230,8 +217,8 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
               onChange={e => setSearchQuery(e.target.value)}
               placeholder={
                 idPattern
-                  ? `Search, or paste a link / ${type.idLabel}… (default: "${fields.title}")`
-                  : `Search… (default: "${fields.title}")`
+                  ? `Search, or paste a link / ${type.idLabel}… (default: "${searchFrom}")`
+                  : `Search… (default: "${searchFrom}")`
               }
               onKeyDown={e => e.key === 'Enter' && runSearch()}
             />
@@ -277,6 +264,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
                 onChange={v => set(field.id, v)}
                 placeholder={field.placeholder}
                 error={errors[field.id]}
+                note={recordNote(item, field, fields[field.id], picked)}
               />
             ))}
           </div>
@@ -291,11 +279,12 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
               : <code className="drawer-path to">{preview}</code>}
         </div>
 
-        {saveError && <p className="error-msg" role="alert">Not applied: {saveError}</p>}
+        {replaced && <p className="error-msg" role="alert">{REPLACED}</p>}
+        {saveError && !replaced && <p className="error-msg" role="alert">Not applied: {saveError}</p>}
 
         <div className="drawer-actions">
           <button onClick={requestClose}>Cancel</button>
-          <button className="primary" onClick={handleApply} disabled={saving || hasErrors || !dirty}>
+          <button className="primary" onClick={handleApply} disabled={saving || hasErrors || !dirty || replaced}>
             {saving ? 'Saving…' : 'Apply'}
           </button>
         </div>
@@ -304,12 +293,13 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   )
 }
 
-function Field({ label, value, onChange, placeholder, error }) {
+function Field({ label, value, onChange, placeholder, error, note }) {
   return (
     <label className={error ? 'field-error' : undefined}>
       {label}
       <input value={value} onChange={e => onChange(e.target.value)} placeholder={placeholder} spellCheck={false} />
       {error && <span className="field-error-msg">{error}</span>}
+      {note && <span className="field-note">{note}</span>}
     </label>
   )
 }

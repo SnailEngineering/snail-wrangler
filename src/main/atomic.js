@@ -13,14 +13,19 @@ const path = require('path')
 // The temporary file is fsynced before the rename, so the data is on disk
 // rather than only in the page cache when the directory entry starts pointing
 // at it.
-function writeFileAtomic(filePath, contents) {
+//
+// `mode` is for a file with a secret in it. The temporary file has it from the
+// moment it exists, and is always a new one: one left there, or put there, would
+// keep the mode it had, or be a link to somewhere else.
+function writeFileAtomic(filePath, contents, { mode } = {}) {
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true })
 
   const tmp = path.join(dir, `.${path.basename(filePath)}.${process.pid}.tmp`)
   let fd
   try {
-    fd = fs.openSync(tmp, 'w')
+    if (mode !== undefined) fs.rmSync(tmp, { force: true })
+    fd = mode === undefined ? fs.openSync(tmp, 'w') : fs.openSync(tmp, 'wx', mode)
     fs.writeFileSync(fd, contents)
     fs.fsyncSync(fd)
     fs.closeSync(fd)

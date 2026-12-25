@@ -1,14 +1,18 @@
 // The music review screen's filters, as SQL fragments over the `item` table
 // and its `issue` rows.
 
-const { diffFlag, anyIssue, NOT_IDENTIFIED } = require('../../filters')
+const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../filters')
+
+// Issues that only say what a track is, or where what is known of it came from. One
+// with nothing else is filed correctly.
+const REMARKS = ['tags_only', 'multi_disc', 'box_set', 'various_artists', 'live', 'remaster']
 
 const FILTERS = [
   {
     id: 'issues',
     label: 'Needs attention',
     help: 'Everything with something wrong. The default working list.',
-    where: 'EXISTS (SELECT 1 FROM issue WHERE issue.item_id = item.id)',
+    where: needsAttention(REMARKS),
   },
   {
     id: 'all',
@@ -59,6 +63,12 @@ const FILTERS = [
     where: anyIssue(['multi_disc', 'box_set']),
   },
   {
+    id: 'in_doubt',
+    label: 'In doubt',
+    help: 'The artist may be one or several, or the folder an album or not. Individually approvable, never swept up in a bulk action.',
+    where: anyIssue(['artist_in_doubt', 'album_in_doubt']),
+  },
+  {
     id: 'no_match',
     label: 'Not identified',
     help: 'Nothing on MusicBrainz matched and the tags said too little. Use Edit to search by hand.',
@@ -78,4 +88,28 @@ const FILTERS = [
   },
 ]
 
-module.exports = { FILTERS }
+// What is never taken as a safe fix, whatever its confidence: a match stored before
+// the title was held against it (see `scoreConfidence`), unless the title is the
+// file's own. Only as good as SQL can compare them: case, spaces and the punctuation
+// below. Another spelling of one title is left out too, until the next scan. One with
+// no title is left out where its disc is in doubt.
+const plain = field => ["'", '’', '‘', '"', '.', '…', ',', '!', '?', '-', '_', '(', ')', ' ']
+  .reduce((sql, mark) => `replace(${sql}, '${mark.replace("'", "''")}', '')`, `replace(lower(COALESCE(${field}, '')), '&', 'and')`)
+const extra = field => `json_extract(item.extra, '$.${field}')`
+const matched = field => `json_extract(item.metadata, '$.${field}')`
+const OWN = plain(extra('trackTitle'))
+const DISC_IN_DOUBT = `COALESCE(${extra('folderDisc')}, ${extra('disc')}, -1) <> COALESCE(${matched('disc')}, 1) AND COALESCE(${matched('discTotal')}, 1) > 1
+    OR COALESCE(${extra('folderDisc')}, ${matched('disc')}, 1) <> COALESCE(${matched('disc')}, 1)
+    OR COALESCE(${extra('disc')}, ${matched('disc')}, 1) <> COALESCE(${matched('disc')}, 1)
+    OR ${['cd', 'disc', 'disk'].map(word => `COALESCE(${extra('albumFolder')}, '') LIKE '%${word}%'`).join(' OR ')}
+    OR item.name GLOB '[BDFHbdfh][0-9]*'`
+
+const TITLE_UNCHECKED = `${matched('titleChecked')} IS NULL
+  AND CASE WHEN ${OWN} = '' THEN (${DISC_IN_DOUBT}) ELSE ${OWN} <> ${plain(matched('title'))} END`
+
+// Nor is a match the last scan let go of and could not ask about: it is not the one that
+// would be made now, and an album may be on two pressings until it has been.
+const NOT_SAFE = `item.edited = 0 AND COALESCE(${matched('source')}, '') = 'musicbrainz'
+  AND (${extra('lookupLeft')} IS NOT NULL OR (${TITLE_UNCHECKED}))`
+
+module.exports = { FILTERS, REMARKS, NOT_SAFE }

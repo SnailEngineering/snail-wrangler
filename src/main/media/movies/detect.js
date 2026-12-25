@@ -26,8 +26,8 @@ function looksLikeItemFolder(entries, folderName = '') {
 // The fields this type reads off a folder name, so an item rebuilt from its
 // stored row carries what a fresh scan would have given it.
 function fieldsFromName(name) {
-  const { year, imdbId, tmdbId, edition } = parseMovieFolder(name)
-  return { year, imdbId, tmdbId, edition }
+  const { title, year, imdbId, tmdbId, edition } = parseMovieFolder(name)
+  return { nameTitle: title, year, imdbId, tmdbId, edition }
 }
 
 // One folder, one verdict.
@@ -122,7 +122,14 @@ function leftBehind({ name, sidecars, entries }) {
   return unaccountedParts(name, sidecars ?? [], videoFiles(entries).map(e => e.name))
 }
 
+// Whether a film that was loose is the one film in the folder it is in, and so what the
+// folder is.
+function isAllIn({ name, sidecars, entries }) {
+  const films = videoFiles(entries).map(e => e.name)
+  return films.includes(name) && films.every(film => film === name || sidecars.includes(film))
+}
+
 module.exports = {
-  detectItem, looksLikeItemFolder, filesIn, leftBehind, discOf, fieldsFromName,
+  detectItem, looksLikeItemFolder, filesIn, leftBehind, isAllIn, discOf, fieldsFromName,
   VIDEO_EXTENSIONS, EXTRAS_RE, DISC_RIP_RE,
 }

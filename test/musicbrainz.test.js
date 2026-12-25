@@ -323,6 +323,8 @@ test('musicbrainz: confidence follows how the answer was arrived at', () => {
   const tagged = { source: 'tags', track: 1 }
   const item = trackItem({ tags: fullTags({ releaseId: RAW.id }) })
   assert.equal(mb.buildProposal(item, tagged, ROOT, {}).confidence, 1, 'tagged by Picard')
-  assert.equal(mb.buildProposal(trackItem(), tagged, ROOT, {}).confidence, 0.9, 'tagged by something')
+  assert.equal(mb.buildProposal(trackItem({ tags: fullTags() }), tagged, ROOT, {}).confidence, 0.9, 'tagged by something')
+  assert.equal(mb.buildProposal(trackItem(), tagged, ROOT, {}).confidence, 0.5, 'and not tagged at all')
+  assert.equal(mb.buildProposal(trackItem({ tags: fullTags(), track: null }), { source: 'tags', track: null, title: 'T' }, ROOT, {}).confidence, 0.5, 'nor numbered')
   assert.equal(mb.buildProposal(trackItem(), { source: 'musicbrainz' }, ROOT, { matchScore: 0.8 }).confidence, 0.8)
 })

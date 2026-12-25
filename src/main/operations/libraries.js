@@ -1,7 +1,5 @@
-const { ipcMain, nativeTheme } = require('electron')
 const executor = require('../executor')
 const session = require('../session')
-const { backgroundFor } = require('../../shared/theme.mjs')
 const mediaTypes = require('../media')
 const templates = require('../templates')
 const cacheRepo = require('../db/repo/cache')
@@ -14,41 +12,41 @@ const itemsRepo = require('../db/repo/items')
 const PREVIEW_SAMPLES = 4
 
 // Settings, media types, the libraries themselves, their layouts and their caches.
-function registerLibraries(app) {
+function libraryOperations(app) {
   const {
-    db, work, currentWindow, showDialog, enrichments, isWalking, assertNotWalking, interrupted,
+    db, work, host, enrichments, isWalking, assertNotWalking, interrupted,
     discardRuns, toRenderer, inspectRoot,
   } = app
 
   // --- settings and libraries ---------------------------------------------
 
-  ipcMain.handle('settings:get', () => session.globalSettings(db))
-  ipcMain.handle('settings:set', (_, patch) => {
+  const getSettings = () => session.globalSettings(db)
+  function saveSettings(patch) {
     const settings = session.saveGlobalSettings(db, patch)
     // The window's own background is what paints before the renderer has a
     // frame. Leaving it behind means the next launch flashes the old theme.
-    currentWindow()?.setBackgroundColor(backgroundFor(settings.theme, nativeTheme.shouldUseDarkColors))
+    host.paintBackground(settings.theme)
     return settings
-  })
+  }
 
-  ipcMain.handle('media:types', () => session.mediaTypeList())
+  const getMediaTypes = () => session.mediaTypeList()
 
   // One library's type, as the renderer sees it: its roles, the words for a
   // diff, what its id is called. The review screen reads this instead of
   // knowing what an audiobook is.
-  ipcMain.handle('media:type', (_, libraryId) =>
-    session.describeTypeFor(db, libraryId))
+  const getMediaType = libraryId =>
+    session.describeTypeFor(db, libraryId)
 
-  ipcMain.handle('libraries:list', () => session.listLibraries(db).map(toRenderer))
-  ipcMain.handle('libraries:active', () => toRenderer(session.activeLibrary(db)))
+  const listLibraries = () => session.listLibraries(db).map(toRenderer)
+  const getActiveLibrary = () => toRenderer(session.activeLibrary(db))
 
   // The home screen, in one call: every library with the numbers its card
   // shows. A scan in flight is known here and nowhere else, so the state pill
   // has to be told about it rather than reading it back out of the database.
-  ipcMain.handle('libraries:cards', () =>
+  const getLibraryCards = () =>
     session.libraryCards(db, { isScanning: id => enrichments.has(id), isWalking })
-      .map(card => ({ ...toRenderer(card), interrupted: interrupted.get(card.id) ?? null })))
-  ipcMain.handle('library:dismiss-interrupted', (_, libraryId) => interrupted.delete(libraryId))
+      .map(card => ({ ...toRenderer(card), interrupted: interrupted.get(card.id) ?? null }))
+  const dismissInterrupted = libraryId => interrupted.delete(libraryId)
 
   // What the renderer may change about a library, and nothing else. A media
   // type is what a library *is* — its scans, filters and cache all hang off
@@ -73,7 +71,7 @@ function registerLibraries(app) {
     return out
   }
 
-  ipcMain.handle('libraries:update', (_, libraryId, requested) => {
+  function updateLibrary(libraryId, requested) {
     const current = session.libraryOr(db, libraryId)
     if (!current || libraryId == null) throw new Error('That library no longer exists.')
     if (requested?.mediaType !== undefined && requested.mediaType !== current.mediaType) {
@@ -107,12 +105,12 @@ function registerLibraries(app) {
     const updated = session.updateLibrary(db, current.id, patch)
     if (updated.rootPath !== current.rootPath) executor.noteFormerRoot(updated.rootPath, current.rootPath)
     return toRenderer(updated)
-  })
+  }
 
   // What a layout would do to this library, against real items from its newest
   // scan. Pure — nothing is written, so the settings screen can call it on
   // every keystroke while a pattern is being typed.
-  ipcMain.handle('layout:preview', (_, libraryId, layout) => {
+  function previewLayout(libraryId, layout) {
     const library = session.libraryOr(db, libraryId)
     if (!library) return null
 
@@ -137,39 +135,34 @@ function registerLibraries(app) {
       })
 
     return { pattern, error: null, samples }
-  })
-  ipcMain.handle('libraries:set-active', (_, libraryId) => {
+  }
+  function setActiveLibrary(libraryId) {
     session.setActive(db, libraryId)
     return toRenderer(session.activeLibrary(db))
-  })
+  }
 
-  ipcMain.handle('libraries:inspect-root', (_, rootPath, mediaType) => inspectRoot(rootPath, mediaType))
-
-  ipcMain.handle('libraries:add', (_, { mediaType, rootPath, name, options, credentialScope } = {}) => {
+  function addLibrary({ mediaType, rootPath, name, options, credentialScope } = {}) {
     const check = inspectRoot(rootPath, mediaType)
     if (!check.ok) throw new Error(check.reason)
     const added = session.addLibrary(db, { mediaType, rootPath: String(rootPath).trim(), name, options, credentialScope })
     return { ...added, library: toRenderer(added.library) }
-  })
+  }
 
   // The keys libraries share: whether each is set, and who uses it. Never the key.
-  ipcMain.handle('credentials:shared', () => session.sharedCredentials(db))
-  ipcMain.handle('credentials:forget-shared', (_, id) => session.forgetSharedCredential(db, id))
+  const getSharedCredentials = () => session.sharedCredentials(db)
+  const forgetSharedCredential = id => session.forgetSharedCredential(db, id)
 
   // Never touches a file on disk. The confirmation in the UI says so, and this
   // is where that promise has to hold.
-  ipcMain.handle('libraries:remove', (_, libraryId) => {
+  function removeLibrary(libraryId) {
     const library = session.libraryOr(db, libraryId)
     if (library) work.assertIdle(library)
     discardRuns(libraryId)
     interrupted.delete(libraryId)
     return session.removeLibrary(db, libraryId)
-  })
+  }
 
-  ipcMain.handle('dialog:open-folder', async () => {
-    const result = await showDialog('showOpenDialog', { properties: ['openDirectory'] })
-    return result.canceled ? null : result.filePaths[0]
-  })
+  const openFolderDialog = () => host.openFolder()
 
   // --- cache ---------------------------------------------------------------
 
@@ -184,17 +177,24 @@ function registerLibraries(app) {
     return mediaTypes.get(library?.mediaType)?.provider ?? null
   }
 
-  ipcMain.handle('cache:stats', (_, libraryId) => {
+  function getCacheStats(libraryId) {
     const provider = providerFor(libraryId)
     return provider
       ? cacheRepo.stats(db, provider)
       : { asinHits: 0, asinMisses: 0, searchHits: 0, searchMisses: 0 }
-  })
-  ipcMain.handle('cache:clear', (_, libraryId) => {
+  }
+  function clearCache(libraryId) {
     const provider = providerFor(libraryId)
     if (provider) cacheRepo.clear(db, provider)
     return true
-  })
+  }
+
+  return {
+    getSettings, saveSettings, getMediaTypes, getMediaType, listLibraries, getActiveLibrary,
+    getLibraryCards, dismissInterrupted, updateLibrary, previewLayout, setActiveLibrary, inspectRoot,
+    addLibrary, getSharedCredentials, forgetSharedCredential, removeLibrary, openFolderDialog,
+    getCacheStats, clearCache,
+  }
 }
 
-module.exports = { registerLibraries }
+module.exports = { libraryOperations }

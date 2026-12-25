@@ -83,6 +83,18 @@ function normalizeTags(common = {}, format = {}) {
   }
 }
 
+// The artist tag as it was written, where the parser took it apart at its slashes. Only
+// ID3v2.3 and older have lists written so. See credits.js for what it is.
+function slashedIn({ native = {}, quality } = {}) {
+  for (const [tag, id] of [['ID3v2.3', 'TPE1'], ['ID3v2.2', 'TP1']]) {
+    const parts = (native[tag] ?? []).filter(frame => frame.id === id).map(frame => String(frame.value ?? '').trim()).filter(Boolean)
+    // A list of another kind, which some programs write there all the same.
+    const isList = quality?.warnings?.some(({ message }) => message?.includes(`${id} uses non standard null-separator`))
+    if (parts.length > 1 && !isList) return parts.join('/')
+  }
+  return null
+}
+
 // Enough to file the track without asking anyone: which album it is on, who it
 // is by, and which track it is. A title alone is not enough — a track with no
 // number cannot be put in order.
@@ -133,7 +145,10 @@ async function readTags(filePath) {
   try {
     const { parseFile } = await library()
     const parsed = await parseFile(filePath, { duration: false, skipCovers: true })
-    return { tags: normalizeTags(parsed.common, parsed.format), error: null }
+    const tags = normalizeTags(parsed.common, parsed.format)
+    const slashed = slashedIn(parsed)
+    // Another tag of the file may have the name whole, and comes first.
+    return { tags: slashed?.startsWith(`${tags.artist}/`) ? { ...tags, slashed } : tags, error: null }
   } catch (err) {
     return { tags: { ...NO_TAGS }, error: err?.message ?? 'unreadable' }
   }

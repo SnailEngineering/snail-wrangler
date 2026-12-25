@@ -1,9 +1,10 @@
 import React from 'react'
 import PathDiff from './PathDiff'
+import AgentSuggestion from './AgentSuggestion'
 import { valueAt } from '../../shared/fields.mjs'
 import { fileMoves } from '../../shared/sidecars.mjs'
-import { standing } from '../../shared/review.mjs'
-import { duplicateLead } from '../../shared/duplicates.mjs'
+import { standing, standingInputs } from '../../shared/review.mjs'
+import { duplicateLead, duplicateNote } from '../../shared/duplicates.mjs'
 
 const SEVERITY_CLASS = { error: 'sev-error', warning: 'sev-warning', info: 'sev-info' }
 
@@ -25,7 +26,8 @@ function describeDiff(diff, type) {
 
 export default function ItemCard({
   item, type, approved, onToggle, onEdit, index, focused, onFocus,
-  fixable, duplicate, onChooseKeeper, onIgnore,
+  suppressed, duplicate, onChooseKeeper, onIgnore,
+  suggestionShown, onAccept, onDismiss,
 }) {
   const { metadata, issues, confidence, diff } = item
 
@@ -45,12 +47,9 @@ export default function ItemCard({
     ? fileMoves({ from: item.relativePath, to: item.proposedRelativePath, sidecars: item.sidecars })
     : []
   const hasIssues = issues?.length > 0
-  const canFix = fixable ?? (item.changed && !!item.proposedPath)
-  const standDown = !!duplicate && !duplicate.isKeeper
-  // Kept, and waiting for the copy in its way: not correctly filed, whatever
-  // else is or is not wrong with it.
-  const blocked = !!duplicate?.occupied && duplicate.isKeeper && item.changed
-  const state = standing(item, { canFix, standDown, blocked })
+  const inputs = standingInputs(item, { duplicate, suppressed })
+  const { canFix, standDown } = inputs
+  const state = standing(item, { ...inputs, remarks: type?.remarks })
 
   let cardClass = 'item-card'
   if (focused) cardClass += ' focused'
@@ -58,7 +57,7 @@ export default function ItemCard({
   if (item.ignored) cardClass += ' ignored'
   else if (item.pending) cardClass += ' pending'
   else if (canFix && approved) cardClass += ' has-issues approved'
-  else if (hasIssues) cardClass += ' has-issues'
+  else if (hasIssues && state !== 'correct') cardClass += ' has-issues'
   else if (state !== 'unidentified') cardClass += ' clean'
 
   return (
@@ -144,10 +143,22 @@ export default function ItemCard({
               </div>
             ))}
             <div className="dup-note">
-              Nothing is deleted — move the copy you want and remove the other yourself.
+              {duplicateNote(type)}
             </div>
           </div>
         )}
+
+        {item.suggestions?.map(suggestion => (
+          <AgentSuggestion
+            key={suggestion.id}
+            suggestion={suggestion}
+            item={item}
+            type={type}
+            {...suggestionShown(suggestion, item)}
+            onAccept={onAccept}
+            onDismiss={onDismiss}
+          />
+        ))}
       </div>
 
       <div className="card-right">

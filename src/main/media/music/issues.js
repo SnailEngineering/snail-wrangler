@@ -1,4 +1,4 @@
-const { compact } = require('../../match')
+const { sameTitle } = require('../../match')
 
 // What is wrong with a track's name and place. The richer layer above
 // classification: this one has metadata in hand and may report several things
@@ -53,12 +53,23 @@ function computeIssues(item, metadata, diff = null) {
     // The artist folder disagreeing is the one that moves an entire
     // discography, so it is worth saying in its own words.
     const artistFolder = item.segments?.[0]
-    if (artistFolder && metadata.albumArtist && compact(artistFolder) !== compact(metadata.albumArtist)) {
+    if (artistFolder && metadata.albumArtist && !sameTitle(artistFolder, metadata.albumArtist)) {
       issues.push({
         code: 'wrong_artist',
         label: `Artist folder should be "${metadata.albumArtist}"`,
         severity: 'warning',
       })
+    }
+    if (item.artistInDoubt && metadata.source === 'tags' && metadata.albumArtist === item.tags?.artist) {
+      issues.push({
+        code: 'artist_in_doubt',
+        label: `"${item.artistInDoubt}" may be one artist, or several`,
+        severity: 'warning',
+      })
+    }
+    // Not of one that is where it should be, nor of one somebody has decided on.
+    if (album.inDoubt && !item.edited && diff?.changed) {
+      issues.push({ code: 'album_in_doubt', label: 'The files in this folder are tagged as several albums', severity: 'warning' })
     }
     if (!metadata.year) {
       // A media server tells two records of one name apart by their year, and

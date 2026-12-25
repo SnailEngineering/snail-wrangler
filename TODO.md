@@ -5,7 +5,7 @@ multi-library media organizer covering Audiobooks, Movies, TV shows and Music.
 
 Phases 0–9 and the drag-a-folder partial scan have shipped, and their write-ups have been taken out
 of this file; `git log` is the record of how each one landed. What is left is the pre-release review
-below and Phase 10. The suite stands at 891 tests, all passing, and every item here should leave it
+below and Phase 10. The suite stands at 1,637 tests, none failing, and every item here should leave it
 green. Read **Decisions** and **Things that are easy to break** first: they are the load-bearing
 choices and the facts a change is most likely to undo without noticing.
 
@@ -266,13 +266,155 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [x] **A MusicBrainz record was kept without its tracks** when the search worked and the track list
       did not. *Verified live.* It is a failed lookup now, and records already kept like that are
       asked for again
-- [ ] **Which pressing of a record is picked is chance.** Every pressing of *The Dark Side of the Moon*
-      scores the same, so the first listed wins: a 2011 "Experience Edition", whose year and edition
-      then go in the folder name. Prefer the pressing whose track count, year or edition fits the files
-- [ ] **A title is cut at its first colon.** "STAR TREK: THE EUGENICS WARS, VOLUME #2" is filed as
-      `STAR TREK [B002UZN2BW]`, and so would volume one be (`shortTitle` in `audnexus.js`)
-- [ ] **An ASIN the region does not sell is swapped for another edition's**, at 0.95, which "Select safe
-      fixes" accepts: `[B003P2WO5E]` became `[B003ZWFO7E]`. Decide whether that needs a look first
+- [x] **Which pressing of a record was picked was chance.** Every pressing of *The Dark Side of the Moon*
+      scores the same, so the first listed won: a 2011 "Experience Edition", whose year and edition then went
+      in the folder name. `music/pressing.js` picks the one that fits the files and leaves the folder's name as
+      it is, and `own-pressing.js` keeps an album on one. At most 200 records a scan are asked about again
+- [x] **A title was cut at its first colon.** "STAR TREK: THE EUGENICS WARS, VOLUME #2" was filed as
+      `STAR TREK [B002UZN2BW]`, and so would volume one be. `audiobooks/title.js` decides what is cut now. A
+      folder that has the short title keeps it unless a volume number is gone, so one cut to `Star Trek`
+      before this is not offered the rest. Two such folders side by side would be a sign of it
+- [x] **An ASIN the region does not sell was swapped for another edition's**, at 0.95, which "Select safe
+      fixes" accepted: `[B003P2WO5E]` became `[B003ZWFO7E]`. The folder keeps its own now, the rest comes from
+      the match, and it is looked at one at a time. Folders renamed that way before this look right, and only
+      Move history shows both
+
+### Found by the hunt (24 Dec 2026)
+
+Made-up libraries of all four types, moved, scanned again, undone, and killed on the way. No file was lost or
+changed. All of these were seen twice unless it says otherwise, and "safe" means "Select safe fixes" takes it.
+
+A bulk action does the wrong thing:
+
+- [x] **A book is filed inside another,** and undo cannot put both back. *Safe.* Layout without ids, a book `One`
+      and a series `One` in one batch: preflight checks the disk and the batch's sources, not its other
+      destinations (`preflight.js`)
+- [x] **Loose tracks of different albums in one folder become one album.** *Safe.* `Unsorted/` goes to
+      `Various Artists/1999 - Unsorted/`, against each file's own tags (`summarise` in `music/classifier.js`)
+- [x] **"feat." makes an artist's album a compilation.** *Safe.* Three different track artists are enough
+- [x] **AC/DC becomes AC.** *Safe.* An ID3v2.3 artist is split at the slash and the first part taken (`tags.js`)
+- [x] **Albums called "Vol. 1" and "Volume 4" are taken for discs.** *Safe.* The album tag should win
+- [x] **`S01E01-S01E02`, `S01E03 S01E04`, `S01E07+08` and `1x03-1x04` are filed as their first episode.** *Safe*
+- [x] **`1280x720` is read as season 1280.** *Safe.* `CROSS_RE` in `tv/episode.js`
+- [x] **An episode in two files, cd1 and cd2,** loses its part, and the other stays as a duplicate. *Safe*
+- [x] **Two shows of one name are merged:** `Ghost House (2019)` and `(2021)`, `(UK)` and `(US)`. *Safe.* The
+      layout has no year, and nothing notices two shows going to one folder
+- [x] **The year or id in a show's folder does not choose the show.** *Safe*
+- [x] **An id in a film's folder that disagrees with the match is replaced without a word.** *Safe* on a shelf
+- [x] **A MusicBrainz id in tags is believed over the album and artist tags,** where files have no titles. *Safe*
+- [x] **A loose film edited by hand** loses the edit once it is filed, and is offered the old name. *Safe*
+- [x] **A real title loses a word that looks like an edition:** `Extended Stay`, where there is a film "Stay". *Safe*
+
+The rest:
+
+- [x] **One folder is listed twice** after a scan of one folder whose name is stored decomposed, as a Mac does.
+      Moving that row fails after the files have moved (`inScope` in `scans.js` compares exact strings)
+- [ ] **Artwork, `.cue`, `tvshow.nfo` and `Subs/` stay behind** when an album or a show moves. Decide what goes along
+- [ ] **One loose audio file beside an author's books hides them all,** and nothing says so
+- [ ] **A book folder named like its series blocks the whole series** for good, and is counted as safe
+- [ ] **An item inside a folder that has its right name already** is refused for good, and is counted as safe
+- [ ] **Titles taken for samples or noise:** `Proof`, `The Trailer`, `Preview`; a show "Trailer Park Kids"; `Cam (2018)`
+- [ ] **`CD1` and `CD2` beside an `Artwork` folder are two books,** and so are `Part One` and `Part Two`
+- [x] **`S01E05 - 24 Hours.mkv` reads as episodes 5 to 24.** Never bulk
+- [ ] **Two shows of one name cannot both be filed,** since the layout has no year. They are held for a person
+      now. A year could be added only where a library has two of one name, or by a preset
+- [ ] **Try case and accents on a real NAS.** The rules for a disk where `One` and `one` are two folders are tested
+      on a stubbed one only. Library roots are still compared exactly
+- [ ] **A mixed folder already filed as `Various Artists/1999 - Unsorted`** by an earlier version stays there
+- [ ] **An IMDb id is not used where the title search finds nothing at all**
+- [ ] Small: a one-disc record kept as two is named `1-01` and then `01`; tracks whose year tags differ go to two
+      folders, *safe*, seen once; a name over 255 bytes is offered again as safe, seen once; a filed loose film
+      that is undone keeps a row until the next scan; a refused move leaves an empty folder; an agent is not told
+      which "fixable" items no bulk action takes
+
+### Found while building agent access (24 Dec 2026)
+
+- [x] **Tracks of one album were duplicates of each other.** *Verified:* `idField` for music is the release,
+      and grouping used it. A type now declares `dupeId`, one item's own id. Two cuts of a film are
+      apart as well, and a choice of copy saved under an older key still counts
+- [x] **"Select safe fixes" could give a file another song's title.** *Verified:* a track number was believed
+      over the file's own title tag, and an unknown disc was taken for disc 1. A match whose title is not
+      the file's is shown at 40% and never safe, in scans stored before this too
+- [ ] **A selection made before this outlives it.** A match now held at 40% that an older "Select safe fixes"
+      ticked stays ticked across a rescan, since its proposal has not changed. Clear and select again once,
+      or drop an approval nobody gave by hand when its match stops being safe
+- [ ] **Titles, small things.** "X!" and "X?" are the same, and so is a title cut short with "..." where an
+      ordinary word was lost. "No. IV" and "No. 4", and "ft" and "feat." before a version, are not.
+      Tens of thousands of spaces in one title take seconds
+- [ ] **Two items a layout sends to one path are both offered,** and preflight refuses both: two cuts of a film
+      where the layout has no edition, two discs where it has no disc. The presets all have them
+- [ ] **A track matched by release id and a tagged copy without one are not grouped,** so both are offered
+- [ ] **An album with no titles in its tags and a hidden first track** is numbered one song out, and is safe.
+      More files in the folder than on the record would show it
+
+- [x] **The edit drawer changed what nobody edited.** *Verified,* four ways: a picked music record's name went
+      into the track title and blanked its number; any edit dropped a film's edition known only from its folder,
+      and an episode pair's second half; and an unidentified item's fields all started as the file's name.
+      The drawer sends only what changed now, and typing makes nothing safe that was not
+- [x] **A decision could be lost during lookups.** *Reproduced:* an edit or approval on a card just shown as looked
+      up was overwritten by the batch still to be written, and an approval was lost when a scan was replaced
+      before its lookups finished. Typing in the edit drawer went to the search box while a scan ran
+- [ ] **Agent access has only run on macOS:** not on Windows or Linux, nor from an AppImage. The packaged launcher
+      was run on its own, never against the packaged app
+- [ ] **A folder re-cased by a move or undo while an item in it is still to be looked up** leaves that item pending
+      until the next scan. From reading the code
+- [x] **A hidden library's root reached through a link** was not known for the same folder, so a book or music
+      library over it showed an agent the names of its skipped folders. *Reproduced.* The real paths are compared
+- [x] **"Approve all matching" during lookups took both copies of a duplicate,** since the window hears of copies
+      only once lookups end. *Reproduced,* in main too. With one destination preflight refused both; with two
+      file types both were moved
+- [ ] **An id typed over a safe match is not marked `unconfirmed`,** so once the item is moved and scanned again,
+      with that id in its name, it counts as sure though nobody looked it up
+- [ ] **An id cleared or changed and then typed back** leaves the item at 50% until its record is picked
+- [ ] **A harmless edit of a book or film matched by title, or of any episode, drops it to 40-60%:** the match
+      score is not used when an edited item is proposed again
+- [x] **A track with no number was named with a dash in front,** and correcting only the title of an untagged track in a
+      lone folder took that folder for the artist and the album: `loose/loose/- Oil.mp3`. *Reproduced,* in main too
+- [ ] **A numbered track with no tags in a lone folder** may still be filed by a scan as `X/X/01 - …` when the provider
+      finds nothing. From reading the code
+- [ ] **A layout that gives the disc a folder of its own** loses that folder where a track has no number
+- [ ] **A pair of episodes the old drawer cut to one** cannot be put back in the drawer
+- [ ] Tests: typing another id over a picked record, `trackTotal` from one, a required field that began empty
+- [x] **A bare number ignored its season folder.** *Verified:* `Season 2/01.mkv` was proposed as S01E01 at 90%.
+      The folder decides now, in more languages than one. A number that could be read two ways is shown "In
+      doubt" and taken by no bulk action, or reported. Files already moved that way state the wrong episode
+      and cannot be found by a scan, only in Move history
+- [x] **What was filed correctly could read as "No fix found"** for having only a remark, and counted as needing
+      attention. Each type declares which of its issues are remarks
+- [x] **A show can be cached without its seasons** for 90 days, when TMDB answers the search and not the request
+      after it. Return the error and do not cache, as music does. About ten lines in `tmdb-tv.js`
+- [x] **An episode in a season TMDB does not have loses the title in its own name,** and is safe; so does one
+      matched during an outage before this, for good. Keep the title, and ask again where it is empty
+- [ ] **A season half filed and scanned again** leaves the rest unidentified: `S02Exx` beside them is no evidence yet
+- [x] **`S01E05-E44` reads as correct** though there is no episode 44: only the first number is checked
+- [ ] **A season folder at the library's root,** `Staffel 2` or `S2`, is read as the show as well
+- [x] **Titles in other alphabets compare as equal** for films, television and music: `compact()` in `match.js`
+      drops every letter that is not Latin, so a wrong folder passes as correct. Audiobooks have their own
+      `key` in `title.js`. Match scores rest on `compact()` too, so it needs a change of its own
+- [x] **"Approve all matching" took offers where only the wording of a title differs.** Films leave those out now,
+      as audiobooks do and as both tabs say. Television and music promise nothing, and a title there is part of
+      a file's name, so they are left as they are
+- [ ] **A series spelt two ways** can re-case its folder on every scan, as an author's could
+- [ ] **A season TMDB did not have** is remembered as missing for 90 days, and numbers counted through a show go by
+      the season lengths it had when it was cached
+- [ ] **One file's album artist names a whole album** where no other file has one
+- [x] **An ASIN that is found is believed, whatever the folder is called.** *Verified:* a folder with another
+      book's ASIN is offered that book's author and title at 100%, and is safe. Flag it and hold it from bulk
+      where the two titles have next to nothing in common: below 0.2, and neither begins the other, a trial
+      held no right book of 20,000 made up and 74% of the wrong ones. Try it on real folder names first
+- [x] **An album is split where only some of its files are fully tagged,** or where one has a track the release
+      does not: those have no year from anywhere, and go to `X/` beside `1973 - X/`, safe at 90%
+- [x] **Files numbered straight through two discs** are not placed on a record of two
+- [ ] **An album put off to the next scan** can be approved by hand, or by "Approve all matching", while its files
+      disagree about the pressing. "Select safe fixes" passes over it
+- [x] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
+- [ ] **Undoing past a rescan leaves a row for a folder that is gone,** where a loose film had been given one
+- [ ] The summary offers no Undo when the only film in a batch was parted from its files. Move history does
+
+- [ ] **TMDB is not credited.** Its terms ask for its name and "This product uses the TMDB API but is not
+      endorsed or certified by TMDB". Neither the app nor the README has it
+- [ ] **TMDB records can be kept too long.** Its terms allow six months. An entry is refreshed after 90 days,
+      but only when it is asked for again, and nothing removes one that never is
 
 Needs the owner, so not for an unattended session: signing and notarization, anything in Phase 10
 that needs another machine, media-server integration, update notices, dependency majors, releases.
@@ -498,6 +640,13 @@ packaging are folded into Phase 10 instead of being listed twice.
       `build/entitlements.mac.plist` (Electron needs `allow-jit` and
       `allow-unsigned-executable-memory` under the hardened runtime), `hardenedRuntime: true`,
       `notarize` with the team id, and keep the Apple credentials in the environment, never the repo
+- [ ] **Signing and the `runAsNode` fuse.** An installed app's agent launcher is the app's own binary with
+      `ELECTRON_RUN_AS_NODE=1` (`agent-setup.js`), which Electron only heeds with that fuse on. It is on in
+      44.12 (read with `electron-fuses`), and `build` has no `electronFuses`, so it stays so. Hardening
+      guides turn it off, since with it on any program of the same user can run its own code as the signed
+      app, with whatever access to the disk macOS gave that. Decide before the first signed build: keep it, and set
+      `electronFuses.runAsNode: true` so that nobody turns it off unawares, or turn it off and ship the launcher
+      as a program of its own. Fuses are set before signing. Then run the launcher from the signed build
 - [ ] **macOS privacy prompts.** The whole app is reading `/Volumes`. The usage strings
       (network and removable volumes, Documents, Desktop, Downloads) are in `mac.extendInfo` now.
       Still to do: check on a clean Mac, with a signed build, that the prompt appears and that a
@@ -506,6 +655,13 @@ packaging are folded into Phase 10 instead of being listed twice.
       Azure Trusted Signing, which electron-builder 26 supports) before the first public build
 - [ ] **Linux.** Launch the AppImage on Ubuntu 24.04: its AppArmor restriction on unprivileged user
       namespaces stops many Electron AppImages at the sandbox. Decide whether to ship a `.deb` too
+- [ ] **Agent access on Windows and Linux,** where it has never run. On each, from a clone and installed: turn it
+      on, set up a real client with what the dialog gives, scan, suggest, restart the app and connect again
+  - [ ] Windows: the named pipe, that another account gets nothing from it, and that the JSON alone is
+        enough to set a client up, since an installed app has no one-line command there
+  - [ ] Linux: the socket's folder is `0700`, and a long profile path falls back to the temp folder
+  - [ ] AppImage: the launcher found from inside the mount after the image is mounted somewhere else, with and
+        without unprivileged user namespaces, which decides who adds `--no-sandbox`
 - [ ] **Smoke-test the packaged build, not just the dev one.** The things only a packaged build
       exercises: the renderer's module script loading from `file://`, the header CSP, and
       `music-metadata` arriving through a dynamic `import()` from inside `app.asar`. Scan a small
@@ -658,3 +814,11 @@ a library has its own), the repo rename (done in Phase 10), scan
 retention (three per library), the add-library flow's display name (prefilled with the media
 type's), and Plex vs Jellyfin (one organizer with a preset per library — a second convention is a
 row in `templates`, not a second kind of library).
+- [x] **Space or Enter on a focused button acted on another item,** the one with the list's cursor. *Reproduced,* in main
+      too. A press on a card half out of view scrolled the list and was lost, and music covers were blocked,
+      since `coverartarchive.org` was not among the image hosts. No live cover has been looked at in the window
+- [x] **The list jumped back to the cursor's card** when more items loaded while scrolling with the wheel.
+      *Reproduced,* from 8,846 pixels down to the top. It is scrolled to the cursor only when that has moved
+- [ ] **Counts can be some seconds old while an agent goes on suggesting,** 4 to 5 at 20,000 items: counting them
+      holds up the main process, so it rests in between. A bulk click takes only what was counted
+- [ ] **Suggestions have not been tried with a real screen reader**

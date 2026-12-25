@@ -1,3 +1,7 @@
+const { anotherRecord } = require('./asin')
+const { authorFolder } = require('./names')
+const { isAnotherBook } = require('./another-book')
+
 const MULTI_AUTHOR_RE = /\s*[&/]\s*|\s+and\s+/i
 
 // Issues describe what is *wrong* with a book's current location. They drive
@@ -45,7 +49,7 @@ function computeIssues(folder, metadata, diff = null) {
     if (metadata.authors?.length > 0 && segments.length > 1) {
       const folderAuthor = segments[0]
       const correctAuthor = metadata.authors[0]
-      if (folderAuthor !== correctAuthor) {
+      if (folderAuthor !== correctAuthor && ((folder.edited && !metadata.authorKept) || !authorFolder(folder, correctAuthor))) {
         if (MULTI_AUTHOR_RE.test(folderAuthor)) {
           issues.push({ code: 'multi_author', label: 'Multiple authors in path', severity: 'warning' })
         } else {
@@ -57,6 +61,17 @@ function computeIssues(folder, metadata, diff = null) {
 
   // Issues only visible once the proposed location is known.
   if (diff) {
+    // The folder's own ASIN was not found, and what is offered comes from a record with
+    // another. A folder that agrees with it all the same has nothing to look at.
+    if (anotherRecord(folder, metadata) && diff.changed) {
+      const other = metadata.asin ? ` (${metadata.asin})` : ''
+      issues.push({ code: 'different_edition', label: `Matched to a different edition${other}`, severity: 'warning' })
+    }
+
+    if (isAnotherBook(folder, metadata) && diff.changed) {
+      issues.push({ code: 'another_book', label: `The Audible ID is of another book, "${metadata.title}"`, severity: 'warning' })
+    }
+
     // A book sitting directly under its author folder that metadata says
     // belongs to a series. Specified as a target pattern but previously
     // undetectable — the classifier calls these `clean` because they are

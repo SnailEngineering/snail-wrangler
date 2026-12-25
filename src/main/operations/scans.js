@@ -1,19 +1,20 @@
-const { ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const scanner = require('../scanner')
 const session = require('../session')
 const mediaTypes = require('../media')
+const { fold, sameEntry } = require('../spelling')
 const { isHidden, isSystemFolder, systemFolderIn } = require('../ignored')
 const scansRepo = require('../db/repo/scans')
 const itemsRepo = require('../db/repo/items')
+const suggestionsRepo = require('../db/repo/suggestions')
 const { transaction } = require('../db')
 
 // Walking a library, or one folder of it, and reading or discarding what was found.
-function registerScans(app) {
+function scanOperations(app) {
   const {
-    db, work, send, enrichments, unfinished, walks, checkInterrupted, isQuiet, discardRuns, typeFor,
-    cacheFor, assertRootAvailable, heldItemsIn, editFor, sightings, messageOf, flush,
+    db, work, events, enrichments, unfinished, walks, isWalking, checkInterrupted, isQuiet, discardRuns,
+    typeFor, cacheFor, assertRootAvailable, heldItemsIn, editFor, sightings, messageOf, flush,
     failEnrichment, runEnrichment, carryOverFrom,
   } = app
 
@@ -34,7 +35,7 @@ function registerScans(app) {
     // in case, names the same folder two ways; the real paths agree.
     let rel = session.relativeWithin(root, resolved)
     if (rel == null) {
-      try { rel = session.relativeWithin(fs.realpathSync(root), fs.realpathSync(resolved)) } catch {}
+      try { rel = session.relativeWithin(fs.realpathSync.native(root), fs.realpathSync.native(resolved)) } catch {}
     }
     if (rel == null) {
       if (path.resolve(root) === resolved) {
@@ -47,10 +48,34 @@ function registerScans(app) {
     if (isHidden(top)) throw new Error(`${top} is hidden, and a scan never looks inside hidden folders.`)
     if (isSystemFolder(top)) throw new Error(`${top} belongs to the NAS or the operating system, and a scan never looks inside it.`)
     let stat = null
-    try { stat = fs.statSync(path.join(root, top)) } catch {}
+    try { stat = fs.lstatSync(path.join(root, top)) } catch {}
     if (!stat) throw new Error(`${top} is not there any more.`)
+    // Walking the whole library passes over these, further down as well. Followed here,
+    // one could lead anywhere on the computer.
+    if (stat.isSymbolicLink()) throw new Error(`${top} is a link to somewhere else, and a scan never follows links.`)
     if (!stat.isDirectory()) throw new Error(`${top} is a file, not a folder. Drop the folder it belongs in, or use Re-scan.`)
-    return top
+    return asListed(root, top)
+  }
+
+  // A top-level folder under the name a listing of the library has for it.
+  function asListed(root, top) {
+    let names = []
+    try { names = fs.readdirSync(root) } catch { /* the walk says so */ }
+    return names.includes(top) ? top : names.find(name => sameEntry(path.join(root, name), path.join(root, top))) ?? top
+  }
+
+  // The last scan may have an item under another spelling of the path the walk has just
+  // found it at: it was moved into a folder that was there already. It is put right
+  // there, so that what was said of the item is found again.
+  function respellRows(scan, root, found) {
+    const here = new Set(found.map(item => item.relativePath))
+    const rows = itemsRepo.relPaths(db, scan.id)
+    const gone = rows.filter(rel => !here.has(rel))
+    if (gone.length === 0) return
+    const known = new Set(rows)
+    const byFold = new Map([...here].filter(rel => !known.has(rel)).map(rel => [fold(path.join(root, rel)), rel]))
+    itemsRepo.respell(db, scan.id, gone.map(rel => [rel, byFold.get(fold(path.join(root, rel)))])
+      .filter(([rel, now]) => now && sameEntry(path.join(root, rel), path.join(root, now))))
   }
 
   // Walk, classify, store, and leave the metadata lookups running behind it.
@@ -99,7 +124,6 @@ function registerScans(app) {
     // Whatever this library was configured with — the provider reads what it
     // declared it needs and ignores the rest.
     const options = library.options ?? {}
-    const carriedOver = carryOverFrom(library.id)
 
     // Registered before the walk, not after it. Two things read this map: the
     // home screen's "scanning" pill, and cancellation. Both were blind to
@@ -128,7 +152,7 @@ function registerScans(app) {
     // run has the placeholder's place.
     const progress = (phase, message, value) => {
       if (placeholder.cancelled || walks.get(library.id) !== placeholder) return
-      send('scan:progress', { libraryId: library.id, phase, message, progress: value })
+      events.emit('scan:progress', { libraryId: library.id, phase, message, progress: value })
     }
 
     const noun = n => (n === 1 ? type.unit.replace(/s$/i, '') : type.unit).toLowerCase()
@@ -147,6 +171,7 @@ function registerScans(app) {
       isCancelled: cancelled,
     })
     if (cancelled()) return abandon()
+    if (previous) respellRows(previous, libraryPath, folders)
     // The share can drop while it is being walked, which looks like folders
     // going missing rather than like an error. Asked again after classifying,
     // which for music reads every file.
@@ -158,7 +183,13 @@ function registerScans(app) {
     // a track's tags are inside the file, and reading eighteen thousand of
     // them is real work with real progress. So the hook is awaited, and given
     // somewhere to report — a type that answers synchronously is unaffected.
-    const inScope = rel => scope != null && (rel === scope || rel.startsWith(scope + path.sep))
+    const inScope = rel => scope != null && isScope(rel.split(path.sep)[0])
+    // The folder may be written another way in the last scan, and be the same one.
+    const asked = new Map()
+    function isScope(top) {
+      if (!asked.has(top)) asked.set(top, top === scope || sameEntry(path.join(libraryPath, top), path.join(libraryPath, scope)))
+      return asked.get(top)
+    }
     // Nothing from a system folder is carried into a partial scan, whatever an
     // earlier version found there.
     const kept = rel => !inScope(rel) && !systemFolderIn(rel)
@@ -186,13 +217,20 @@ function registerScans(app) {
     assertRootAvailable(library, { expectContents })
     const reclassified = together ? everything.slice(folders.length) : rebuilt
 
+    // What the last scan says is read here, where nothing is waited for any more until
+    // this one is stored. With an agent scanning, the owner may have gone on approving
+    // and editing in it all this time.
+    const carriedOver = carryOverFrom(library, type)
+    const asLeft = new Map(scope ? itemsRepo.listForScan(db, previous.id).map(row => [row.relPath, row]) : [])
+
     // What is outside the folder is copied across exactly as the last scan
     // left it — proposal, issues, approval, hand edits and all — unless it
     // still needs work: its verdict changed just now, or the scan it came
     // from was stopped before reaching it.
     const copied = []
     const redo = []
-    outside.forEach((row, i) => {
+    outside.forEach(({ relPath }, i) => {
+      const row = asLeft.get(relPath)
       if (row.pending || reclassified[i].classification !== row.classification) redo.push(reclassified[i])
       else copied.push(row)
     })
@@ -258,6 +296,7 @@ function registerScans(app) {
       if (previous) {
         itemsRepo.carryApprovals(db, previous.id, id)
         itemsRepo.carryKept(db, previous.id, id)
+        suggestionsRepo.carry(db, previous.id, id)
       }
       // Last, so that nothing carried above leaves an ignored item approved. A
       // scan that found nothing cannot hold the parked marks, so they wait.
@@ -279,10 +318,9 @@ function registerScans(app) {
       // underneath a run without a rescan, and a thousand books would
       // otherwise look it up a thousand times.
       pattern: mediaTypes.patternFor(type, library.layout),
-      // What each carried approval was for, so one whose proposal changes can
-      // be revoked as the new proposal lands.
-      approvedBefore: previous ? itemsRepo.approvedProposals(db, previous.id) : new Map(),
       ...seen,
+      // What is not looked up, being as the last scan left it.
+      copied,
       cancelled: false, pending: [], stats: () => ({}),
     }
     enrichments.set(library.id, run)
@@ -305,7 +343,7 @@ function registerScans(app) {
       const id = own.placeholder?.libraryId
       if (!own.placeholder || walks.get(id) !== own.placeholder) return
       walks.delete(id)
-      send('scan:settled', { libraryId: id, error: null, partial: null, ...outcome })
+      events.emit('scan:settled', { libraryId: id, error: null, partial: null, ...outcome })
     }
     try {
       const described = await startScan(libraryId, { ...options, own })
@@ -325,19 +363,19 @@ function registerScans(app) {
 
   // Asked before a rescan that throws something away first: clearing the scan
   // or the cache and then finding the share gone would leave nothing.
-  ipcMain.handle('library:check-root', (_, libraryId) => {
+  function checkRoot(libraryId) {
     const library = session.libraryOr(db, libraryId)
     if (!library) throw new Error('no library to scan')
     work.assertIdle(library)
     assertRootAvailable(library, { expectContents: heldItemsIn(scansRepo.latest(db, library.id)) })
     return true
-  })
+  }
 
-  ipcMain.handle('library:scan', (_, libraryId) => scanOrClearUp(libraryId))
+  const scanLibrary = libraryId => scanOrClearUp(libraryId)
   // One folder, dropped onto the app: see startScan.
-  ipcMain.handle('library:scan-folder', (_, libraryId, folder) => scanOrClearUp(libraryId, { folder }))
+  const scanFolder = (libraryId, folder) => scanOrClearUp(libraryId, { folder })
 
-  ipcMain.handle('library:cancel', (_, libraryId) => {
+  function cancelScan(libraryId) {
     const library = session.libraryOr(db, libraryId)
     const run = library && enrichments.get(library.id)
     if (run) {
@@ -348,19 +386,33 @@ function registerScans(app) {
     // library of that type, and a flag set there stopped all of them. Each run
     // checks its own flag before its next lookup, and the one in flight lands.
     return true
-  })
+  }
 
   // --- reading the current scan -------------------------------------------
 
-  ipcMain.handle('scan:current', (_, libraryId) => session.describeScan(db, libraryId))
-  ipcMain.handle('scan:clear', (_, libraryId) => {
+  // What is under way in a library: its walk, or the lookups behind one. One
+  // that was told to stop is neither, and is `stopping` until its last read or
+  // lookup has come back.
+  function scanState(libraryId) {
+    const runs = [...unfinished].filter(run => run.libraryId === libraryId)
+    return {
+      walking: isWalking(libraryId),
+      lookingUp: runs.some(run => !run.cancelled),
+      stopping: walks.get(libraryId)?.cancelled === true || runs.some(run => run.cancelled),
+    }
+  }
+
+  const getScan = libraryId => session.describeScan(db, libraryId)
+  function clearScan(libraryId) {
     const library = session.libraryOr(db, libraryId)
     if (library) {
       work.assertIdle(library)
       discardRuns(library.id)
     }
     return session.clearScans(db, libraryId)
-  })
+  }
+
+  return { checkRoot, scanLibrary, scanFolder, cancelScan, scanState, getScan, clearScan }
 }
 
-module.exports = { registerScans }
+module.exports = { scanOperations }

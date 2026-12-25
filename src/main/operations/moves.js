@@ -1,9 +1,9 @@
-const { ipcMain } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const executor = require('../executor')
 const session = require('../session')
 const { preflight, sameEntry } = require('../preflight')
+const { asOnDisk } = require('../spelling')
 const history = require('../history')
 const { lookAhead } = require('../reconcile')
 const itemsRepo = require('../db/repo/items')
@@ -11,10 +11,10 @@ const movesRepo = require('../db/repo/moves')
 const { transaction } = require('../db')
 
 // Everything that moves files: a batch, its undo, and the check on ones cut short.
-function registerMoves(app) {
+function moveOperations(app) {
   const {
-    db, work, send, enrichments, assertNotWalking, checkInterrupted, isQuiet, typeFor, scanLibrary,
-    toRelative, flush,
+    db, work, events, assertNotWalking, checkInterrupted, isQuiet, typeFor,
+    libraryOfScan, libraryOfNewest, toRelative, flushLibrary, holdBefore,
   } = app
 
   // --- executing ----------------------------------------------------------
@@ -32,12 +32,20 @@ function registerMoves(app) {
   const companionNames = (primary, paths) =>
     paths?.filter(p => p !== primary).map(p => path.basename(p)).sort()
 
+  // Whether the item itself is at its destination, however the move came out.
+  const landed = r => r.status === 'moved' || !!r.stranded?.some(m => m.from === r.from)
+
   // Which row an undo is about. moves.log spells a path as it was when the
   // move ran, and a folder above it may have been re-cased since, taking the
   // row with it. Only a row with nothing else at its path can be that one: on a
   // volume where case matters, a differently cased path is another item.
+  //
+  // A loose file that was filed into a folder of its own is that folder since the last
+  // scan, with what was said of it by hand.
   const rowPath = (scanId, root, relPath, restored) => {
     if (itemsRepo.getByRelPath(db, scanId, relPath)) return relPath
+    const folder = itemsRepo.getByRelPath(db, scanId, path.dirname(relPath))
+    if (folder?.edited && folder.kind === 'folder' && !fs.existsSync(path.join(root, folder.relPath))) return folder.relPath
     return itemsRepo.relPathsByCase(db, scanId, relPath).find(candidate => {
       const absolute = path.join(root, candidate)
       return !fs.existsSync(absolute) || sameEntry(absolute, restored)
@@ -51,16 +59,18 @@ function registerMoves(app) {
     return work.run({ libraryId: library.id, libraryName: library.name, kind }, run)
   }
 
-  ipcMain.handle('proposals:execute', async (_, { scanId, approved }) => {
-    const library = scanLibrary(scanId)
+  async function executeProposals({ scanId, approved }) {
+    const library = libraryOfScan(scanId)
     return whileChanging(library, 'move', job => {
+      // From here on nothing can scan it again.
+      libraryOfNewest(scanId, 'Nothing was moved')
       // What was confirmed was read from rows an earlier batch had left behind.
       if (checkInterrupted(library)) {
         throw new Error('Nothing was moved. An earlier batch of moves, or an undo, had been cut short, and this list has just been brought up to date with it. Look it over, then try again.')
       }
       return execute(library, scanId, approved, job)
     })
-  })
+  }
 
   async function execute(library, scanId, approved, job) {
     const type = typeFor(library)
@@ -68,7 +78,10 @@ function registerMoves(app) {
 
     // Commit anything enrichment is still holding, so preflight compares
     // against the proposals the user is actually looking at.
-    flush(enrichments.get(library.id))
+    flushLibrary(library)
+    // These are no part of it, and keep their approval if they still have it afterwards.
+    const waiting = new Set(itemsRepo.waitingApproved(db, scanId))
+    holdBefore(library.id, scanId)
 
     // What the database currently believes, for exactly the books being
     // executed. Preflight rejects any whose proposal has moved on since the
@@ -92,6 +105,7 @@ function registerMoves(app) {
       capabilities: type.capabilities ?? {},
       leftBehind: type.leftBehind,
       discOf: type.discOf,
+      outdated: type.outdated,
       isItem: p => !!itemsRepo.getByRelPath(db, scanId, path.relative(libraryPath, p)),
     })
     const passing = approved.filter((_, i) => checks[i].ok).map(asRecorded)
@@ -120,7 +134,7 @@ function registerMoves(app) {
       const proposal = approved[i]
       if (job.stopping) break
       job.current = i + 1
-      send('execute:progress', {
+      events.emit('execute:progress', {
         current: i + 1,
         total: approved.length,
         from: proposal.path,
@@ -160,19 +174,28 @@ function registerMoves(app) {
 
     // Walk the scan forward to match the disk: a moved book gets its new path
     // and loses the problems that were about where it used to be.
+    // The lookups went on meanwhile, and what they found is by the paths there were.
+    flushLibrary(library)
     transaction(db, () => {
       // First, while every row still has the path it was approved under.
-      itemsRepo.setApproved(db, scanId, toRelative(libraryPath, unmoved.map(p => p.path)))
+      itemsRepo.setApproved(db, scanId, [
+        ...toRelative(libraryPath, unmoved.map(p => p.path)),
+        ...itemsRepo.listApproved(db, scanId).filter(rel => waiting.has(rel)),
+      ])
       for (const result of results) {
-        if (result.status !== 'moved') continue
+        if (!landed(result)) continue
+        // One that failed and could not be put back is followed too, with whichever of
+        // its companions went along.
+        const files = result.stranded ?? result.files
         itemsRepo.relocate(
           db, scanId,
           path.relative(libraryPath, result.from),
-          path.relative(libraryPath, result.to),
+          asOnDisk(libraryPath, path.relative(libraryPath, result.to)),
           {
             name: path.basename(result.to),
             // Only a file move reports the files it renamed.
-            sidecars: companionNames(result.to, result.files?.map(m => m.to)),
+            sidecars: companionNames(result.to, files?.map(m => m.to)),
+            issues: result.stranded ? [itemsRepo.STALE] : [],
           }
         )
       }
@@ -183,7 +206,7 @@ function registerMoves(app) {
       movesRepo.settle(db, batchId, results.map(r => ({
         fromRel: path.relative(libraryPath, r.from),
         toRel: r.to ? path.relative(libraryPath, r.to) : null,
-        status: r.status === 'error' ? 'failed' : r.status,
+        status: landed(r) ? 'moved' : r.status === 'error' ? 'failed' : r.status,
         reason: r.reason ?? null,
       })))
     }
@@ -201,7 +224,7 @@ function registerMoves(app) {
   // what anyone reading "what moved where" recognises.
   const relativeTo = root => p => (p ? path.relative(root, p) : null)
 
-  ipcMain.handle('history:list', (_, libraryId) => {
+  function listHistory(libraryId) {
     const library = session.libraryOr(db, libraryId)
     if (!library) return []
     if (isQuiet(library)) checkInterrupted(library)
@@ -210,14 +233,14 @@ function registerMoves(app) {
       ...b,
       entries: b.entries.map(e => ({ ...e, relFrom: rel(e.from), relTo: rel(e.to) })),
     }))
-  })
+  }
 
-  ipcMain.handle('history:plan-undo', (_, libraryId, batchId) => {
+  function planUndo(libraryId, batchId) {
     const library = session.libraryOr(db, libraryId)
     return library ? history.planUndo(library.rootPath, batchId) : []
-  })
+  }
 
-  ipcMain.handle('history:undo', async (_, libraryId, batchId) => {
+  async function undoBatch(libraryId, batchId) {
     const library = session.libraryOr(db, libraryId)
     if (!library) return []
     return whileChanging(library, 'undo', job => {
@@ -227,7 +250,7 @@ function registerMoves(app) {
       }
       return undo(library, batchId, job)
     })
-  })
+  }
 
   async function undo(library, batchId, job) {
     const libraryPath = library.rootPath
@@ -252,7 +275,7 @@ function registerMoves(app) {
       },
       onProgress: ({ current, total, entry }) => {
         Object.assign(job, { current, total })
-        send('undo:progress', { libraryId: library.id, batchId, current, total, from: entry.to, to: entry.from })
+        events.emit('undo:progress', { libraryId: library.id, batchId, current, total, from: entry.to, to: entry.from })
       },
       isStopping: () => job.stopping,
     })
@@ -264,15 +287,17 @@ function registerMoves(app) {
     // One that failed with its item unable to go back again has been put back
     // all the same, and the scan follows the disk.
     const undone = results.filter(r => r.status === 'undone' || r.stranded?.some(f => f.entry === r.entry))
+    flushLibrary(library)
     transaction(db, () => {
       if (current) {
         for (const r of undone) {
           itemsRepo.relocate(
             db, current.scan.id,
             rowPath(current.scan.id, libraryPath, path.relative(libraryPath, r.undoFrom), r.undoTo),
-            path.relative(libraryPath, r.undoTo),
+            asOnDisk(libraryPath, path.relative(libraryPath, r.undoTo)),
             {
               name: path.basename(r.undoTo),
+              kind: r.entry.kind,
               // The book is back where it started, so whatever was wrong with
               // its location is wrong again. A rescan re-derives the detail.
               issues: [itemsRepo.STALE],
@@ -284,7 +309,7 @@ function registerMoves(app) {
       }
       const inLibrary = p => path.relative(libraryPath, p)
       session.moveParkedIgnored(db, library.id,
-        undone.map(r => [inLibrary(r.undoFrom), inLibrary(r.undoTo)]),
+        undone.map(r => [inLibrary(r.undoFrom), asOnDisk(libraryPath, inLibrary(r.undoTo))]),
         undone.flatMap(r => r.recased ?? []).map(r => [inLibrary(r.from), inLibrary(r.to)]))
 
       // The log settles the original move as `undone` so it stops counting as
@@ -317,8 +342,11 @@ function registerMoves(app) {
   //
   // The disk is looked at first, while the app can be used. Everything is asked
   // again after that, and what was seen is only believed if nothing has moved.
-  function checkAllInterrupted() {
+  //
+  // `mayLook` is for a sandbox, which looks at no library that leads out of it.
+  function checkAllInterrupted(mayLook = () => true) {
     return Promise.all(session.listLibraries(db).map(async ({ id, rootPath }) => {
+      if (!mayLook({ id, rootPath })) return
       try { await fs.promises.access(executor.moveLogPath(rootPath)) } catch { return }
       const current = () => {
         const library = session.libraryOr(db, id)
@@ -340,7 +368,7 @@ function registerMoves(app) {
     }))
   }
 
-  return { checkAllInterrupted }
+  return { executeProposals, listHistory, planUndo, undoBatch, checkAllInterrupted }
 }
 
-module.exports = { registerMoves }
+module.exports = { moveOperations }

@@ -1,6 +1,6 @@
 const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
-const { compact } = require('../../match')
+const { key, sameTitle } = require('../../match')
 
 // Whether a folder of video files is a shelf of separate films or one film
 // kept in several files: `Action/` holding Heat and Ronin, against a film in
@@ -55,13 +55,13 @@ function areParts(titles) {
 // other: "Star Wars" and "Star Wars Episode IV", "The Matrix" and "matrix".
 function sameWork(folder, film) {
   const [a, b] = [words(folder), words(film)]
-  return a.includes(b) || b.startsWith(a) || (compact(a) !== '' && compact(a) === compact(b))
+  return a.includes(b) || b.startsWith(a) || (key(a) !== '' && sameTitle(a, b))
 }
 
 // Whether a file in the folder is named for the film the folder is.
 function isNamedForFilm(folderName, fileNames) {
   const { title } = parseMovieFolder(folderName)
-  return compact(title) !== '' && fileNames.map(filmIn).some(f => f && sameWork(title, f.title))
+  return key(title) !== '' && fileNames.map(filmIn).some(f => f && sameWork(title, f.title))
 }
 
 const isCollection = folderName => COLLECTION_RE.test(parseMovieFolder(folderName).title)

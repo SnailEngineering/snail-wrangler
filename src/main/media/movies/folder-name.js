@@ -2,6 +2,7 @@
 // real library actually contains instead.
 //
 const { VIDEO_EXTENSION_RE, unseparate, stripNoise, tidy } = require('../release-noise')
+const { compact } = require('../../match')
 const { partOf } = require('../../../shared/sidecars.mjs')
 
 // Scene releases carry more punctuation than title —
@@ -45,6 +46,10 @@ const EDITIONS = [
   ['Remastered', /\bre-?mastered\b/i],
   ['IMAX', /\bimax\b/i],
 ]
+
+// The cut spelt out the way Plex reads it. Whatever it says is the cut, listed
+// above or not: a library has more of those than any list.
+const EDITION_TAG_RE = /\{\s*edition-([^{}]*)\}/i
 
 const currentYear = () => new Date().getFullYear()
 
@@ -90,6 +95,9 @@ function stripReleaseGroup(s) {
 // Split "Inception (2010) Extended [1080p]" into the parts a proposal is built
 // from. Everything is optional: a folder with nothing but a title parses to a
 // title and nulls, which is a real arrangement rather than a failure.
+//
+// `whole` is there where a cut was read out of the title itself, which "Extended Stay"
+// has in it without being one.
 function parseMovieFolder(name) {
   const given = String(name ?? '').trim()
   let rest = given.replace(VIDEO_EXTENSION_RE, '')
@@ -110,19 +118,31 @@ function parseMovieFolder(name) {
   const tmdbId = tmdb ? tmdb[1] : null
   if (tmdb) rest = rest.replace(TMDB_RE, ' ')
 
+  const tagged = rest.match(EDITION_TAG_RE)
+  if (tagged) rest = rest.replace(EDITION_TAG_RE, ' ')
+
   rest = unseparate(rest)
 
   const found = findYear(rest)
   const year = found?.year ?? null
   // Everything after the year is about the file, not the film. With no year to
   // split on, the whole name has to be sifted instead.
-  let head = found ? rest.slice(0, found.at) : rest
+  //
+  // Its dots are counted by themselves: what follows may be all spaces, and the folder
+  // is named without it. With it, "Silent.River" would be kept and then read apart.
+  let head = unseparate(found ? rest.slice(0, found.at) : rest)
   const tail = found ? rest.slice(found.at + found.length) : ''
 
-  let edition = null
+  // The title with the cut still in it, where nothing but the words says that it is one.
+  let whole = null
+  let edition = tagged?.[1].trim() || null
+  const said = compact(edition)
   for (const [label, re] of EDITIONS) {
+    // Beside one that is spelt out, only the same one again is not the title's.
+    if (tagged && edition && compact(label) !== said) continue
     if (re.test(head) || re.test(tail)) {
-      edition = label
+      edition ??= label
+      if (!tagged && re.test(head)) whole = tidy(stripNoise(head))
       head = head.replace(re, ' ')
       break
     }
@@ -132,7 +152,7 @@ function parseMovieFolder(name) {
   if (!found) head = stripReleaseGroup(head)
   head = tidy(head)
 
-  return { title: head, year, edition, imdbId, tmdbId }
+  return { title: head, year, edition, imdbId, tmdbId, ...(whole && head ? { whole } : {}) }
 }
 
 const sameText = (a, b) => (a ?? '') === (b ?? '')

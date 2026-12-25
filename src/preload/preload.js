@@ -76,6 +76,15 @@ contextBridge.exposeInMainWorld('electron', {
 
   ignoreItem: (scanId, itemPath, ignored) => invoke('items:ignore', scanId, itemPath, ignored),
 
+  // What an agent suggested about an item, by the id it has among that item's
+  // `suggestions`. Accepting answers the item as it then is.
+  acceptSuggestion: (scanId, id) => invoke('suggestions:accept', scanId, id),
+  dismissSuggestion: (scanId, id) => invoke('suggestions:dismiss', scanId, id),
+  // Those of these ids that are still there. Answers how many.
+  dismissSuggestions: (scanId, ids) => invoke('suggestions:dismiss-many', scanId, ids),
+  // Every one nobody has decided about: [{ id, path, state }].
+  getOpenSuggestions: (scanId, options) => invoke('suggestions:open', scanId, options),
+
   executeProposals: (scanId, approved) => invoke('proposals:execute', { scanId, approved }),
   previewProposal: (scanId, itemPath, overrides) =>
     invoke('proposals:preview', { scanId, itemPath, overrides }),
@@ -98,6 +107,12 @@ contextBridge.exposeInMainWorld('electron', {
     invoke('metadata:search', { libraryId, title, narrow }),
   fetchMetadataById: (libraryId, id) => invoke('metadata:fetch-by-id', { libraryId, id }),
 
+  // Whether agents may connect: { on, running, connected, error, setup }.
+  getAgentStatus: () => invoke('agent:status'),
+  setAgentAccess: on => invoke('agent:set-access', on),
+  // Puts what an agent is set up with on the clipboard: 'command' or 'json'.
+  copyAgentSetup: which => invoke('agent:copy-setup', which),
+
   onScanProgress: on('scan:progress'),
   // A walk is over, whatever came of it: { libraryId, error, partial }.
   onScanSettled: on('scan:settled'),
@@ -106,6 +121,8 @@ contextBridge.exposeInMainWorld('electron', {
   dismissInterrupted: libraryId => invoke('library:dismiss-interrupted', libraryId),
   onMetadataItem: on('metadata:item'),
   onMetadataDone: on('metadata:done'),
+  // Something was suggested, taken back or decided about: { libraryId }.
+  onSuggestionsChanged: on('suggestions:changed'),
   onExecuteProgress: on('execute:progress'),
   onUndoProgress: on('undo:progress'),
 })
