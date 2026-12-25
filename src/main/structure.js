@@ -33,7 +33,9 @@ function sameNumber(a, b) {
 // deep enough to have them: a book two levels down has an author and no
 // series, which is a real arrangement rather than a missing segment.
 function describeLocation(relativePath, { roles, names }) {
-  const segments = String(relativePath ?? '').split(path.sep).filter(Boolean)
+  // An accent that is encoded another way is the same name, and one that some disks
+  // write back as they had it.
+  const segments = String(relativePath ?? '').normalize('NFC').split(path.sep).filter(Boolean)
   const containers = roles.slice(0, -1)
   const folderName = segments[segments.length - 1] ?? ''
 

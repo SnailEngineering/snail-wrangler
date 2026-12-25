@@ -3,6 +3,7 @@ const fs = require('fs')
 const scanner = require('../scanner')
 const session = require('../session')
 const mediaTypes = require('../media')
+const { fold, sameEntry } = require('../spelling')
 const { isHidden, isSystemFolder, systemFolderIn } = require('../ignored')
 const scansRepo = require('../db/repo/scans')
 const itemsRepo = require('../db/repo/items')
@@ -33,7 +34,7 @@ function scanOperations(app) {
     // in case, names the same folder two ways; the real paths agree.
     let rel = session.relativeWithin(root, resolved)
     if (rel == null) {
-      try { rel = session.relativeWithin(fs.realpathSync(root), fs.realpathSync(resolved)) } catch {}
+      try { rel = session.relativeWithin(fs.realpathSync.native(root), fs.realpathSync.native(resolved)) } catch {}
     }
     if (rel == null) {
       if (path.resolve(root) === resolved) {
@@ -49,7 +50,28 @@ function scanOperations(app) {
     try { stat = fs.statSync(path.join(root, top)) } catch {}
     if (!stat) throw new Error(`${top} is not there any more.`)
     if (!stat.isDirectory()) throw new Error(`${top} is a file, not a folder. Drop the folder it belongs in, or use Re-scan.`)
-    return top
+    return asListed(root, top)
+  }
+
+  // A top-level folder under the name a listing of the library has for it.
+  function asListed(root, top) {
+    let names = []
+    try { names = fs.readdirSync(root) } catch { /* the walk says so */ }
+    return names.includes(top) ? top : names.find(name => sameEntry(path.join(root, name), path.join(root, top))) ?? top
+  }
+
+  // The last scan may have an item under another spelling of the path the walk has just
+  // found it at: it was moved into a folder that was there already. It is put right
+  // there, so that what was said of the item is found again.
+  function respellRows(scan, root, found) {
+    const here = new Set(found.map(item => item.relativePath))
+    const rows = itemsRepo.relPaths(db, scan.id)
+    const gone = rows.filter(rel => !here.has(rel))
+    if (gone.length === 0) return
+    const known = new Set(rows)
+    const byFold = new Map([...here].filter(rel => !known.has(rel)).map(rel => [fold(path.join(root, rel)), rel]))
+    itemsRepo.respell(db, scan.id, gone.map(rel => [rel, byFold.get(fold(path.join(root, rel)))])
+      .filter(([rel, now]) => now && sameEntry(path.join(root, rel), path.join(root, now))))
   }
 
   // Walk, classify, store, and leave the metadata lookups running behind it.
@@ -98,7 +120,6 @@ function scanOperations(app) {
     // Whatever this library was configured with — the provider reads what it
     // declared it needs and ignores the rest.
     const options = library.options ?? {}
-    const carriedOver = carryOverFrom(library.id, type)
 
     // Registered before the walk, not after it. Two things read this map: the
     // home screen's "scanning" pill, and cancellation. Both were blind to
@@ -146,6 +167,8 @@ function scanOperations(app) {
       isCancelled: cancelled,
     })
     if (cancelled()) return abandon()
+    if (previous) respellRows(previous, libraryPath, folders)
+    const carriedOver = carryOverFrom(library, type)
     // The share can drop while it is being walked, which looks like folders
     // going missing rather than like an error. Asked again after classifying,
     // which for music reads every file.
@@ -157,7 +180,13 @@ function scanOperations(app) {
     // a track's tags are inside the file, and reading eighteen thousand of
     // them is real work with real progress. So the hook is awaited, and given
     // somewhere to report — a type that answers synchronously is unaffected.
-    const inScope = rel => scope != null && (rel === scope || rel.startsWith(scope + path.sep))
+    const inScope = rel => scope != null && isScope(rel.split(path.sep)[0])
+    // The folder may be written another way in the last scan, and be the same one.
+    const asked = new Map()
+    function isScope(top) {
+      if (!asked.has(top)) asked.set(top, top === scope || sameEntry(path.join(libraryPath, top), path.join(libraryPath, scope)))
+      return asked.get(top)
+    }
     // Nothing from a system folder is carried into a partial scan, whatever an
     // earlier version found there.
     const kept = rel => !inScope(rel) && !systemFolderIn(rel)

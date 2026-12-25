@@ -4,7 +4,9 @@ const { similarity, sharesPrefix, round } = require('../../match')
 const { render, parse, TemplateError } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 const { parseEpisodeName } = require('./episode')
-const { fromAbsolute, episodesBefore, placeNumber } = require('./number')
+const { fromAbsolute, episodesBefore, placeNumber, isAsNamed } = require('./number')
+const { partSuffix, partIn } = require('./parts')
+const { parseShowFolder, isMeant, yearsApart } = require('./show-name')
 
 const BASE_URL = 'https://api.themoviedb.org/3'
 const IMAGE_BASE = 'https://image.tmdb.org/t/p/w342'
@@ -33,6 +35,7 @@ function normalizeShow(show) {
     showName: show.name ?? show.original_name ?? 'Unknown Show',
     originalName: show.original_name ?? null,
     showYear: yearOf(show.first_air_date),
+    countries: show.origin_country ?? [],
     coverUrl: show.poster_path ? `${IMAGE_BASE}${show.poster_path}` : null,
     // Which seasons exist and how long each is, which is what absolute
     // numbering has to be counted through.
@@ -55,6 +58,27 @@ function scoreShow(query, candidate) {
   return round(score)
 }
 
+// The same for a show's folder, which may say more than the name. A show of another
+// year or country is worth less than one that is only called something longer.
+const [ANOTHER, A_YEAR_OUT] = [0.2, 0.02]
+function scoreFor(folder, said, candidate) {
+  const score = Math.max(scoreShow(said.title, candidate), said.country ? scoreShow(folder, candidate) : 0)
+  if (isMeant(said, candidate) === false) return round(Math.max(0, score - ANOTHER))
+  return said.year && candidate.showYear && yearsApart(said.year, candidate.showYear) > 0 ? round(score - A_YEAR_OUT) : score
+}
+
+// The show each folder is, where the last scan had all of it on one and the folder says
+// no more than a name: "Star Barge", filed out of "Star Barge (2003)". An episode that
+// is added there is of that show, whichever comes first in a search for the name.
+function startLookups({ tracks }) {
+  const own = new Map()
+  for (const { item, metadata } of tracks) {
+    if (!item.show || !metadata?.showId || parseShowFolder(item.show).states) continue
+    own.set(item.show, own.has(item.show) && own.get(item.show) !== metadata.showId ? null : metadata.showId)
+  }
+  return { own }
+}
+
 // What could not be fetched, by the cache a scan was given, which is that scan's own:
 // each is asked for once in it, and again in the next.
 const failures = new WeakMap()
@@ -71,11 +95,37 @@ const lacksSeasons = show => !show.seasons?.length && !show.seasonless
 // The show a folder names, resolved once and cached under that name: a library
 // with two hundred episodes of one series must not ask two hundred times. One kept
 // without its seasons does for an episode whose own name says where it goes.
-async function findShow(name, apiKey, cache, needsSeasons) {
+//
+// What the folder says beside the name chooses among those there are. One that an
+// earlier version kept without looking at that is looked for again where it is not
+// certainly the one, and does until it has been.
+async function findShow(name, apiKey, cache, needsSeasons, own = null) {
   if (!name) return { show: null, score: 0, error: null }
 
+  const said = parseShowFolder(name)
   const cached = cache?.getBySearch(name, null)
   const failed = failedOnce(cache, `show:${name}`)
+  if (own && apiKey && cached?.metadata?.showId !== own) {
+    if (failed) return { show: null, score: 0, error: failed }
+    const { show, error, notFound } = await fetchShow(own, apiKey)
+    if (error && !notFound) return { show: null, score: 0, error: rememberFailure(cache, `show:${name}`, error) }
+    if (show) {
+      cache?.setBySearch(name, null, { metadata: show, matchScore: scoreShow(name, show) })
+      return { show, score: scoreShow(name, show), error: null }
+    }
+  }
+  const unchosen = cached?.metadata && said.states && !cached.metadata.chosen && isMeant(said, cached.metadata) !== true
+  if (unchosen && apiKey) {
+    const had = { show: cached.metadata, score: cached.matchScore ?? 1, error: null, fromCache: true, stale: false }
+    if (failed) return { ...had, unasked: failed }
+    const found = await searchShow(name, said, apiKey)
+    if (found.error) return { ...had, unasked: rememberFailure(cache, `show:${name}`, found.error) }
+    // Nobody better: it is what it was, and `isMeant` still says what of it.
+    const best = found.show ?? { ...cached.metadata, chosen: true }
+    const score = found.show ? found.score : had.score
+    cache.setBySearch(name, null, { metadata: best, matchScore: score })
+    return { show: best, score, error: null }
+  }
   if (cached?.metadata) {
     const had = { show: cached.metadata, score: cached.matchScore ?? 1, error: null, fromCache: true, stale: !!cached.stale }
     if (!needsSeasons || !lacksSeasons(cached.metadata) || !apiKey) return had
@@ -83,36 +133,72 @@ async function findShow(name, apiKey, cache, needsSeasons) {
     if (failed) return { ...had, unasked: failed }
     const { show, error } = await fetchShow(cached.metadata.showId, apiKey)
     if (!show) return { ...had, unasked: rememberFailure(cache, `show:${name}`, error) }
-    cache.setBySearch(name, null, { metadata: show, matchScore: had.score })
-    return { ...had, show, fromCache: false, stale: false }
+    const again = keepChosen(show, cached.metadata)
+    cache.setBySearch(name, null, { metadata: again, matchScore: had.score })
+    return { ...had, show: again, fromCache: false, stale: false }
   }
-  if (cached?.notFound) return { show: null, score: cached.matchScore ?? 0, error: null, fromCache: true }
+  // Nor was one that is not there searched for by what its folder says.
+  const unlooked = cached?.notFound && said.states && cached.reason !== CHOOSING && apiKey
+  if (cached?.notFound && !unlooked) return { show: null, score: cached.matchScore ?? 0, error: null, fromCache: true }
 
   if (!apiKey) return { show: null, score: 0, error: NO_KEY }
   if (failed) return { show: null, score: 0, error: failed }
-  await throttle()
-  const res = await getJson(url('/search/tv', apiKey, { query: name, include_adult: 'false' }), { throttle })
-  if (res.error) return { show: null, score: 0, error: rememberFailure(cache, `show:${name}`, res.error) }
+  const { show, score, error } = await searchShow(name, said, apiKey)
+  if (error) return { show: null, score: 0, error: rememberFailure(cache, `show:${name}`, error) }
+  cache?.setBySearch(name, null, show ? { metadata: show, matchScore: score } : { metadata: null, notFound: true, matchScore: score, reason: CHOOSING })
+  return { show, score, error: null }
+}
 
-  const candidates = (res.data?.results ?? []).map(normalizeShow)
-  const ranked = candidates
-    .map(c => ({ ...c, matchScore: scoreShow(name, c) }))
-    .sort((a, b) => b.matchScore - a.matchScore)
-  const best = ranked[0]
+// Why a show is not there: none of that name that its folder can mean.
+const CHOOSING = 'no such show'
+const keepChosen = (show, before) => (before?.chosen ? { ...show, chosen: true } : show)
 
-  if (!best || best.matchScore < MIN_AUTO_MATCH_SCORE) {
-    cache?.setBySearch(name, null, { metadata: null, notFound: true, matchScore: best?.matchScore ?? 0 })
-    return { show: null, score: best?.matchScore ?? 0, error: null }
+// The show a folder names, asked for. An id in the folder is the whole answer where
+// TMDB has it. The search result carries no season list, and absolute numbering cannot
+// be resolved without one: one more request against an id now known, and without its
+// answer there is none, and nothing to keep.
+async function searchShow(folder, said, apiKey) {
+  const answer = async (showId, score) => {
+    const { show, error, notFound } = await fetchShow(showId, apiKey)
+    return { show: show && { ...show, ...(said.states ? { chosen: true } : {}) }, score, error, notFound }
   }
 
-  // The search result carries no season list, and absolute numbering cannot be
-  // resolved without one. One more request against an id now known; without its
-  // answer there is none, and nothing to keep.
-  const { matchScore, showId } = best
-  const { show, error } = await fetchShow(showId, apiKey)
-  if (!show) return { show: null, score: 0, error: rememberFailure(cache, `show:${name}`, error) }
-  cache?.setBySearch(name, null, { metadata: show, matchScore })
-  return { show, score: matchScore, error: null }
+  const { showId: known, error: failed } = await byId(said.ids, apiKey)
+  if (failed) return { show: null, score: 0, error: failed }
+  if (known) {
+    const found = await answer(known, 1)
+    if (!found.notFound) return found
+  }
+
+  // The year narrows the search, and is a year out often enough to search without it.
+  let ranked = []
+  for (const year of said.year ? [said.year, null] : [null]) {
+    await throttle()
+    const params = { query: said.title, include_adult: 'false', ...(year ? { first_air_date_year: year } : {}) }
+    const res = await getJson(url('/search/tv', apiKey, params), { throttle })
+    if (res.error) return { show: null, score: 0, error: res.error }
+    ranked = [...ranked, ...(res.data?.results ?? []).map(normalizeShow)
+      .map(c => ({ ...c, matchScore: scoreFor(folder, said, c) }))]
+      .sort((a, b) => b.matchScore - a.matchScore)
+    if (ranked[0]?.matchScore >= 0.9) break
+  }
+  const best = ranked[0]
+  if (!best || best.matchScore < MIN_AUTO_MATCH_SCORE) return { show: null, score: best?.matchScore ?? 0, error: null }
+  return answer(best.showId, best.matchScore)
+}
+
+// The TMDB id a folder has, or the one that its TVDB or IMDb id is there.
+async function byId({ tmdb, tvdb, imdb }, apiKey) {
+  if (tmdb) return { showId: tmdb }
+  for (const [id, source] of [[tvdb, 'tvdb_id'], [imdb, 'imdb_id']]) {
+    if (!id) continue
+    await throttle()
+    const res = await getJson(url(`/find/${encodeURIComponent(id)}`, apiKey, { external_source: source }), { throttle })
+    if (res.error && !res.notFound) return { error: res.error }
+    const [found] = res.data?.tv_results ?? []
+    if (found?.id != null) return { showId: String(found.id) }
+  }
+  return {}
 }
 
 async function fetchShow(showId, apiKey) {
@@ -238,6 +324,9 @@ function normalize(show, placed, episode, item) {
     showName: show.showName,
     originalName: show.originalName ?? null,
     showYear: show.showYear,
+    // Which show its folder means has been looked at, and whether this can be it.
+    ...(show.chosen ? { showChosen: true } : {}),
+    ...(isMeant(parseShowFolder(item.show || item.showFromName), show) === false ? { showDoubted: true } : {}),
     season: placed.season,
     episode: placed.episode,
     // Every episode this one file holds, so a two-parter can name both.
@@ -255,13 +344,13 @@ function normalize(show, placed, episode, item) {
 }
 
 // Returns { metadata, error, fromCache, matchScore }.
-async function fetchMetadata(item, cache = null, { tmdbApiKey } = {}) {
+async function fetchMetadata(item, cache = null, { tmdbApiKey } = {}, { scan } = {}) {
   // The show comes from the folder rather than the file: a scene release
   // abbreviates the name ("Star.Trek.SNW") where the folder spells it out.
   const name = item.show || item.showFromName
   if (!name) return { metadata: null, error: null, fromCache: false, matchScore: 0 }
 
-  const { show, score, error, fromCache, stale: showStale, unasked } = await findShow(name, tmdbApiKey, cache, !(item.season != null && item.episodes?.length > 0))
+  const { show, score, error, fromCache, stale: showStale, unasked } = await findShow(name, tmdbApiKey, cache, !(item.season != null && item.episodes?.length > 0), scan?.own?.get(name))
   if (error) return { metadata: null, error, fromCache: false, matchScore: 0 }
   if (!show) return { metadata: null, error: null, fromCache: !!fromCache, matchScore: score }
 
@@ -315,7 +404,7 @@ async function refresh(target, cache, { tmdbApiKey } = {}) {
     const { show } = await fetchShow(target.showId, tmdbApiKey)
     if (!show) return false
     const previous = cache?.getBySearch(target.name, null)
-    cache?.setBySearch(target.name, null, { metadata: show, matchScore: previous?.matchScore ?? 1 })
+    cache?.setBySearch(target.name, null, { metadata: keepChosen(show, previous?.metadata), matchScore: previous?.matchScore ?? 1 })
     return true
   }
   if (target.kind === 'season') {
@@ -337,7 +426,7 @@ async function searchTitleMulti(title, _narrow, { tmdbApiKey } = {}) {
   if (res.error) return { results: [], error: res.error }
   const results = (res.data?.results ?? [])
     .map(normalizeShow)
-    .map(c => ({ ...c, title: c.showName, matchScore: scoreShow(title, c) }))
+    .map(({ countries, ...c }) => ({ ...c, title: c.showName, matchScore: scoreShow(title, c) }))
     .sort((a, b) => b.matchScore - a.matchScore)
   return { results, error: null }
 }
@@ -374,7 +463,8 @@ function leftover(item, metadata) {
 }
 
 function scoreConfidence(item, metadata, matchScore) {
-  if (metadata.unsure) return Math.min(UNSURE, matchScore > 0 ? matchScore * 0.9 : 0.4)
+  // Kept from an earlier scan while nobody could be asked.
+  if (metadata.unsure || (!item.edited && !isAsNamed(item, metadata))) return Math.min(UNSURE, matchScore > 0 ? matchScore * 0.9 : 0.4)
   if (leftover(item, metadata)) return Math.min(UNSURE, scoreConfidence({ ...item, folderName: '' }, metadata, matchScore))
   // The season and episode came out of the file's own name and the show
   // matched: that is as certain as television gets.
@@ -393,9 +483,10 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
   }
   const segments = render(pattern, layoutValues(metadata, options), { tokens: TOKENS })
 
-  // The last segment is the episode's name; the file keeps its own extension.
+  // The last segment is the episode's name; the file keeps its own extension, and
+  // which part of the episode it is.
   if (segments.length > 0) {
-    segments[segments.length - 1] += path.extname(item.folderName ?? '')
+    segments[segments.length - 1] += partSuffix(partIn(item, metadata)) + path.extname(item.folderName ?? '')
   }
 
   const proposedPath = [libraryRoot, ...segments].join(path.sep)
@@ -409,7 +500,7 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
 }
 
 module.exports = {
-  fetchMetadata, buildProposal, layoutValues, episodeRange, slugFor,
+  fetchMetadata, startLookups, buildProposal, layoutValues, episodeRange, slugFor,
   normalizeShow, normalizeEpisodes, findShow, seasonEpisodes, fromAbsolute,
   scoreShow, searchTitleMulti, fetchOneById, refresh,
   MIN_AUTO_MATCH_SCORE, IMAGE_BASE, NO_KEY,

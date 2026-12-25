@@ -109,7 +109,11 @@ function editOperations(app) {
       // said of it waits for a scan.
       settled: (type.neverBulk ?? []).filter(code => !type.computeIssues({ ...item, edited: true }, merged, diff).some(issue => issue.code === code)),
     })
-    return updated ? session.toItem(root, updated, type) : null
+    if (!updated) return null
+    const now = rel => session.toItem(root, itemsRepo.getByRelPath(db, scanId, rel), type)
+    // Whatever else it changed, which may be on show beside it.
+    const others = (type.folderOfOne ? itemsRepo.holdShared(db, scanId, type.folderOfOne) : []).filter(rel => rel !== item.relativePath)
+    return { ...now(item.relativePath), ...(others.length > 0 ? { others: others.map(now) } : {}) }
   }
 
   return { searchMetadata, fetchMetadataById, previewProposal, rebuildProposal }

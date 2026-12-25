@@ -13,7 +13,7 @@ const { hasRoom, standsUnchallenged } = require('./pressing')
 // the classifier; not where the tags have the disc in the album's name as well.
 function keyOf(segments, album) {
   const above = segments.slice(0, -1)
-  if (above.length > 1 && isDiscFolder(above.at(-1))) above.pop()
+  if (above.length > 1 && isDiscFolder(above.at(-1), album)) above.pop()
   const folder = above.pop() ?? ''
   const disc = discFromAlbum(folder) != null
   return JSON.stringify([...above, disc, disc ? parseAlbumFolder(folder).album.toLowerCase() : folder, album ?? ''])

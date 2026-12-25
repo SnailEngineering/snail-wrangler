@@ -1,5 +1,6 @@
 const { parseEpisodeName, seasonFromFolder, isSpecial, isMultiEpisode } = require('./episode')
 const { withNumbers } = require('./number')
+const { withParts } = require('./parts')
 
 // The single most notable thing about an episode file's name and place,
 // answered from those two alone. What metadata later disagrees with is an
@@ -49,7 +50,7 @@ function classify(item) {
 }
 
 function classifyAll(items) {
-  return withNumbers(items).map(item => {
+  return withParts(withNumbers(items)).map(item => {
     // The show and season folders as they stand, carried alongside so the
     // provider is asked about the folder's spelling rather than the file's.
     const show = showFolderOf(item)

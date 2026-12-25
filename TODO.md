@@ -286,28 +286,28 @@ changed. All of these were seen twice unless it says otherwise, and "safe" means
 
 A bulk action does the wrong thing:
 
-- [ ] **A book is filed inside another,** and undo cannot put both back. *Safe.* Layout without ids, a book `One`
+- [x] **A book is filed inside another,** and undo cannot put both back. *Safe.* Layout without ids, a book `One`
       and a series `One` in one batch: preflight checks the disk and the batch's sources, not its other
       destinations (`preflight.js`)
-- [ ] **Loose tracks of different albums in one folder become one album.** *Safe.* `Unsorted/` goes to
+- [x] **Loose tracks of different albums in one folder become one album.** *Safe.* `Unsorted/` goes to
       `Various Artists/1999 - Unsorted/`, against each file's own tags (`summarise` in `music/classifier.js`)
-- [ ] **"feat." makes an artist's album a compilation.** *Safe.* Three different track artists are enough
-- [ ] **AC/DC becomes AC.** *Safe.* An ID3v2.3 artist is split at the slash and the first part taken (`tags.js`)
-- [ ] **Albums called "Vol. 1" and "Volume 4" are taken for discs.** *Safe.* The album tag should win
-- [ ] **`S01E01-S01E02`, `S01E03 S01E04`, `S01E07+08` and `1x03-1x04` are filed as their first episode.** *Safe*
-- [ ] **`1280x720` is read as season 1280.** *Safe.* `CROSS_RE` in `tv/episode.js`
-- [ ] **An episode in two files, cd1 and cd2,** loses its part, and the other stays as a duplicate. *Safe*
-- [ ] **Two shows of one name are merged:** `Ghost House (2019)` and `(2021)`, `(UK)` and `(US)`. *Safe.* The
+- [x] **"feat." makes an artist's album a compilation.** *Safe.* Three different track artists are enough
+- [x] **AC/DC becomes AC.** *Safe.* An ID3v2.3 artist is split at the slash and the first part taken (`tags.js`)
+- [x] **Albums called "Vol. 1" and "Volume 4" are taken for discs.** *Safe.* The album tag should win
+- [x] **`S01E01-S01E02`, `S01E03 S01E04`, `S01E07+08` and `1x03-1x04` are filed as their first episode.** *Safe*
+- [x] **`1280x720` is read as season 1280.** *Safe.* `CROSS_RE` in `tv/episode.js`
+- [x] **An episode in two files, cd1 and cd2,** loses its part, and the other stays as a duplicate. *Safe*
+- [x] **Two shows of one name are merged:** `Ghost House (2019)` and `(2021)`, `(UK)` and `(US)`. *Safe.* The
       layout has no year, and nothing notices two shows going to one folder
-- [ ] **The year or id in a show's folder does not choose the show.** *Safe*
-- [ ] **An id in a film's folder that disagrees with the match is replaced without a word.** *Safe* on a shelf
-- [ ] **A MusicBrainz id in tags is believed over the album and artist tags,** where files have no titles. *Safe*
-- [ ] **A loose film edited by hand** loses the edit once it is filed, and is offered the old name. *Safe*
-- [ ] **A real title loses a word that looks like an edition:** `Extended Stay`, where there is a film "Stay". *Safe*
+- [x] **The year or id in a show's folder does not choose the show.** *Safe*
+- [x] **An id in a film's folder that disagrees with the match is replaced without a word.** *Safe* on a shelf
+- [x] **A MusicBrainz id in tags is believed over the album and artist tags,** where files have no titles. *Safe*
+- [x] **A loose film edited by hand** loses the edit once it is filed, and is offered the old name. *Safe*
+- [x] **A real title loses a word that looks like an edition:** `Extended Stay`, where there is a film "Stay". *Safe*
 
 The rest:
 
-- [ ] **One folder is listed twice** after a scan of one folder whose name is stored decomposed, as a Mac does.
+- [x] **One folder is listed twice** after a scan of one folder whose name is stored decomposed, as a Mac does.
       Moving that row fails after the files have moved (`inScope` in `scans.js` compares exact strings)
 - [ ] **Artwork, `.cue`, `tvshow.nfo` and `Subs/` stay behind** when an album or a show moves. Decide what goes along
 - [ ] **One loose audio file beside an author's books hides them all,** and nothing says so
@@ -315,7 +315,13 @@ The rest:
 - [ ] **An item inside a folder that has its right name already** is refused for good, and is counted as safe
 - [ ] **Titles taken for samples or noise:** `Proof`, `The Trailer`, `Preview`; a show "Trailer Park Kids"; `Cam (2018)`
 - [ ] **`CD1` and `CD2` beside an `Artwork` folder are two books,** and so are `Part One` and `Part Two`
-- [ ] **`S01E05 - 24 Hours.mkv` reads as episodes 5 to 24.** Never bulk
+- [x] **`S01E05 - 24 Hours.mkv` reads as episodes 5 to 24.** Never bulk
+- [ ] **Two shows of one name cannot both be filed,** since the layout has no year. They are held for a person
+      now. A year could be added only where a library has two of one name, or by a preset
+- [ ] **Try case and accents on a real NAS.** The rules for a disk where `One` and `one` are two folders are tested
+      on a stubbed one only. Library roots are still compared exactly
+- [ ] **A mixed folder already filed as `Various Artists/1999 - Unsorted`** by an earlier version stays there
+- [ ] **An IMDb id is not used where the title search finds nothing at all**
 - [ ] Small: a one-disc record kept as two is named `1-01` and then `01`; tracks whose year tags differ go to two
       folders, *safe*, seen once; a name over 255 bytes is offered again as safe, seen once; a filed loose film
       that is undone keeps a row until the next scan; a refused move leaves an empty folder; an agent is not told

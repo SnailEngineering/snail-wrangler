@@ -80,6 +80,9 @@ const tv = {
   // Two episodes of one show in the same season are the same episode only if
   // they are the same number.
   dupeFields: ['showName', 'season', 'episode'],
+  // The halves of one are no copies of each other.
+  dupeSplit: ['part'],
+  dupeDoubt: ({ extra }) => ({ part: extra?.part ?? null }),
   dupeNote: 'A file holding two episodes is listed beside one holding the first of them, and removing it would lose the second.',
   searchFields: ['showName', 'title', 'slug'],
   // What the search box says it looks through, in the words of the card.
@@ -95,9 +98,19 @@ const tv = {
   // Approvable one at a time, never swept up by a bulk action. A special is
   // filed by a convention the user may not share; a file holding two episodes
   // cannot be renamed to one episode's name without losing the other. And one whose
-  // number could be another episode's is for a person to look at.
-  neverBulk: ['special', 'multi_episode', 'episode_in_doubt'],
+  // number could be another episode's is for a person to look at, as is one whose show
+  // could be another, or would share its folder with one. Half an episode is not filed
+  // without the other.
+  neverBulk: ['special', 'multi_episode', 'episode_in_parts', 'episode_in_doubt', 'show_in_doubt', 'shared_show_folder'],
   notBulk: NOT_BULK,
+
+  // Two shows of one name go to one folder where the layout has no year in it, and an
+  // episode of the one is then an episode of the other.
+  folderOfOne: {
+    field: 'showId',
+    code: 'shared_show_folder',
+    label: folder => `Another show goes to "${folder}" as well`,
+  },
 
   remarks: REMARKS,
 
@@ -125,6 +138,7 @@ const tv = {
     ...(item.episodes?.length ? { episodes: item.episodes } : {}),
     ...(item.absolute != null ? { absolute: item.absolute } : {}),
     ...(item.date ? { date: item.date } : {}),
+    ...(item.part != null ? { part: item.part } : {}),
     ...(item.sidecars?.length ? { sidecars: item.sidecars } : {}),
   }),
 
@@ -132,7 +146,8 @@ const tv = {
   computeIssues,
 
   stillHolds,
-  identify: (item, cache, options) => tmdbTv.fetchMetadata(item, cache, options),
+  startLookups: tmdbTv.startLookups,
+  identify: (item, cache, options, asking) => tmdbTv.fetchMetadata(item, cache, options, asking),
   search: (title, narrow, options) => tmdbTv.searchTitleMulti(title, narrow, options),
   fetchById: (id, options) => tmdbTv.fetchOneById(id, options),
 
@@ -157,7 +172,9 @@ const tv = {
       return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, tv), ...(kept ? { keptTitle: kept } : {}) }
     }
 
-    const own = parseEpisodeName(item.folderName).title
+    // "Part 1" of two files is no title.
+    const parsed = parseEpisodeName(item.folderName)
+    const own = item.part != null && parsed.part == null ? '' : parsed.title
     // TMDB has no such season, or no title for it yet. The file's own is what there is.
     if (!metadata.title && own) return build({ keepTitle: own })
 
@@ -198,7 +215,7 @@ const tv = {
 
     // Whoever says which episode it is has settled what its number left open. Another
     // show or title says nothing of that, and neither does a field left blank.
-    const { unsure, ...known } = current
+    const { unsure, showChosen, showDoubted, ...known } = current
     const stated = (given('season') && season != null) || (given('episode') && episode != null)
 
     return tv.withOwnId({

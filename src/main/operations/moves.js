@@ -3,6 +3,7 @@ const fs = require('fs')
 const executor = require('../executor')
 const session = require('../session')
 const { preflight, sameEntry } = require('../preflight')
+const { asOnDisk } = require('../spelling')
 const history = require('../history')
 const { lookAhead } = require('../reconcile')
 const itemsRepo = require('../db/repo/items')
@@ -13,7 +14,7 @@ const { transaction } = require('../db')
 function moveOperations(app) {
   const {
     db, work, events, enrichments, assertNotWalking, checkInterrupted, isQuiet, typeFor,
-    libraryOfScan, toRelative, flush,
+    libraryOfScan, toRelative, flush, holdBefore,
   } = app
 
   // --- executing ----------------------------------------------------------
@@ -38,8 +39,13 @@ function moveOperations(app) {
   // move ran, and a folder above it may have been re-cased since, taking the
   // row with it. Only a row with nothing else at its path can be that one: on a
   // volume where case matters, a differently cased path is another item.
+  //
+  // A loose file that was filed into a folder of its own is that folder since the last
+  // scan, with what was said of it by hand.
   const rowPath = (scanId, root, relPath, restored) => {
     if (itemsRepo.getByRelPath(db, scanId, relPath)) return relPath
+    const folder = itemsRepo.getByRelPath(db, scanId, path.dirname(relPath))
+    if (folder?.edited && folder.kind === 'folder' && !fs.existsSync(path.join(root, folder.relPath))) return folder.relPath
     return itemsRepo.relPathsByCase(db, scanId, relPath).find(candidate => {
       const absolute = path.join(root, candidate)
       return !fs.existsSync(absolute) || sameEntry(absolute, restored)
@@ -71,6 +77,7 @@ function moveOperations(app) {
     // Commit anything enrichment is still holding, so preflight compares
     // against the proposals the user is actually looking at.
     flush(enrichments.get(library.id))
+    holdBefore(library.id, scanId)
 
     // What the database currently believes, for exactly the books being
     // executed. Preflight rejects any whose proposal has moved on since the
@@ -174,7 +181,7 @@ function moveOperations(app) {
         itemsRepo.relocate(
           db, scanId,
           path.relative(libraryPath, result.from),
-          path.relative(libraryPath, result.to),
+          asOnDisk(libraryPath, path.relative(libraryPath, result.to)),
           {
             name: path.basename(result.to),
             // Only a file move reports the files it renamed.
@@ -277,9 +284,10 @@ function moveOperations(app) {
           itemsRepo.relocate(
             db, current.scan.id,
             rowPath(current.scan.id, libraryPath, path.relative(libraryPath, r.undoFrom), r.undoTo),
-            path.relative(libraryPath, r.undoTo),
+            asOnDisk(libraryPath, path.relative(libraryPath, r.undoTo)),
             {
               name: path.basename(r.undoTo),
+              kind: r.entry.kind,
               // The book is back where it started, so whatever was wrong with
               // its location is wrong again. A rescan re-derives the detail.
               issues: [itemsRepo.STALE],
@@ -291,7 +299,7 @@ function moveOperations(app) {
       }
       const inLibrary = p => path.relative(libraryPath, p)
       session.moveParkedIgnored(db, library.id,
-        undone.map(r => [inLibrary(r.undoFrom), inLibrary(r.undoTo)]),
+        undone.map(r => [inLibrary(r.undoFrom), asOnDisk(libraryPath, inLibrary(r.undoTo))]),
         undone.flatMap(r => r.recased ?? []).map(r => [inLibrary(r.from), inLibrary(r.to)]))
 
       // The log settles the original move as `undone` so it stops counting as

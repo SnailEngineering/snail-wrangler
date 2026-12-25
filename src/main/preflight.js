@@ -1,6 +1,7 @@
 const fs = require('fs')
 const path = require('path')
 const { isInsideRoot } = require('./paths')
+const { fold, sameEntry, ignoresCase } = require('./spelling')
 const { visible, systemFolderIn } = require('./ignored')
 const { fileMoves, stemOf } = require('../shared/sidecars.mjs')
 
@@ -38,34 +39,6 @@ function ancestorsWithin(to, libraryPath) {
   return out
 }
 
-// True when two paths name the same thing on disk. On a case-insensitive
-// volume "brandon sanderson" and "Brandon Sanderson" both exist and are one
-// directory, so a rename that only changes case would otherwise be rejected as
-// a collision with itself — and fixing capitalisation is exactly the kind of
-// tidying this tool is for.
-//
-// It is the only thing standing between a rename and something it would
-// overwrite — POSIX rename(2) replaces a file without a word — so it says
-// "same" only when it has to. The two paths must differ by nothing but case
-// (or Unicode normalisation, which macOS volumes also ignore): two hard links
-// share an inode and are still two names, and moving one onto the other
-// destroys a name. And an inode of 0 is no inode at all — some network
-// filesystems report it for everything — so it proves nothing.
-const fold = p => path.resolve(p).normalize('NFC').toLowerCase()
-
-// `stat` is for a caller that has looked at both already.
-function sameEntry(a, b, stat = fs.lstatSync) {
-  if (fold(a) !== fold(b)) return false
-  try {
-    const x = stat(a)
-    const y = stat(b)
-    if (!x.ino || !y.ino) return false
-    return x.ino === y.ino && x.dev === y.dev
-  } catch {
-    return false
-  }
-}
-
 // A destination is taken only when something else is already sitting there.
 function destinationBlocked(from, to) {
   return fs.existsSync(to) && !sameEntry(from, to)
@@ -98,9 +71,55 @@ function crossesDevice(from, to) {
   }
 }
 
+const NESTED = { ok: false, reason: 'destination would nest this item inside another item' }
+
+// The folder an item is, once it has moved. A loose film's is the one made for it.
+const placeOf = ({ kind }, to) => (kind === 'file' ? path.dirname(to) : to)
+
+// The disk cannot say that a destination is inside another one of the same batch: a
+// book `One`, and the second of a series `One`, are each clear until the other has
+// moved. Then one is inside the other, and an undo that puts back the outer one takes
+// the inner along. Only the outer one goes. Where items are files, a folder is of many.
+//
+// Nor may a loose film go into the folder that another becomes: undone, that one would
+// find a film in it that is not its own.
+function refuseNested(checks, approved, byTrustedPath, libraryPath) {
+  const isOne = sameName(libraryPath)
+  const known = approved.map(p => byTrustedPath.get(p?.path))
+  const places = new Map()
+  const placesAt = dir => (places.get(fold(dir)) ?? []).filter(place => isOne(place.dir, dir))
+  approved.forEach((p, i) => {
+    if (!checks[i].ok) return
+    const dir = placeOf(known[i], p.proposedPath)
+    places.set(fold(dir), [...(places.get(fold(dir)) ?? []), { dir, kind: known[i].kind }])
+  })
+  return checks.map((check, i) => {
+    if (!check.ok) return check
+    const dir = placeOf(known[i], approved[i].proposedPath)
+    if (ancestorsWithin(dir, libraryPath).some(above => placesAt(above).length > 0)) return NESTED
+    if (known[i].kind === 'file' && placesAt(dir).some(place => place.kind !== 'file')) {
+      return { ok: false, reason: 'another approved move makes the folder it would go into' }
+    }
+    return check
+  })
+}
+
+// Whether two folders that need not be there yet would be one, on the disk they are to
+// be on. It is asked only of two that differ by case, and once for each folder there is
+// to ask. One that does not say is taken to make one of them.
+function sameName(libraryPath) {
+  const asked = new Map()
+  return (a, b) => {
+    if (path.resolve(a).normalize('NFC') === path.resolve(b).normalize('NFC')) return true
+    const dir = nearestExisting(a) ?? libraryPath
+    if (!asked.has(dir)) asked.set(dir, ignoresCase(dir, libraryPath) !== false)
+    return asked.get(dir)
+  }
+}
+
 // A folder move: the item is a directory and everything above its destination
 // has to be a directory too, and not another item.
-function checkFolder(from, to, { libraryPath, sources, isItemFolder, discOf, entriesOf }) {
+function checkFolder(from, to, { libraryPath, sources, isItemFolder, isItem, discOf, entriesOf }) {
   let stat
   try { stat = fs.lstatSync(from) } catch { return { ok: false, reason: 'source no longer exists' } }
   if (!stat.isDirectory()) return { ok: false, reason: 'source is not a directory' }
@@ -121,16 +140,15 @@ function checkFolder(from, to, { libraryPath, sources, isItemFolder, discOf, ent
   // whenever a book folder shares a name with a series folder some other
   // book needs, which is precisely the mess this tool is pointed at.
   for (const ancestor of ancestorsWithin(to, libraryPath)) {
-    if (sources.has(path.resolve(ancestor))) {
+    if (sources.get(fold(ancestor))?.some(source => source === path.resolve(ancestor) || sameEntry(source, ancestor))) {
       return { ok: false, reason: 'a folder on the destination path is itself being moved' }
     }
     if (fs.existsSync(ancestor)) {
       if (!fs.statSync(ancestor).isDirectory()) {
         return { ok: false, reason: 'a file blocks the destination path' }
       }
-      if (isItemFolder(ancestor)) {
-        return { ok: false, reason: 'destination would nest this item inside another item' }
-      }
+      // A book in discs holds no audio itself, and the scan has it for a book.
+      if (isItemFolder(ancestor) || isItem?.(ancestor)) return NESTED
     }
   }
 
@@ -265,15 +283,18 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
   }
   const byTrustedPath = new Map((trusted?.items ?? []).map(i => [i.path, i]))
   const destCounts = new Map()
-  const sources = new Set()
+  // By how they are folded: a folder on the disk may be written another way than it is
+  // in a destination, and be the same one.
+  const sources = new Map()
+  const destKey = p => p.normalize('NFC')
   for (const p of approved) {
     if (p?.proposedPath) {
-      destCounts.set(p.proposedPath, (destCounts.get(p.proposedPath) ?? 0) + 1)
+      destCounts.set(destKey(p.proposedPath), (destCounts.get(destKey(p.proposedPath)) ?? 0) + 1)
     }
-    if (p?.path) sources.add(path.resolve(p.path))
+    if (p?.path) sources.set(fold(p.path), [...(sources.get(fold(p.path)) ?? []), path.resolve(p.path)])
   }
 
-  return approved.map(p => {
+  const checks = approved.map(p => {
     const from = p?.path
     const to = p?.proposedPath
 
@@ -298,7 +319,7 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     const into = systemFolderIn(target)
     if (into) return { ok: false, reason: `the destination is inside ${into}, a name the NAS or the operating system keeps for itself — no scan would find it there` }
 
-    if (destCounts.get(to) > 1) return { ok: false, reason: 'another approved move targets the same destination' }
+    if (destCounts.get(destKey(to)) > 1) return { ok: false, reason: 'another approved move targets the same destination' }
 
     const overlong = overlongName(to, libraryPath)
     if (overlong) return tooLong(overlong)
@@ -307,8 +328,9 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     // scan, not from the caller's say-so about a path.
     return known.kind === 'file'
       ? checkFile(known, from, to, { libraryPath, capabilities, isItem, leftBehind, entriesOf })
-      : checkFolder(from, to, { libraryPath, sources, isItemFolder, discOf, entriesOf })
+      : checkFolder(from, to, { libraryPath, sources, isItemFolder, isItem, discOf, entriesOf })
   })
+  return capabilities.moves === 'file' ? checks : refuseNested(checks, approved, byTrustedPath, libraryPath)
 }
 
 module.exports = { preflight, sameEntry, MAX_NAME_BYTES }

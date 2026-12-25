@@ -63,6 +63,12 @@ const FILTERS = [
     where: anyIssue(['multi_disc', 'box_set']),
   },
   {
+    id: 'in_doubt',
+    label: 'In doubt',
+    help: 'The artist may be one or several, or the folder an album or not. Individually approvable, never swept up in a bulk action.',
+    where: anyIssue(['artist_in_doubt', 'album_in_doubt']),
+  },
+  {
     id: 'no_match',
     label: 'Not identified',
     help: 'Nothing on MusicBrainz matched and the tags said too little. Use Edit to search by hand.',

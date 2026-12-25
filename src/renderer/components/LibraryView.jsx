@@ -578,10 +578,9 @@ export default function LibraryView({
           onClose={() => setEditingPath(null)}
           onApplied={updated => {
             if (!updated) return
-            setWindow(w => ({
-              ...w,
-              items: w.items.map(b => (b.path === updated.path ? { ...b, ...updated } : b)),
-            }))
+            const { others = [], ...edited } = updated
+            const now = new Map([edited, ...others].map(item => [item.path, item]))
+            setWindow(w => ({ ...w, items: w.items.map(b => ({ ...b, ...now.get(b.path) })) }))
             // What it is now may be a copy of something else, or no longer be one.
             loadDuplicates()
             refresh({ page: false })

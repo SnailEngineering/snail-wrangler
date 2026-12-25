@@ -4,7 +4,7 @@
 const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../filters')
 
 // Issues that only say what an episode is. One with nothing else is filed correctly.
-const REMARKS = ['special', 'multi_episode']
+const REMARKS = ['special', 'multi_episode', 'episode_in_parts']
 
 const FILTERS = [
   {
@@ -46,8 +46,8 @@ const FILTERS = [
   {
     id: 'episode_in_doubt',
     label: 'In doubt',
-    help: 'The number alone could be another episode. Individually approvable, never swept up in a bulk action.',
-    where: anyIssue(['episode_in_doubt']),
+    help: 'It could be another episode, or another show of the same name. Individually approvable, never swept up in a bulk action.',
+    where: anyIssue(['episode_in_doubt', 'show_in_doubt', 'shared_show_folder']),
   },
   {
     id: 'special',
@@ -60,6 +60,12 @@ const FILTERS = [
     label: 'Multi-episode',
     help: 'Two or more episodes in one file. Individually approvable, never bulk-selected.',
     where: anyIssue(['multi_episode']),
+  },
+  {
+    id: 'episode_in_parts',
+    label: 'In parts',
+    help: 'One episode in two files or more. Each keeps its number. Move them together: neither is swept up in a bulk action.',
+    where: anyIssue(['episode_in_parts']),
   },
   {
     id: 'no_match',

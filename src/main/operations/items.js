@@ -11,7 +11,7 @@ const scansRepo = require('../db/repo/scans')
 
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
 function itemOperations(app) {
-  const { db, work, host, libraryOfScan, toRelative } = app
+  const { db, work, host, libraryOfScan, toRelative, holdBefore } = app
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.
@@ -90,6 +90,7 @@ function itemOperations(app) {
 
   function approveMatching(scanId, options) {
     const library = libraryOfScan(scanId)
+    holdBefore(library.id, scanId)
     return itemsRepo.approveMatching(db, scanId, {
       ...options,
       filters: filtersFor(library),
@@ -103,6 +104,7 @@ function itemOperations(app) {
 
   function getApproved(scanId) {
     const library = libraryOfScan(scanId)
+    holdBefore(library.id, scanId)
     const type = mediaTypes.get(library.mediaType)
     return itemsRepo.listApprovedItems(db, scanId).map(item => session.toItem(library.rootPath, item, type))
   }
@@ -113,7 +115,10 @@ function itemOperations(app) {
     const library = libraryOfScan(scanId)
     work.assertIdle(library)
     const relPath = session.relativeWithin(library.rootPath, itemPath)
-    return !!relPath && itemsRepo.setIgnored(db, scanId, relPath, !!ignored)
+    if (!relPath || !itemsRepo.setIgnored(db, scanId, relPath, !!ignored)) return false
+    const { folderOfOne } = mediaTypes.get(library.mediaType)
+    if (folderOfOne) itemsRepo.holdShared(db, scanId, folderOfOne)
+    return true
   }
 
   // Duplicate grouping is scan-wide by nature — the second copy of an item is

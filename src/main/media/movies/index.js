@@ -4,7 +4,8 @@ const { NOT_FOR_AGENTS } = require('../tmdb-terms')
 const detect = require('./detect')
 const classifier = require('./classifier')
 const { names, parseMovieFolder } = require('./folder-name')
-const { computeIssues } = require('./issues')
+const { computeIssues, isCalled } = require('./issues')
+const { areApart, keepingIds, folderIdOf } = require('./ids')
 const { FILTERS, NOT_BULK } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
@@ -74,11 +75,11 @@ const movies = {
     { id: 'edition', label: 'Edition', ofItem: true, known: 'edition', placeholder: "(none) e.g. Director's Cut" },
     {
       // A search result leaves it out, whether or not there is one.
-      id: 'imdbId', label: 'IMDb ID', placeholder: '(none)', known: 'imdbId', sparse: true,
+      id: 'imdbId', label: 'IMDb ID', placeholder: '(none)', known: 'imdbId', sparse: true, kept: 'folderImdbId', recordLabel: 'Matched film',
       pattern: '^tt\\d{6,10}$', patternHelp: 'Looks like tt1375666',
     },
     {
-      id: 'tmdbId', label: 'TMDB ID', placeholder: '(none)', known: 'tmdbId',
+      id: 'tmdbId', label: 'TMDB ID', placeholder: '(none)', known: 'tmdbId', kept: 'folderTmdbId', recordLabel: 'Matched film',
       pattern: '^\\d+$', patternHelp: 'Numbers only, e.g. 27205',
     },
   ],
@@ -93,6 +94,12 @@ const movies = {
   // TMDB has one id for a film however many cuts of it there are, and two cuts
   // are two folders.
   dupeSplit: ['edition'],
+  // Two folders with ids of their own are two films, though one was found for both.
+  dupeOwn({ name, metadata, edited }) {
+    const { tmdbId, imdbId } = parseMovieFolder(name)
+    const own = folderIdOf(keepingIds({ tmdbId, imdbId, edited }, metadata))
+    return { ownId: own ?? (tmdbId || imdbId ? metadata?.tmdbId ?? null : null), swapped: !!own }
+  },
   searchFields: ['title', 'year', 'directors'],
   // What the search box says it looks through, in the words of the card.
   searchHint: 'title, year, director',
@@ -106,6 +113,8 @@ const movies = {
     renamesFiles: true,
   },
 
+  // Approvable one at a time, never swept up by a bulk action.
+  neverBulk: ['different_film'],
   notBulk: NOT_BULK,
 
   filters: FILTERS,
@@ -118,11 +127,19 @@ const movies = {
   looksLikeItemFolder: detect.looksLikeItemFolder,
   filesIn: detect.filesIn,
   leftBehind: detect.leftBehind,
+  isAllIn: detect.isAllIn,
   discOf: detect.discOf,
   fieldsFromName: detect.fieldsFromName,
 
   identityOf: item => item.tmdbId ?? item.imdbId ?? null,
-  externalIdOf: metadata => metadata?.tmdbId ?? null,
+  externalIdOf: metadata => folderIdOf(metadata) ?? metadata?.tmdbId ?? null,
+
+  // A match that is not the film the folder's id says is asked for again, and so is one
+  // from before a title with a cut in it was looked for as it stands.
+  stillHolds(item, metadata) {
+    if (folderIdOf(metadata) || (!metadata.idsGiven && areApart(item, metadata))) return false
+    return !parseMovieFolder(item.folderName).whole || !!metadata.wholeTried
+  },
 
   extraFor: item => ({
     ...(item.shelved ? { shelved: true } : {}),
@@ -156,10 +173,17 @@ const movies = {
   // komma in" is what that film is called — so a folder already using either
   // the title TMDB leads with or the original keeps what it has. The job is
   // fixing bad names, not churning good ones.
-  propose(item, metadata, root, { matchScore, pattern } = {}) {
+  propose(item, found, root, { matchScore, pattern } = {}) {
+    const { whole } = parseMovieFolder(item.folderName)
+    const isWhole = !!whole && isCalled(whole, found)
+    const metadata = {
+      ...keepingIds(item, found),
+      // Said here, or an edit would take it from the folder's name.
+      ...(isWhole ? { edition: null } : {}),
+    }
     const build = options => {
       const proposal = tmdb.buildProposal(item, metadata, root, {
-        matchScore, pattern, edition: item.edition ?? null, ...options,
+        matchScore, pattern, edition: isWhole ? null : item.edition ?? null, ...options,
       })
       const proposedRelativePath = path.relative(root, proposal.proposedPath)
       return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, movies) }
@@ -168,7 +192,7 @@ const movies = {
     const first = build()
     if (!first.diff.title) return first
 
-    const current = parseMovieFolder(item.folderName).title
+    const current = isWhole ? whole : parseMovieFolder(item.folderName).title
     const accepted = [metadata.title, metadata.originalTitle]
       .filter(Boolean).some(t => sameTitle(t, current))
     return accepted ? { ...build({ keepTitle: current }), keptTitle: current } : first
@@ -180,15 +204,21 @@ const movies = {
   // on the merged record for the layout to read.
   mergeOverrides(item, overrides = {}) {
     const current = item.metadata ?? {}
-    const { value, facts } = editOf(movies, item, overrides)
-    const tmdbId = value('tmdbId')
+    const { given, value, facts } = editOf(movies, item, overrides)
+    // Whoever gives an id, typed or with a record, has said which film it is. An edit
+    // of anything else has not.
+    const idsGiven = given('tmdbId') || given('imdbId')
+    const kept = folderIdOf(current) && !idsGiven
+    const { folderTmdbId, folderImdbId, ...known } = current
+    const tmdbId = kept ? current.tmdbId ?? null : value('tmdbId')
     const { directors, ...rest } = facts(tmdbId)
     return {
-      ...current,
+      ...(kept ? current : known),
+      ...(idsGiven ? { idsGiven: true } : {}),
       ...rest,
       directors: directors ?? [],
       tmdbId,
-      imdbId: value('imdbId'),
+      imdbId: kept ? current.imdbId ?? null : value('imdbId'),
       title: value('title') ?? '',
       year: value('year'),
       edition: value('edition'),

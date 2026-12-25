@@ -2,7 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const { readEvents, foldEvents, appendEvents, moveLogPath, parseLog } = require('./executor')
 const { isInsideRoot } = require('./paths')
-const { sameEntry } = require('./preflight')
+const { sameEntry, asOnDisk } = require('./spelling')
 const { undoEvents } = require('./history')
 const { mapPool } = require('./pool')
 const { transaction } = require('./db')
@@ -274,7 +274,7 @@ function followMoves(db, library, entries, disk, { back = false } = {}) {
   // Marks parked while there is no scan to hold them go with the item.
   session.moveParkedIgnored(db, library.id, entries
     .filter(e => isPrimary(e) && e.to && e.status === MOVED && isInsideRoot(e.to, library.rootPath) && landed(e))
-    .map(e => [rel(e.from), rel(e.to)]))
+    .map(e => [rel(e.from), asOnDisk(library.rootPath, rel(e.to))]))
   if (!scan) return followed
   const primaries = entries.filter(e => isPrimary(e) && e.to)
   const sets = new Map()
@@ -286,7 +286,7 @@ function followMoves(db, library, entries, disk, { back = false } = {}) {
     if (itemsRepo.getByRelPath(db, scan.id, rel(e.to)) || !itemsRepo.getByRelPath(db, scan.id, rel(e.from))) continue
     if (!landed(e)) continue
     const companions = sets.get(`${e.batchId} ${e.from}`) ?? []
-    itemsRepo.relocate(db, scan.id, rel(e.from), rel(e.to), {
+    itemsRepo.relocate(db, scan.id, rel(e.from), asOnDisk(library.rootPath, rel(e.to)), {
       name: path.basename(e.to),
       // Put back, so whatever was wrong with where it was is wrong again.
       issues: !back && companions.every(o => o.status === MOVED) ? [] : [itemsRepo.STALE],

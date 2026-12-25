@@ -1,3 +1,6 @@
+const fs = require('fs')
+const path = require('path')
+const { visible } = require('../ignored')
 const session = require('../session')
 const templates = require('../templates')
 const scansRepo = require('../db/repo/scans')
@@ -130,7 +133,7 @@ function createEnrichment(app) {
   // name it has now states the edit's own id, and nothing else has it: not an
   // unedited item before, and no second folder now.
   function editFor(item, run, carriedOver) {
-    const here = carriedOver.edits.get(item.relativePath)
+    const here = carriedOver.edits.get(item.relativePath) ?? (item.kind === 'file' ? null : carriedOver.filed.get(item.relativePath))
     if (here) return here
     const identity = run.type.identityOf?.(item) ?? null
     const known = identity && carriedOver.get(identity)
@@ -228,6 +231,15 @@ function createEnrichment(app) {
     run.pending = []
   }
 
+  // What two things would share is only looked for once everything is looked up, so
+  // whoever approves or moves something before that asks first.
+  function holdBefore(libraryId, scanId) {
+    const run = enrichments.get(libraryId)
+    if (run?.scanId !== scanId || !run.type?.folderOfOne) return
+    flush(run)
+    itemsRepo.holdShared(db, scanId, run.type.folderOfOne)
+  }
+
   // The run itself failed: the database would not take a write, say. Whatever
   // state that leaves, the library must stop reading "Scanning…" and the review
   // screen must be told, so nothing in here may throw.
@@ -247,6 +259,7 @@ function createEnrichment(app) {
     counts.analysed -= run.pending.length
     run.pending = []
     try {
+      if (run.type.folderOfOne) itemsRepo.holdShared(db, run.scanId, run.type.folderOfOne)
       scansRepo.update(db, run.scanId, { ...counts, status, finishedAt: new Date().toISOString() })
     } catch (updateErr) {
       // Left reading "enriching", and settled as interrupted at the next launch.
@@ -345,6 +358,8 @@ function createEnrichment(app) {
 
     if (run.discarded) return
     flush(run)
+    // With what a scan of one folder took over from the last one.
+    if (type.folderOfOne) itemsRepo.holdShared(db, scanId, type.folderOfOne)
     scansRepo.update(db, scanId, { ...run.stats(), finishedAt: new Date().toISOString() })
     scansRepo.prune(db, libraryId, KEEP_SCANS)
     if (enrichments.get(libraryId) === run) enrichments.delete(libraryId)
@@ -362,11 +377,24 @@ function createEnrichment(app) {
   // Metadata already resolved by a previous scan of this library, keyed by the
   // type's own identity and by relative path, so a rescan does not re-fetch
   // something it already knows.
-  function carryOverFrom(libraryId, type) {
+  function isFiled({ relPath, name, extra }, type, rootPath) {
+    const folder = path.dirname(relPath)
+    if (folder === '.') return false
+    try {
+      return type.isAllIn({ name, sidecars: extra?.sidecars ?? [], entries: visible(fs.readdirSync(path.join(rootPath, folder), { withFileTypes: true })) })
+    } catch {
+      return false
+    }
+  }
+
+  function carryOverFrom({ id: libraryId, rootPath }, type) {
     const previous = scansRepo.latest(db, libraryId)
     const carried = new Map()
     // Hand edits, by path: see editFor.
     carried.edits = new Map()
+    // And by the folder that a loose file was filed into, which is the item from then on:
+    // as long as that file is what the folder holds, and nothing else could be meant.
+    carried.filed = new Map()
     if (!previous) return carried
     const items = itemsRepo.listForScan(db, previous.id).filter(item => item.metadata)
     // Edited ones first, so that what a provider said about an id is what
@@ -379,6 +407,7 @@ function createEnrichment(app) {
         const edit = { metadata, matchScore: null, editedAt: item.relPath }
         const id = type.withOwnId ? type.externalIdOf(metadata) : item.externalId
         carried.edits.set(item.relPath, edit)
+        if (item.kind === 'file' && type.isAllIn && isFiled(item, type, rootPath)) carried.filed.set(path.dirname(item.relPath), edit)
         if (id) carried.set(id, edit)
         continue
       }
@@ -395,7 +424,7 @@ function createEnrichment(app) {
     return carried
   }
 
-  return { editFor, sightings, messageOf, flush, failEnrichment, runEnrichment, carryOverFrom }
+  return { editFor, sightings, messageOf, flush, holdBefore, failEnrichment, runEnrichment, carryOverFrom }
 }
 
 module.exports = { createEnrichment }

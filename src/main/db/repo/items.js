@@ -142,6 +142,50 @@ function lookupsLeft(db, scanId) {
   return { kept: row.kept, later: row.later, gaveUp: row.unasked > 0 }
 }
 
+// What would be moved into a top-level folder that is to hold one thing only, by the
+// metadata `field` it is told apart by, and would hold two: each gets the issue, and
+// loses it once that is no longer so. Answers the paths of those it changed.
+//
+// An approval made before that was known goes, and the issue says so. One given since
+// is by somebody who could see it: `heldSeen` is on an item from the first time it is
+// held, and goes with it from scan to scan.
+const WITHDRAWN = ' — no longer approved'
+
+function holdShared(db, scanId, { field, code, label }) {
+  return transaction(db, () => {
+    const rows = db.prepare(`
+      SELECT id, rel_path, proposed_rel_path AS goes_to, json_extract(metadata, ?) AS is_of, approved,
+             ${IGNORED} AS ignored, json_extract(extra, '$.heldSeen') AS seen, issue.item_id IS NOT NULL AS held
+      FROM item LEFT JOIN issue ON issue.item_id = item.id AND issue.code = ?
+      WHERE scan_id = ? AND proposed_rel_path IS NOT NULL AND metadata IS NOT NULL
+    `).all(`$.${field}`, code, scanId)
+    const folderOf = relPath => relPath.split(path.sep)[0]
+    const key = folder => folder.normalize('NFC').toLowerCase()
+    const inside = new Map()
+    for (const row of rows) {
+      if (row.is_of == null || row.ignored) continue
+      const folder = key(folderOf(row.goes_to))
+      if (!inside.has(folder)) inside.set(folder, new Set())
+      inside.get(folder).add(row.is_of)
+    }
+    const release = db.prepare('DELETE FROM issue WHERE item_id = ? AND code = ?')
+    const hold = db.prepare("INSERT INTO issue (item_id, code, severity, label, ordinal) VALUES (?, ?, 'warning', ?, 99)")
+    const mark = db.prepare("UPDATE item SET approved = ?, extra = json_set(extra, '$.heldSeen', json('true')) WHERE id = ?")
+    const changed = []
+    for (const row of rows) {
+      const folder = folderOf(row.goes_to)
+      const shared = !row.ignored && row.goes_to !== row.rel_path && inside.get(key(folder))?.size > 1
+      if (shared === !!row.held) continue
+      changed.push(row.rel_path)
+      if (!shared) { release.run(row.id, code); continue }
+      const withdrawn = row.approved && !row.seen
+      hold.run(row.id, code, label(folder) + (withdrawn ? WITHDRAWN : ''))
+      mark.run(bool(row.approved && !withdrawn), row.id)
+    }
+    return changed
+  })
+}
+
 // One parameter however many there are: SQLite has a limit on those.
 function issuesFor(db, itemIds) {
   const byItem = new Map()
@@ -222,19 +266,22 @@ function applyEdit(db, scanId, relPath, patch) {
 //
 // `sidecars` is what a file item's companions are called now: they were
 // renamed with it, and a second move finds them by the names stored here.
-// Left out, as it is for a folder, the stored names stay as they are.
-function relocate(db, scanId, fromRel, toRel, { name, issues = [], sidecars } = {}) {
+// Left out, as it is for a folder, the stored names stay as they are. `kind` is what it
+// is there: a loose film that was scanned as its folder is a file again once put back.
+function relocate(db, scanId, fromRel, toRel, { name, kind, issues = [], sidecars } = {}) {
   return transaction(db, () => {
     const found = db.prepare('SELECT id, extra FROM item WHERE scan_id = ? AND rel_path = ?').get(scanId, fromRel)
     if (!found) return null
+    // Whatever was at that path has gone, or this could not be there now.
+    db.prepare('DELETE FROM item WHERE scan_id = ? AND rel_path = ? AND id <> ?').run(scanId, toRel, found.id)
     // external_id is deliberately untouched: moving a folder changes where the
     // book is, not which book it is.
     db.prepare(`
       UPDATE item SET
-        rel_path = ?, name = ?, depth = ?,
+        rel_path = ?, name = ?, depth = ?, kind = COALESCE(?, kind),
         proposed_rel_path = NULL, diff = NULL, structural = 0, cosmetic = 0, approved = 0
       WHERE id = ?
-    `).run(toRel, name, toRel.split(/[/\\]/).length - 1, found.id)
+    `).run(toRel, name, toRel.split(/[/\\]/).length - 1, nullable(kind), found.id)
     if (sidecars) {
       db.prepare('UPDATE item SET extra = ? WHERE id = ?')
         .run(json({ ...parseJson(found.extra, {}), sidecars: sidecars.length > 0 ? sidecars : undefined }), found.id)
@@ -284,6 +331,18 @@ function recaseFolder(db, scanId, fromRel, toRel) {
     return rows.length
   })
 }
+
+// Rows of a scan under the path the disk has for them, where that is only written
+// otherwise. `pairs` is [before, now].
+function respell(db, scanId, pairs) {
+  if (pairs.length === 0) return
+  transaction(db, () => {
+    const rename = db.prepare('UPDATE OR IGNORE item SET rel_path = ?, name = ? WHERE scan_id = ? AND rel_path = ?')
+    for (const [from, to] of pairs) rename.run(to, path.basename(to), scanId, from)
+  })
+}
+
+const relPaths = (db, scanId) => db.prepare('SELECT rel_path FROM item WHERE scan_id = ?').all(scanId).map(r => r.rel_path)
 
 // The rows whose path differs from this one by capitalisation alone.
 function relPathsByCase(db, scanId, relPath) {
@@ -481,6 +540,9 @@ function approveMatching(db, scanId, { filter = 'all', query = '', filters, sear
 function setApprovedOne(db, scanId, relPath, approved) {
   db.prepare(`UPDATE item SET approved = ? WHERE scan_id = ? AND rel_path = ? AND (? = 0 OR NOT (${IGNORED}))`)
     .run(bool(approved), scanId, relPath, bool(approved))
+  if (!approved) return
+  db.prepare(`UPDATE issue SET label = replace(label, ?, '') WHERE label LIKE '%' || ?
+    AND item_id = (SELECT id FROM item WHERE scan_id = ? AND rel_path = ? AND approved = 1)`).run(WITHDRAWN, WITHDRAWN, scanId, relPath)
 }
 
 function approvedCount(db, scanId) {
@@ -540,6 +602,11 @@ function carryKept(db, fromScanId, toScanId) {
     WHERE scan_id = ? AND json_extract(extra, '$.keptFor') IS NOT NULL
   `).all(fromScanId)
   for (const { rel_path: relPath, key } of kept) carry.run(key, toScanId, relPath)
+  // Nor is what somebody has seen of it forgotten: see `holdShared`.
+  db.prepare(`
+    UPDATE item SET extra = json_set(extra, '$.heldSeen', json('true')) WHERE scan_id = ? AND rel_path IN (
+      SELECT rel_path FROM item WHERE scan_id = ? AND json_extract(extra, '$.heldSeen') IS NOT NULL)
+  `).run(toScanId, fromScanId)
 }
 
 // Items the user has set aside. Like the choice above, the mark is on the row,
@@ -615,8 +682,8 @@ function carryApprovals(db, fromScanId, toScanId) {
 }
 
 module.exports = {
-  insertMany, enrichMany, lookupsLeft, listForScan, getByRelPath, getById, listApproved,
-  setApproved, applyEdit, relocate, recaseFolder, relPathsByCase, STALE, countForScan,
+  insertMany, enrichMany, holdShared, lookupsLeft, listForScan, getByRelPath, getById, listApproved,
+  setApproved, applyEdit, relocate, recaseFolder, respell, relPaths, relPathsByCase, STALE, countForScan,
   counts, issueCounts, confidenceBands, page, actionCounts, approveMatching, setApprovedOne,
   approvedCount, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,

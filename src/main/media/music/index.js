@@ -38,6 +38,7 @@ const albumFor = album => ({
   // Read where a scan that was stopped is taken up by one of another folder.
   ...(album.needed ? { needed: album.needed } : {}),
   ...(album.releaseId ? { releaseId: album.releaseId } : {}),
+  ...(album.inDoubt ? { inDoubt: true } : {}),
 })
 
 const music = {
@@ -130,8 +131,10 @@ const music = {
   //
   // An untagged track is placed from its path alone — a guess dressed as an
   // answer. A box set's disc folders are a shape somebody chose on purpose,
-  // and flattening six of them into one folder is not a tidy-up.
-  neverBulk: ['untagged', 'box_set'],
+  // and flattening six of them into one folder is not a tidy-up. And "Ann/Bo" is filed
+  // under Ann, which is right for two people and wrong for a band. A folder of tracks from
+  // several albums may be somebody's own selection.
+  neverBulk: ['untagged', 'box_set', 'artist_in_doubt', 'album_in_doubt'],
   notSafe: NOT_SAFE,
 
   remarks: REMARKS,
@@ -159,6 +162,7 @@ const music = {
     ...(item.tagError ? { tagError: item.tagError } : {}),
     // The album summary is the same object for every track on the record, so
     // only the part a rebuild reads is written twenty times over.
+    ...(item.artistInDoubt ? { artistInDoubt: item.artistInDoubt } : {}),
     ...(item.album ? { album: albumFor(item.album) } : {}),
     ...(item.albumKey ? { albumKey: item.albumKey } : {}),
     ...(item.albumFolder ? { albumFolder: item.albumFolder } : {}),

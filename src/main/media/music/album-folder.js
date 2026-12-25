@@ -37,6 +37,13 @@ function saysAnother({ tags, album, albumFolder }) {
   return !!says && !sameArtist(says, by)
 }
 
+// Whether the album or the artist in a file's tags is not the release's: an id that
+// somebody pasted, or that came along with a copied tag. Several artists are no one's.
+function isOfAnother({ tags }, { album, albumArtist }) {
+  if (tags?.album && album && !sameAlbum(tags.album, album)) return true
+  return !!tags?.albumArtist && !!albumArtist && ![tags.albumArtist, albumArtist].includes(VARIOUS) && !sameArtist(tags.albumArtist, albumArtist)
+}
+
 // --- the albums of a scan ------------------------------------------------------
 
 const text = said => JSON.stringify(said)
@@ -48,9 +55,9 @@ const mostCommon = list => {
 }
 
 // The folder a file's album is in, which a disc's own folder is not.
-function folderOf(segments) {
+function folderOf({ segments, album }) {
   const above = segments.slice(0, -1)
-  if (above.length > 1 && isDiscFolder(above.at(-1))) above.pop()
+  if (above.length > 1 && isDiscFolder(above.at(-1), album?.album)) above.pop()
   return above.join(path.sep)
 }
 
@@ -79,7 +86,7 @@ function foldersOf({ tracks, copied = [], pattern }) {
     if (ids.size > 1) continue
     const said = files.filter(({ metadata }) => metadata).map(({ metadata }) => wording(metadata))
     const known = files.filter(({ item }) => needsNobody(item))
-    const places = new Set(files.map(({ item }) => folderOf(item.segments)))
+    const places = new Set(files.map(({ item }) => folderOf(item)))
     folders.set(key, {
       first: asks[0].item,
       files,
@@ -130,4 +137,4 @@ function chosen(folder, released) {
   return folder.mostlyTagged ? tagged : released
 }
 
-module.exports = { foldersOf, folderIn, settledByTags, chosen, needsNobody }
+module.exports = { isOfAnother, foldersOf, folderIn, settledByTags, chosen, needsNobody }

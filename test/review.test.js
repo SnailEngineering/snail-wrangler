@@ -48,7 +48,7 @@ test('review: which issues are remarks is each type\'s to say, and none is one t
   const mediaTypes = require('../src/main/media')
   const { mediaTypeList } = require('../src/main/session')
   assert.deepEqual(Object.fromEntries(mediaTypeList().map(type => [type.id, type.remarks])), {
-    audiobooks: [], movies: [], tv: ['special', 'multi_episode'],
+    audiobooks: [], movies: [], tv: ['special', 'multi_episode', 'episode_in_parts'],
     music: ['tags_only', 'multi_disc', 'box_set', 'various_artists', 'live', 'remaster'],
   })
   for (const { remarks = [] } of mediaTypes.list()) {

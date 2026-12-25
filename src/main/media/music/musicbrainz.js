@@ -6,7 +6,7 @@ const { identifiesAlbum, empty: noTags } = require('./tags')
 const { titleAgrees, placeDisagrees, sameTitle, ownTitle } = require('./title')
 const { rankPressings, yearFor, manyDiscs, standsUnchallenged, hasRoom, named, withoutEdition } = require('./pressing')
 const { albumsOf, albumIn, ownPressing, isOnOwn, wording } = require('./own-pressing')
-const { foldersOf, folderIn, settledByTags, chosen, needsNobody } = require('./album-folder')
+const { isOfAnother, foldersOf, folderIn, settledByTags, chosen, needsNobody } = require('./album-folder')
 const { placeThrough } = require('./through')
 const { parseTrackName } = require('./track')
 const { discFromAlbum } = require('./folder-name')
@@ -425,8 +425,10 @@ function stillHolds(item, metadata, scan = null) {
   } else if (metadata.source === 'musicbrainz' && !releaseIdOf(item)) {
     if (metadata.fits === undefined ? !standsUnchallenged(item, metadata) : metadata.fits && !hasRoom(item, metadata)) return false
   }
+  // What the tags say is not asked of anybody, and may be read otherwise than it was.
+  if (metadata.source === 'tags' && needsNobody(item)) return false
   // Not on the record as it was then, and the album may be on another now.
-  if (metadata.source === 'tags' && !needsNobody(item) && !releaseIdOf(item)) {
+  if (metadata.source === 'tags' && !releaseIdOf(item)) {
     if (metadata.fits === undefined) return false
     // Left where it was by a version that did not count through the discs.
     if (!metadata.counted && (metadata.discAssumed || item.disc > 1)) return false
@@ -716,6 +718,9 @@ function scoreConfidence(item, metadata, matchScore, putBack) {
     const agrees = titleAgrees(item, metadata)
     if (agrees === false || metadata.titleElsewhere) limits.push(OTHER_TITLE)
     if (agrees === null && placeDisagrees(item, metadata)) limits.push(ASSUMED_DISC)
+    // The id in the tags is one record and the rest of them another, and there is no
+    // title to say which of the two is right.
+    if (agrees === null && item.tags?.releaseId && isOfAnother(item, metadata)) limits.push(OTHER_TITLE)
   }
   return Math.min(sure, ...limits)
 }

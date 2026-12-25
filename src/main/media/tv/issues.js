@@ -1,5 +1,11 @@
 const { sameTitle } = require('../../match')
 const { parseEpisodeName } = require('./episode')
+const { partIn } = require('./parts')
+const { parseShowFolder, isMeant } = require('./show-name')
+
+// Whether the year, the country or the id in the show's folder is another's. Of a match
+// from before that was looked at, the year and the id can still be told.
+const doubted = (item, metadata) => !!metadata.showDoubted || (!metadata.showChosen && isMeant(parseShowFolder(item.show), metadata) === false)
 
 // What is wrong with an episode file's name and place.
 
@@ -29,6 +35,10 @@ function computeIssues(item, metadata, diff = null) {
       break
   }
 
+  if (partIn(item, metadata) != null) {
+    issues.push({ code: 'episode_in_parts', label: `Part ${item.part} of an episode in several files`, severity: 'info' })
+  }
+
   if (metadata) {
     // The show folder disagreeing with the provider is the one that moves every
     // episode of the series, so it is worth saying plainly.
@@ -38,6 +48,11 @@ function computeIssues(item, metadata, diff = null) {
         label: `Show folder should be "${metadata.showName}"`,
         severity: 'warning',
       })
+    }
+    // Whoever edited it has said which show it is. One that stays where it is, is
+    // no worse for it.
+    if (!item.edited && diff?.changed && doubted(item, metadata)) {
+      issues.push({ code: 'show_in_doubt', label: `"${item.show}" says it is another show than the one that was found`, severity: 'warning' })
     }
     if (metadata.unsure) {
       issues.push({ code: 'episode_in_doubt', label: 'The number could be another episode', severity: 'warning' })

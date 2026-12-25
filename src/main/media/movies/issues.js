@@ -1,5 +1,8 @@
 const { parseMovieFolder } = require('./folder-name')
 const { sameTitle } = require('../../match')
+const { isUnlike, keepingIds, folderIdOf } = require('./ids')
+
+const isCalled = (title, metadata) => [metadata?.title, metadata?.originalTitle].some(name => name && sameTitle(name, title))
 
 // What is wrong with a movie folder's current name and place. These drive the
 // filters, the badges and — through `structural` on the diff — whether a
@@ -7,6 +10,9 @@ const { sameTitle } = require('../../match')
 
 function computeIssues(item, metadata, diff = null) {
   const issues = []
+  const parsed = parseMovieFolder(item.folderName)
+  // "Extended Stay" is a film, and no cut of "Stay".
+  const isWhole = !!parsed.whole && isCalled(parsed.whole, metadata)
   const has = code => issues.some(i => i.code === code)
 
   switch (item.classification) {
@@ -14,7 +20,7 @@ function computeIssues(item, metadata, diff = null) {
       issues.push({ code: 'missing_year', label: 'No year in the folder name', severity: 'warning' })
       break
     case 'edition_in_title':
-      issues.push({ code: 'edition_in_title', label: 'Edition written into the title', severity: 'info' })
+      if (!isWhole) issues.push({ code: 'edition_in_title', label: 'Edition written into the title', severity: 'info' })
       break
     case 'no_folder':
       issues.push({ code: 'no_folder', label: 'Not in a folder of its own', severity: 'warning' })
@@ -34,7 +40,21 @@ function computeIssues(item, metadata, diff = null) {
   }
 
   if (metadata) {
-    const parsed = parseMovieFolder(item.folderName)
+    const kept = keepingIds(item, metadata)
+    if (folderIdOf(kept)) {
+      const { folderTmdbId: own } = kept
+      issues.push({
+        code: 'different_film',
+        label: `The ID in the name is another film's — ${own ? `TMDB ${own}` : kept.folderImdbId}, and this was matched to ${own ? metadata.tmdbId : metadata.imdbId}`,
+        severity: 'warning',
+      })
+    } else if (isUnlike(item, metadata)) {
+      issues.push({
+        code: 'different_film',
+        label: `The ID in the name is of "${metadata.title}${metadata.year ? ` (${metadata.year})` : ''}", which is not what the folder is called`,
+        severity: 'warning',
+      })
+    }
 
     // A year that disagrees is worse than one that is missing: a media server
     // will confidently match the wrong film.
@@ -45,7 +65,7 @@ function computeIssues(item, metadata, diff = null) {
         severity: 'warning',
       })
     }
-    if (parsed.title && metadata.title && !sameTitle(parsed.title, metadata.title)) {
+    if (parsed.title && metadata.title && !isWhole && !sameTitle(parsed.title, metadata.title)) {
       issues.push({ code: 'wrong_title', label: 'Title differs from TMDB', severity: 'info' })
     }
   }
@@ -84,4 +104,4 @@ function computeIssues(item, metadata, diff = null) {
   return issues
 }
 
-module.exports = { computeIssues }
+module.exports = { computeIssues, isCalled }

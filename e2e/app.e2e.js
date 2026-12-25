@@ -210,6 +210,28 @@ test('a search in the drawer starts from the show, and not from its episode', LI
   await app.close()
 })
 
+test('an edit that takes an approval back from another card says so on that card at once', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Shows', ['Dusk/S01E01.mkv', 'Lantern/S01E01.mkv'])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'tv', rootPath: root, name: 'Shows', options: { tmdbApiKey: 'not-a-key' } })
+    for (const [showId, showName] of [['1', 'Dusk'], ['2', 'Lantern']]) {
+      cache('tmdb-tv').setBySearch(showName, null, { metadata: { showId, showName, showYear: '2020', coverUrl: null, seasons: [{ season: 1, episodeCount: 1 }] }, matchScore: 1 })
+      cache('tmdb-tv').setById(`${showId}:s1`, { metadata: { episodes: [{ episode: 1, title: `Tale of ${showName}`, airDate: null }] } })
+    }
+  })
+  const app = await launch(f)
+  await app.click('Scan library', library('Shows'))
+  await app.click('Approve', card('Tale of Lantern'))
+  await app.see(/Approve all matching \(1\)/)
+  await app.click(/^Edit/, card('Tale of Dusk'))
+  await type(app, 'Show', 'Lantern')
+  await app.click('Apply', dialog)
+  await app.until(`[...document.querySelectorAll('.item-card')].some(c => c.textContent.includes('Tale of Lantern') &&
+    c.textContent.includes('no longer approved') && [...c.querySelectorAll('button')].some(b => b.textContent.trim() === 'Approve'))`, 'the other card, not approved')
+  await app.close()
+})
+
 test('an episode where it belongs reads as correct, with what is remarked of it beside it', LIMIT, async t => {
   const f = fixture(t)
   const root = f.library('Shows', ['Made Up/Season 00/Made Up - S00E01 - Part 1.mkv'])

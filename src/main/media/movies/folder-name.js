@@ -95,6 +95,9 @@ function stripReleaseGroup(s) {
 // Split "Inception (2010) Extended [1080p]" into the parts a proposal is built
 // from. Everything is optional: a folder with nothing but a title parses to a
 // title and nulls, which is a real arrangement rather than a failure.
+//
+// `whole` is there where a cut was read out of the title itself, which "Extended Stay"
+// has in it without being one.
 function parseMovieFolder(name) {
   const given = String(name ?? '').trim()
   let rest = given.replace(VIDEO_EXTENSION_RE, '')
@@ -130,6 +133,8 @@ function parseMovieFolder(name) {
   let head = unseparate(found ? rest.slice(0, found.at) : rest)
   const tail = found ? rest.slice(found.at + found.length) : ''
 
+  // The title with the cut still in it, where nothing but the words says that it is one.
+  let whole = null
   let edition = tagged?.[1].trim() || null
   const said = compact(edition)
   for (const [label, re] of EDITIONS) {
@@ -137,6 +142,7 @@ function parseMovieFolder(name) {
     if (tagged && edition && compact(label) !== said) continue
     if (re.test(head) || re.test(tail)) {
       edition ??= label
+      if (!tagged && re.test(head)) whole = tidy(stripNoise(head))
       head = head.replace(re, ' ')
       break
     }
@@ -146,7 +152,7 @@ function parseMovieFolder(name) {
   if (!found) head = stripReleaseGroup(head)
   head = tidy(head)
 
-  return { title: head, year, edition, imdbId, tmdbId }
+  return { title: head, year, edition, imdbId, tmdbId, ...(whole && head ? { whole } : {}) }
 }
 
 const sameText = (a, b) => (a ?? '') === (b ?? '')

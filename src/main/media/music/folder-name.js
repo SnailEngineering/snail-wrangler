@@ -43,6 +43,17 @@ const BOX_SET_RE = /\b(?:box\s*-?\s*set|complete\s+(?:works|recordings|collectio
 // holds part of one record; it is not a record of its own.
 const DISC_FOLDER_RE = /^(?:cd|disc|disk|vol(?:ume)?)[\s._-]*(\d{1,2})\b/i
 
+// "Vol. 1" is what a record is called as often as it is a disc. Its tags say which.
+const VOLUME_FOLDER_RE = /^vol(?:ume)?[\s._-]*(\d{1,2})\b/i
+
+// Whether an album is called what this "Vol. 1" folder is: "Vol. 1" itself, or "Lamps,
+// Volume 1".
+function statesVolume(album, folder) {
+  const volume = VOLUME_FOLDER_RE.exec(String(folder ?? '').trim())
+  const said = /(?:^|[^\p{L}\p{N}])vol(?:ume)?[\s._-]*(\d{1,2})(?!\d)/iu.exec(String(album ?? ''))
+  return !!volume && !!said && Number(volume[1]) === Number(said[1])
+}
+
 // "First Record (Disc 2)", "First Record [CD2]", "First Record - CD 2": the album's
 // own folder saying which disc it is. Only at the end, or with nothing but other
 // brackets after it.
@@ -133,9 +144,10 @@ function parseAlbumFolder(name) {
 const isLive = name => LIVE_RE.test(String(name ?? ''))
 const isRemaster = name => REMASTER_RE.test(String(name ?? ''))
 const isBoxSet = name => BOX_SET_RE.test(String(name ?? ''))
-const isDiscFolder = name => DISC_FOLDER_RE.test(String(name ?? '').trim())
+// `album` is what the tags call the record, where they have been read.
+const isDiscFolder = (name, album = null) => DISC_FOLDER_RE.test(String(name ?? '').trim()) && !statesVolume(album, name)
 
 module.exports = {
-  parseAlbumFolder, discFromFolder, discFromAlbum, statedDisc, isYear, isLive, isRemaster, isBoxSet, isDiscFolder,
-  stripNoise, tidy, EARLIEST_YEAR, DISC_FOLDER_RE, EDITION_RE, BOX_SET_RE, ALBUM_DISC_RE,
+  parseAlbumFolder, discFromFolder, discFromAlbum, statedDisc, isYear, isLive, isRemaster, isBoxSet, isDiscFolder, statesVolume,
+  stripNoise, tidy, EARLIEST_YEAR, DISC_FOLDER_RE, VOLUME_FOLDER_RE, EDITION_RE, BOX_SET_RE, ALBUM_DISC_RE,
 }

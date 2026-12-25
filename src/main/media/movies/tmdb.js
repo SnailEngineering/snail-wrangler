@@ -4,6 +4,8 @@ const { similarity, sharesPrefix, round } = require('../../match')
 const { render } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 const { parseMovieFolder } = require('./folder-name')
+const { areApart, isUnlike, folderIdOf } = require('./ids')
+const { sameTitle } = require('../../match')
 const { partSuffixFor } = require('../../../shared/sidecars.mjs')
 
 const BASE_URL = 'https://api.themoviedb.org/3'
@@ -144,7 +146,16 @@ async function withDetail(match, cache, apiKey) {
 
 // Returns { metadata, error, fromCache, matchScore }. `metadata` is null when
 // nothing matched; `error` is set only on a network or configuration failure.
-async function fetchMetadata(item, cache = null, { tmdbApiKey } = {}) {
+//
+// A film found for a name with a cut in its title says whether the whole of that was
+// asked about: `wholeTried`, or `wholeUnasked` where it could not be.
+async function fetchMetadata(item, cache = null, options = {}) {
+  const { unasked, ...found } = await findFilm(item, cache, options)
+  if (!found.metadata || !parseMovieFolder(item.folderName).whole) return found
+  return { ...found, metadata: { ...found.metadata, ...(unasked ? { wholeUnasked: true } : { wholeTried: true }) } }
+}
+
+async function findFilm(item, cache, { tmdbApiKey } = {}) {
   if (!tmdbApiKey) return { metadata: null, error: NO_KEY, fromCache: false, matchScore: 0 }
 
   // An id written into the folder name is definitive — no search can beat it.
@@ -166,9 +177,59 @@ async function fetchMetadata(item, cache = null, { tmdbApiKey } = {}) {
     // fall through: the id in the name may simply be wrong
   }
 
-  const { title, year } = parseMovieFolder(item.folderName)
+  const { title, year, whole } = parseMovieFolder(item.folderName)
   if (!title) return { metadata: null, error: null, fromCache: false, matchScore: 0 }
 
+  // "Extended Stay" may be what a film is called, and is asked for first.
+  const asWhole = whole ? await wholeTitle(whole, year, cache, tmdbApiKey) : null
+  if (asWhole?.metadata) return asWhole
+
+  const found = { ...await byTitle(title, year, cache, tmdbApiKey), unasked: !!asWhole?.error }
+  if (!found.metadata || !areApart(item, found.metadata)) return found
+  // The id in the folder says that it is another film, and which.
+  // Where that cannot be asked, the next scan does: see `stillHolds`.
+  const own = item.imdbId ? await byImdbId(item.imdbId, cache, tmdbApiKey) : null
+  return own?.metadata ? own : found
+}
+
+// The film called just this, word for "extended" word, or none.
+async function wholeTitle(title, year, cache, apiKey) {
+  const key = `${title}|whole`
+  const cached = cache?.getBySearch(key, year)
+  if (cached) return { metadata: cached.metadata ?? null, error: null, fromCache: true, matchScore: cached.matchScore ?? 0, stale: !!cached.metadata && !!cached.stale }
+
+  const { results, error } = await search(title, year, apiKey)
+  if (error) return { metadata: null, error, fromCache: false, matchScore: 0 }
+  const [best] = rankCandidates({ title, year }, results.filter(c => [c.title, c.originalTitle].some(name => name && sameTitle(name, title))))
+  if (!best || best.matchScore < MIN_AUTO_MATCH_SCORE) {
+    cache?.setBySearch(key, year, { metadata: null, notFound: true, matchScore: best?.matchScore ?? 0 })
+    return { metadata: null, error: null, fromCache: false, matchScore: 0 }
+  }
+  const { matchScore, ...match } = best
+  const metadata = await withDetail(match, cache, apiKey)
+  cache?.setBySearch(key, year, { metadata, matchScore })
+  return { metadata, error: null, fromCache: false, matchScore }
+}
+
+// The film with this IMDb id, cached under it.
+async function byImdbId(imdbId, cache, apiKey) {
+  const cached = cache?.getById(imdbId)
+  if (cached) return { metadata: cached.metadata ?? null, error: null, fromCache: true, matchScore: 1, stale: false }
+
+  await throttle()
+  const res = await getJson(url(`/find/${encodeURIComponent(imdbId)}`, apiKey, { external_source: 'imdb_id' }), { throttle })
+  if (!res.data && !res.notFound) return { metadata: null, error: res.error ?? 'no answer', fromCache: false, matchScore: 0 }
+  const [film] = res.data?.movie_results ?? []
+  if (!film) {
+    cache?.setById(imdbId, { metadata: null, notFound: true, reason: 'no such imdb id' })
+    return { metadata: null, error: null, fromCache: false, matchScore: 0 }
+  }
+  const full = await withDetail({ ...normalize(film), imdbId }, cache, apiKey)
+  cache?.setById(imdbId, { metadata: full })
+  return { metadata: full, error: null, fromCache: false, matchScore: 1 }
+}
+
+async function byTitle(title, year, cache, tmdbApiKey) {
   const cached = cache?.getBySearch(title, year)
   if (cached?.metadata) {
     return { metadata: cached.metadata, error: null, fromCache: true, matchScore: cached.matchScore ?? 0, stale: !!cached.stale }
@@ -218,8 +279,9 @@ function layoutValues(metadata, { keepTitle, edition } = {}) {
     // from the folder being proposed for, or from a hand edit, which is why
     // the merged record carries one too.
     edition: edition ?? metadata.edition ?? null,
-    imdbId: metadata.imdbId ?? null,
-    tmdbId: metadata.tmdbId ?? null,
+    // The folder's own, where it was matched to another film: see ids.js.
+    imdbId: folderIdOf(metadata) ? metadata.folderImdbId ?? null : metadata.imdbId ?? null,
+    tmdbId: folderIdOf(metadata) ? metadata.folderTmdbId ?? null : metadata.tmdbId ?? null,
   }
 }
 
@@ -227,8 +289,12 @@ function layoutValues(metadata, { keepTitle, edition } = {}) {
 // id round-trip is as certain as this gets; a search is only as good as its
 // score.
 function scoreConfidence(item, metadata, matchScore) {
+  // By an id that says another film than the title and the year do.
+  if (item.year && isUnlike(item, metadata)) return 0.4
   if (item.tmdbId && item.tmdbId === metadata.tmdbId) return 1
   if (item.imdbId && item.imdbId === metadata.imdbId) return 1
+  // It may be the name of another film.
+  if (metadata.wholeUnasked) return Math.min(0.6, matchScore > 0 ? matchScore : 0.4)
   if (typeof matchScore === 'number' && matchScore > 0) return Math.max(0, Math.min(0.95, matchScore))
   return item.year && item.year === metadata.year ? 0.6 : 0.4
 }

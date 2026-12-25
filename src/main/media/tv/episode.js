@@ -12,11 +12,29 @@ const { VIDEO_EXTENSION_RE, unseparate, stripNoise, tidy } = require('../release
 // its show — that comes from the folders above it, which is the type's job to
 // supply, not this file's.
 
-// `S01E02`, `s1e2`, and the multi-episode forms: `S01E01E02`, `S01E01-E02`,
-// `S01E01-02`. The trailing group is captured whole and picked apart below.
-const SEASON_EPISODE_RE = /\bs(\d{1,4})[\s._-]*e(\d{1,4})((?:[\s._-]*(?:e|-)\s*\d{1,4})*)/i
-// The older form, `1x01`, and `1x01x02`.
-const CROSS_RE = /\b(\d{1,4})\s*x\s*(\d{1,4})((?:\s*x\s*\d{1,4})*)\b/i
+// `S01E02`, `s1e2`. What more the file holds is read from what follows: see `alsoIn`.
+const SEASON_EPISODE_RE = /\bs(\d{1,4})[\s._-]*e(\d{1,4})/i
+// The older form, `1x01`.
+const CROSS_RE = /\b(\d{1,4})\s*x\s*(\d{1,4})(?=\b|x\d)/gi
+
+// Between two episodes of one file: `S01E01-E02`, `S01E01 S01E02`, `S01E07+08`.
+const BETWEEN = String.raw`[\s._\-–—+&,]*(?:and\s+)?`
+// Each with its season, `S01E01-S01E02` and `1x03-1x04`; without, `S01E01E02` and
+// `1x01x02`; and as a number alone, `S01E01-02`, which is no resolution either.
+const NEXT_STATED = {
+  se: new RegExp(String.raw`${BETWEEN}s(\d{1,4})[\s._-]*e(\d{1,4})(?!\d)`, 'iy'),
+  x: new RegExp(String.raw`${BETWEEN}\b(\d{1,4})\s*x\s*(\d{1,4})(?!\d)`, 'iy'),
+}
+const NEXT_MARKED = { se: new RegExp(String.raw`${BETWEEN}e\s*(\d{1,4})(?!\d)`, 'iy'), x: /\s*x\s*(?!26[3-6](?!\d))(\d{1,4})(?!\d)/iy }
+const NEXT_NUMBER = /(\s*)([-–—+&,])(\s*)(\d{1,4})(?!\d|[pik]\b|\s?x\s?\d|[\s-]?bit\b)/iy
+
+// `1920x1080`, in brackets or not. A season may be a year, `2019x03`, and a year has
+// no more episodes than days.
+const RESOLUTION_RE = /[([{]?\s*\b(\d{3,4})\s?x\s?(\d{3,4})[pi]?\b\s*[)\]}]?|[([{]\s*(?:16x9|4x3)\s*[)\]}]/gi
+const isSeason = n => n < 100 || (n >= 1900 && n < 2100)
+const isCross = (season, episode) => isSeason(season) && (season < 100 || episode <= 366)
+const withoutResolution = s => s.replace(RESOLUTION_RE, (all, across, down) => (across && isCross(Number(across), Number(down)) ? all : ' '))
+
 // A daily show: `2021-05-03`, `2021.05.03`.
 const DATE_RE = /\b(\d{4})[.\-_ ](\d{2})[.\-_ ](\d{2})\b/
 // Anime numbered straight through, written as its own field between
@@ -26,33 +44,53 @@ const ABSOLUTE_RE = /(?:^|\s[-–]\s)(\d{1,4})(?=\s*(?:[-–[(]|$))/
 
 const num = s => parseInt(s, 10)
 
-// The extra episode numbers in `E01E02` / `E01-E02` / `x01x02`.
-function trailingNumbers(tail) {
-  return [...String(tail ?? '').matchAll(/(\d{1,4})/g)].map(m => num(m[1]))
+// Whether a number set apart by spaces is another episode, or how the title begins:
+// "S01E05 - 24 Hours". The one that comes next is, and so is a later one with nothing
+// said after it. After a comma it is a title: "S01E08, 9 Lives".
+function isAnother(n, last, by, rest) {
+  if (n === last + 1 && by !== ',') return true
+  return n > last && n < 1000 && /^\s*(?:$|[-–—[(])/.test(stripNoise(rest))
+}
+
+// The other episodes named after the first one, which ends at `end`. `apart` where one
+// of them is of another season, which nothing here has a name for.
+function alsoIn(name, end, form, season, first) {
+  const episodes = [first]
+  const read = (re, at) => { re.lastIndex = at; return re.exec(name) }
+  for (;;) {
+    const ahead = read(NEXT_STATED[form], end)
+    // One from before is what the title refers to: "S01E15 - S01E01 Again".
+    const stated = ahead && [num(ahead[1]) - season, num(ahead[2]) - episodes.at(-1)].find(n => n !== 0) < 0 ? null : ahead
+    if (stated && num(stated[1]) !== season) return { episodes, end, apart: true }
+    const follows = stated ? null : read(NEXT_MARKED[form], end)
+    // Nor is "S01E27 - E5" two, though "S01E02E01" is.
+    const found = stated ?? (follows && /\s/.test(follows[0]) && num(follows[1]) < episodes.at(-1) ? null : follows)
+    const alone = found ? null : read(NEXT_NUMBER, end)
+    if (!found && !alone) break
+    const next = num((found ?? alone).at(-1))
+    const until = end + (found ?? alone)[0].length
+    if (alone && (alone[1] || alone[3]) && !isAnother(next, episodes.at(-1), alone[2], name.slice(until))) break
+    if (!episodes.includes(next)) episodes.push(next)
+    end = until
+  }
+  return { episodes, end, apart: false }
+}
+
+function marked(name, form, found) {
+  const season = num(found[1])
+  const { episodes, end, apart } = alsoIn(name, found.index + found[0].length, form, season, num(found[2]))
+  const at = { at: found.index, length: end - found.index }
+  return apart ? { season: null, episodes: [], ...at } : { season, episodes, ...at }
 }
 
 // Where the episode marker sits, so the show can be read from before it and
 // the title from after it.
 function findMarker(name) {
   const se = name.match(SEASON_EPISODE_RE)
-  if (se) {
-    return {
-      season: num(se[1]),
-      episodes: [num(se[2]), ...trailingNumbers(se[3])],
-      at: se.index,
-      length: se[0].length,
-    }
-  }
+  if (se) return marked(name, 'se', se)
 
-  const cross = name.match(CROSS_RE)
-  if (cross) {
-    return {
-      season: num(cross[1]),
-      episodes: [num(cross[2]), ...trailingNumbers(cross[3])],
-      at: cross.index,
-      length: cross[0].length,
-    }
-  }
+  const cross = [...name.matchAll(CROSS_RE)].find(m => isCross(num(m[1]), num(m[2])))
+  if (cross) return marked(name, 'x', cross)
 
   const date = name.match(DATE_RE)
   if (date) {
@@ -74,6 +112,10 @@ function findMarker(name) {
   return null
 }
 
+// One file of an episode that is in several, `S01E02 - cd1`. Written apart, "disc 1" may
+// as well be how the title ends: see parts.js, which looks at the files beside it.
+const PART_RE = /(?:^|(?<=[^\p{L}\p{N}]))[([]?(?:cd|dis[ck])(\d{1,2})[)\]]?$/iu
+
 // Split an episode file's name into what it says about itself.
 //
 // `season` is null when the name does not carry one — an anime numbered
@@ -82,7 +124,7 @@ function findMarker(name) {
 // know.
 function parseEpisodeName(name) {
   const raw = String(name ?? '').trim().replace(VIDEO_EXTENSION_RE, '')
-  const cleaned = unseparate(raw)
+  const cleaned = unseparate(withoutResolution(unseparate(raw)))
 
   const marker = findMarker(cleaned)
   if (!marker) {
@@ -100,7 +142,10 @@ function parseEpisodeName(name) {
   // "x264-GROUP" have the same shape, and only one of them is a group.
   const tail = cleaned.slice(marker.at + marker.length)
   const noisy = stripNoise(tail) !== tail
-  const title = tidy(stripNoise(noisy ? tail.replace(/(?<=\S)-[A-Za-z0-9]{2,15}\s*$/, '') : tail))
+  const said = tidy(stripNoise(noisy ? tail.replace(/(?<=\S)-[A-Za-z0-9]{2,15}\s*$/, '') : tail))
+
+  const part = PART_RE.exec(said)
+  const title = part ? tidy(said.slice(0, part.index)) : said
 
   return {
     show,
@@ -109,6 +154,7 @@ function parseEpisodeName(name) {
     absolute: marker.absolute ?? null,
     date: marker.date ?? null,
     title,
+    ...(part ? { part: num(part[1]) } : {}),
   }
 }
 

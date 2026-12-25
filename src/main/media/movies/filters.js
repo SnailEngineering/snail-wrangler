@@ -75,6 +75,12 @@ const FILTERS = [
     where: anyIssue(['duplicate']),
   },
   {
+    id: 'different_film',
+    label: 'Different film',
+    help: 'The ID in the folder name is not of the film it was matched to, or is of a film that is called something else. Say which it is with Edit.',
+    where: anyIssue(['different_film']),
+  },
+  {
     id: 'no_match',
     label: 'Not identified',
     help: 'Nothing on TMDB matched confidently, so there is no proposal. Use Edit to search by hand.',
@@ -94,5 +100,13 @@ const FILTERS = [
   },
 ]
 
+// Matched to another film than the ID in its name by a version that did not say so. The
+// next scan does.
+const matched = field => `json_extract(item.metadata, '$.${field}')`
+const named = field => `lower(item.name) GLOB '*[^0-9a-z]' || ${matched(field)} || '[^0-9]*'`
+const DIFFERENT_FILM = `item.edited = 0 AND ${matched('idsGiven')} IS NULL AND (
+  (${['tmdb', 'tmdbid'].flatMap(tag => ['', '[-=: ]'].map(by => `lower(item.name) GLOB '*[[{(]${tag}${by}[0-9]*'`)).join(' OR ')}) AND IFNULL(NOT ${named('tmdbId')}, 0)
+  OR lower(item.name) GLOB '*[[{(]*tt[0-9][0-9][0-9][0-9][0-9][0-9]*' AND IFNULL(NOT ${named('imdbId')}, 0))`
+
 // What no bulk action takes: how a title is worded is a judgement about one film.
-module.exports = { FILTERS, NOT_BULK: TITLE_DIFFERS }
+module.exports = { FILTERS, NOT_BULK: `(${TITLE_DIFFERS}) OR (${DIFFERENT_FILM})` }

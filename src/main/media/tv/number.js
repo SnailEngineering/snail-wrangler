@@ -1,6 +1,7 @@
 const path = require('path')
 const { VIDEO_EXTENSION_RE, unseparate } = require('../release-noise')
 const { parseEpisodeName, SEASON_WORD } = require('./episode')
+const { parseShowFolder, isMeant } = require('./show-name')
 
 // What a number standing alone in a file's name says: `03.mkv`, `Show - 03 - Title`.
 //
@@ -170,14 +171,26 @@ function placeNumber(item, show, episodes) {
   return null
 }
 
+// Whether a match is of the episodes that the name states, where it states any. One from
+// a version that read "S01E01 - 24 Hours" as two is not.
+function isAsNamed(item, metadata) {
+  if (!(item.episodes?.length > 0)) return true
+  const matched = metadata.episodes ?? [metadata.episode]
+  return item.season === metadata.season && item.episodes.length === matched.length && item.episodes.every((n, i) => n === matched[i])
+}
+
 // Whether an earlier scan's match is one that would be made now. The show and its seasons
 // are in the cache, so one that was in doubt costs nothing to ask about again.
 function stillHolds(item, metadata) {
+  // Found by a version that did not look at what the folder says of the show.
+  const said = parseShowFolder(item.show)
+  if (said.states && !metadata.showChosen && isMeant(said, metadata) !== true) return false
   // With no title, the season may have been out of reach, or not have been there yet.
   if (!metadata.title) return false
   if (item.episodes?.length > 1 && !metadata.allChecked) return false
+  if (!isAsNamed(item, metadata)) return false
   if (item.episodes?.length > 0 || item.date) return true
   return item.absolute != null && !!metadata.numberChecked && !metadata.unsure
 }
 
-module.exports = { withNumbers, numberIn, fromAbsolute, episodesBefore, placeNumber, stillHolds }
+module.exports = { withNumbers, numberIn, fromAbsolute, episodesBefore, placeNumber, isAsNamed, stillHolds }
