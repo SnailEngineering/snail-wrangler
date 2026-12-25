@@ -417,6 +417,21 @@ The rest:
 - [ ] **TMDB records can be kept too long.** Its terms allow six months. An entry is refreshed after 90 days,
       but only when it is asked for again, and nothing removes one that never is
 
+### Cleaning up (25 Dec 2026)
+
+One at a time, in this order. Nothing here is ever automatic, and an agent can do none of it.
+
+- [ ] **Files an operating system left behind:** `.DS_Store`, `Thumbs.db`, `desktop.ini`, `._*`. A screen per
+      library, for every type, that counts them, lists every one and deletes those and no others once confirmed.
+      They are deleted outright and not kept: nothing in them is the owner's. It looks inside book folders too,
+      which is the one exception to never touching what is in one
+- [ ] **Album art, a report:** which albums have art inside every track, which have only an image file, how
+      large either is, and which have neither. It reads and changes nothing
+- [ ] **Album art, acting on it.** Wait for the report's numbers from a real library. A poor image is removed only
+      where every track has better art inside it, and otherwise replaced from the Cover Art Archive. Scans of
+      booklets and back covers stay. What is removed goes to a folder the owner empties, since a deletion cannot be
+      undone. Nothing is written into an audio file: Picard does that well
+
 Needs the owner, so not for an unattended session: signing and notarization, anything in Phase 10
 that needs another machine, media-server integration, update notices, dependency majors, releases.
 
