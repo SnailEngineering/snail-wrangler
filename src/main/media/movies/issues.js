@@ -1,5 +1,5 @@
 const { parseMovieFolder } = require('./folder-name')
-const { compact } = require('../../match')
+const { sameTitle } = require('../../match')
 
 // What is wrong with a movie folder's current name and place. These drive the
 // filters, the badges and — through `structural` on the diff — whether a
@@ -45,7 +45,7 @@ function computeIssues(item, metadata, diff = null) {
         severity: 'warning',
       })
     }
-    if (parsed.title && metadata.title && compact(parsed.title) !== compact(metadata.title)) {
+    if (parsed.title && metadata.title && !sameTitle(parsed.title, metadata.title)) {
       issues.push({ code: 'wrong_title', label: 'Title differs from TMDB', severity: 'info' })
     }
   }

@@ -9,7 +9,7 @@ const { FILTERS, REMARKS, NOT_BULK } = require('./filters')
 const { stillHolds } = require('./number')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
-const { compact } = require('../../match')
+const { sameTitle } = require('../../match')
 const { editOf } = require('../edit')
 
 // The television media type. An episode is a *file*: the show and season
@@ -146,11 +146,20 @@ const tv = {
   // disagree about punctuation and the odd subtitle, and churning a correct
   // name into a differently-punctuated one fixes nothing.
   propose(item, metadata, root, { matchScore, pattern } = {}) {
-    const build = options => {
+    const build = (options = {}) => {
       const proposal = tmdbTv.buildProposal(item, metadata, root, { matchScore, pattern, ...options })
       const proposedRelativePath = path.relative(root, proposal.proposedPath)
-      return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, tv) }
+      // Dots kept among the spaces of the old name may be read as spaces in the new one,
+      // which the next scan would then want: the title is given as it will be read.
+      const kept = options.keepTitle
+      const read = kept && !options.asRead && parseEpisodeName(path.basename(proposedRelativePath)).title
+      if (read && read !== kept && sameTitle(read, kept)) return build({ keepTitle: read, asRead: true })
+      return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, tv), ...(kept ? { keptTitle: kept } : {}) }
     }
+
+    const own = parseEpisodeName(item.folderName).title
+    // TMDB has no such season, or no title for it yet. The file's own is what there is.
+    if (!metadata.title && own) return build({ keepTitle: own })
 
     const first = build()
     // A title that opens with dots is the one case where the parsed titles can
@@ -158,11 +167,11 @@ const tv = {
     const dotted = first.diff.name && String(metadata.title).startsWith('.')
     if (!first.diff.episodeTitle && !dotted) return first
 
-    const current = parseEpisodeName(item.folderName).title
-    if (!current || compact(current) !== compact(metadata.title)) return first
+    const current = own
+    if (!current || !sameTitle(current, metadata.title)) return first
     // Kept, then, only when that leaves nothing to rename.
     const kept = build({ keepTitle: current })
-    return first.diff.episodeTitle || !kept.diff.name ? { ...kept, keptTitle: current } : first
+    return first.diff.episodeTitle || !kept.diff.name ? kept : first
   },
 
   // The id is made of the other three, so it is of the show it is now said to be.

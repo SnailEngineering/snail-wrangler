@@ -279,6 +279,48 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
       the match, and it is looked at one at a time. Folders renamed that way before this look right, and only
       Move history shows both
 
+### Found by the hunt (24 Dec 2026)
+
+Made-up libraries of all four types, moved, scanned again, undone, and killed on the way. No file was lost or
+changed. All of these were seen twice unless it says otherwise, and "safe" means "Select safe fixes" takes it.
+
+A bulk action does the wrong thing:
+
+- [ ] **A book is filed inside another,** and undo cannot put both back. *Safe.* Layout without ids, a book `One`
+      and a series `One` in one batch: preflight checks the disk and the batch's sources, not its other
+      destinations (`preflight.js`)
+- [ ] **Loose tracks of different albums in one folder become one album.** *Safe.* `Unsorted/` goes to
+      `Various Artists/1999 - Unsorted/`, against each file's own tags (`summarise` in `music/classifier.js`)
+- [ ] **"feat." makes an artist's album a compilation.** *Safe.* Three different track artists are enough
+- [ ] **AC/DC becomes AC.** *Safe.* An ID3v2.3 artist is split at the slash and the first part taken (`tags.js`)
+- [ ] **Albums called "Vol. 1" and "Volume 4" are taken for discs.** *Safe.* The album tag should win
+- [ ] **`S01E01-S01E02`, `S01E03 S01E04`, `S01E07+08` and `1x03-1x04` are filed as their first episode.** *Safe*
+- [ ] **`1280x720` is read as season 1280.** *Safe.* `CROSS_RE` in `tv/episode.js`
+- [ ] **An episode in two files, cd1 and cd2,** loses its part, and the other stays as a duplicate. *Safe*
+- [ ] **Two shows of one name are merged:** `Ghost House (2019)` and `(2021)`, `(UK)` and `(US)`. *Safe.* The
+      layout has no year, and nothing notices two shows going to one folder
+- [ ] **The year or id in a show's folder does not choose the show.** *Safe*
+- [ ] **An id in a film's folder that disagrees with the match is replaced without a word.** *Safe* on a shelf
+- [ ] **A MusicBrainz id in tags is believed over the album and artist tags,** where files have no titles. *Safe*
+- [ ] **A loose film edited by hand** loses the edit once it is filed, and is offered the old name. *Safe*
+- [ ] **A real title loses a word that looks like an edition:** `Extended Stay`, where there is a film "Stay". *Safe*
+
+The rest:
+
+- [ ] **One folder is listed twice** after a scan of one folder whose name is stored decomposed, as a Mac does.
+      Moving that row fails after the files have moved (`inScope` in `scans.js` compares exact strings)
+- [ ] **Artwork, `.cue`, `tvshow.nfo` and `Subs/` stay behind** when an album or a show moves. Decide what goes along
+- [ ] **One loose audio file beside an author's books hides them all,** and nothing says so
+- [ ] **A book folder named like its series blocks the whole series** for good, and is counted as safe
+- [ ] **An item inside a folder that has its right name already** is refused for good, and is counted as safe
+- [ ] **Titles taken for samples or noise:** `Proof`, `The Trailer`, `Preview`; a show "Trailer Park Kids"; `Cam (2018)`
+- [ ] **`CD1` and `CD2` beside an `Artwork` folder are two books,** and so are `Part One` and `Part Two`
+- [ ] **`S01E05 - 24 Hours.mkv` reads as episodes 5 to 24.** Never bulk
+- [ ] Small: a one-disc record kept as two is named `1-01` and then `01`; tracks whose year tags differ go to two
+      folders, *safe*, seen once; a name over 255 bytes is offered again as safe, seen once; a filed loose film
+      that is undone keeps a row until the next scan; a refused move leaves an empty folder; an agent is not told
+      which "fixable" items no bulk action takes
+
 ### Found while building agent access (24 Dec 2026)
 
 - [x] **Tracks of one album were duplicates of each other.** *Verified:* `idField` for music is the release,
@@ -318,28 +360,33 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
       and cannot be found by a scan, only in Move history
 - [x] **What was filed correctly could read as "No fix found"** for having only a remark, and counted as needing
       attention. Each type declares which of its issues are remarks
-- [ ] **A show can be cached without its seasons** for 90 days, when TMDB answers the search and not the request
+- [x] **A show can be cached without its seasons** for 90 days, when TMDB answers the search and not the request
       after it. Return the error and do not cache, as music does. About ten lines in `tmdb-tv.js`
-- [ ] **An episode in a season TMDB does not have loses the title in its own name,** and is safe; so does one
+- [x] **An episode in a season TMDB does not have loses the title in its own name,** and is safe; so does one
       matched during an outage before this, for good. Keep the title, and ask again where it is empty
 - [ ] **A season half filed and scanned again** leaves the rest unidentified: `S02Exx` beside them is no evidence yet
-- [ ] **`S01E05-E44` reads as correct** though there is no episode 44: only the first number is checked
+- [x] **`S01E05-E44` reads as correct** though there is no episode 44: only the first number is checked
 - [ ] **A season folder at the library's root,** `Staffel 2` or `S2`, is read as the show as well
-- [ ] **Titles in other alphabets compare as equal** for films, television and music: `compact()` in `match.js`
+- [x] **Titles in other alphabets compare as equal** for films, television and music: `compact()` in `match.js`
       drops every letter that is not Latin, so a wrong folder passes as correct. Audiobooks have their own
       `key` in `title.js`. Match scores rest on `compact()` too, so it needs a change of its own
-- [ ] **"Approve all matching" takes offers where only the wording of a title differs** for the other three types.
-      Audiobooks leave those out now, as their tab always said
-- [ ] **An ASIN that is found is believed, whatever the folder is called.** *Verified:* a folder with another
+- [x] **"Approve all matching" took offers where only the wording of a title differs.** Films leave those out now,
+      as audiobooks do and as both tabs say. Television and music promise nothing, and a title there is part of
+      a file's name, so they are left as they are
+- [ ] **A series spelt two ways** can re-case its folder on every scan, as an author's could
+- [ ] **A season TMDB did not have** is remembered as missing for 90 days, and numbers counted through a show go by
+      the season lengths it had when it was cached
+- [ ] **One file's album artist names a whole album** where no other file has one
+- [x] **An ASIN that is found is believed, whatever the folder is called.** *Verified:* a folder with another
       book's ASIN is offered that book's author and title at 100%, and is safe. Flag it and hold it from bulk
       where the two titles have next to nothing in common: below 0.2, and neither begins the other, a trial
       held no right book of 20,000 made up and 74% of the wrong ones. Try it on real folder names first
-- [ ] **An album is split where only some of its files are fully tagged,** or where one has a track the release
+- [x] **An album is split where only some of its files are fully tagged,** or where one has a track the release
       does not: those have no year from anywhere, and go to `X/` beside `1973 - X/`, safe at 90%
-- [ ] **Files numbered straight through two discs** are not placed on a record of two
+- [x] **Files numbered straight through two discs** are not placed on a record of two
 - [ ] **An album put off to the next scan** can be approved by hand, or by "Approve all matching", while its files
       disagree about the pressing. "Select safe fixes" passes over it
-- [ ] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
+- [x] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
 - [ ] **Undoing past a rescan leaves a row for a folder that is gone,** where a loose film had been given one
 - [ ] The summary offers no Undo when the only film in a batch was parted from its files. Move history does
 

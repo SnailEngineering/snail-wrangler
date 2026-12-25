@@ -203,9 +203,9 @@ function positionValue(seriesPosition) {
 // place the engine's vocabulary and Audible's meet: the engine knows there is
 // a token called `position`, and this knows a position is a number Audnexus
 // gives for a book's place in its series.
-function layoutValues(metadata, { keepTitle } = {}) {
+function layoutValues(metadata, { keepTitle, keepAuthor } = {}) {
   return {
-    author: metadata.authors?.[0] ?? null,
+    author: keepAuthor ?? metadata.authors?.[0] ?? null,
     series: metadata.seriesName ?? null,
     position: positionValue(metadata.seriesPosition),
     title: keepTitle || shortTitle(metadata),

@@ -8,7 +8,7 @@ const { compactTags } = require('./tags')
 const { FILTERS, REMARKS, NOT_SAFE } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
-const { compact } = require('../../match')
+const { sameTitle } = require('../../match')
 const { editOf } = require('../edit')
 
 // The music media type.
@@ -206,7 +206,7 @@ const music = {
     if (!first.diff.trackTitle && !dotted) return first
 
     const current = parseTrackName(item.folderName).title
-    if (!current || compact(current) !== compact(metadata.title)) return first
+    if (!current || !sameTitle(current, metadata.title)) return first
     // Kept, then, only when that leaves nothing to rename.
     const kept = build({ keepTitle: current })
     return first.diff.trackTitle || !kept.diff.name ? { ...kept, keptTitle: current } : first
@@ -243,7 +243,7 @@ const music = {
     const counted = (disc != null ? record?.discTotal : null) ?? current.discTotal ?? (disc != null ? item.album?.discTotal : null) ?? 1
     const discTotal = given('disc') && disc == null ? 1 : Math.max(disc ?? 1, counted)
 
-    const { discAssumed, titleElsewhere, unnumbered, ...kept } = current
+    const { discAssumed, titleElsewhere, unnumbered, waits, byRelease, countedAs, ...kept } = current
     return music.withOwnId({
       ...kept,
       // Still only assumed, until somebody says.

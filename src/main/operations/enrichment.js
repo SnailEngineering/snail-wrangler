@@ -161,7 +161,7 @@ function createEnrichment(app) {
         item: {
           ...proposal, proposedRelativePath, diff, confidence: editedConfidence(metadata, proposal.confidence),
           changed: diff.changed, structural: diff.structural, cosmetic: false,
-          issues: run.type.computeIssues(item, metadata, diff),
+          issues: run.type.computeIssues({ ...item, edited: true }, metadata, diff),
           lookupError: null, lookupLeft: null, pending: false, edited: true,
         },
       }
@@ -292,6 +292,7 @@ function createEnrichment(app) {
       tracks: items.filter(item => !editFor(item, run, carriedOver))
         .map(item => ({ item, metadata: carriedOver.get(item.relativePath)?.metadata ?? null })),
       copied: run.copied ?? [],
+      pattern: run.pattern,
     }) ?? {}
     run.stats = () => ({
       analysed: done,

@@ -2,10 +2,12 @@ const path = require('path')
 const { getJson, rateLimiter } = require('../../http')
 const { similarity, sharesPrefix, round } = require('../../match')
 const { render } = require('../../templates')
-const { complete: tagsComplete, identifiesAlbum, empty: noTags } = require('./tags')
+const { identifiesAlbum, empty: noTags } = require('./tags')
 const { titleAgrees, placeDisagrees, sameTitle, ownTitle } = require('./title')
 const { rankPressings, yearFor, manyDiscs, standsUnchallenged, hasRoom, named, withoutEdition } = require('./pressing')
 const { albumsOf, albumIn, ownPressing, isOnOwn, wording } = require('./own-pressing')
+const { foldersOf, folderIn, settledByTags, chosen, needsNobody } = require('./album-folder')
+const { placeThrough } = require('./through')
 const { parseTrackName } = require('./track')
 const { discFromAlbum } = require('./folder-name')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
@@ -120,10 +122,15 @@ function scoreRelease(album, albumArtist, candidate) {
 
 // What a scan has to go by from the start: the albums it is to look up, and what each
 // was matched to before.
-const startLookups = ({ tracks, copied }) => ({
+const startLookups = ({ tracks, copied, pattern }) => ({
   albums: albumsOf({
     tracks: tracks.filter(({ item }) => !needsNobody(item) && !releaseIdOf(item)),
     copied: copied.map(row => ({ segments: row.relPath.split(path.sep), name: row.extra?.album?.album, metadata: row.edited ? null : row.metadata })),
+  }),
+  folders: foldersOf({
+    tracks, pattern,
+    copied: copied.filter(row => row.metadata && !row.edited)
+      .map(row => ({ item: { ...row.extra, segments: row.relPath.split(path.sep), folderName: row.name }, metadata: row.metadata })),
   }),
 })
 
@@ -398,7 +405,6 @@ function byTitle(item, title, tracks, release) {
 }
 
 const releaseIdOf = item => item.tags?.releaseId ?? item.album?.releaseId ?? null
-const needsNobody = item => tagsComplete(item.tags) && item.track != null
 
 // Whether what an earlier scan matched this file to is still to be believed. It
 // is not where the disc was taken for granted, nor where the title is another
@@ -409,7 +415,10 @@ const needsNobody = item => tagsComplete(item.tags) && item.track != null
 // so its tracks are all asked about again or none is: one by one, they would end up
 // on two pressings and in two folders. `fits` is whether there was room for them all
 // when it was chosen; a match without it was made by a version that did not choose.
+//
+// What the album's folder is called is asked of the album as well: see album-folder.js.
 function stillHolds(item, metadata, scan = null) {
+  if (metadata.waits || folderIn(scan, item)?.agreed === false) return false
   const album = releaseIdOf(item) || needsNobody(item) ? null : albumIn(scan, item)
   if (metadata.source === 'musicbrainz' && album) {
     if (!isOnOwn(item, metadata, album)) return false
@@ -419,6 +428,8 @@ function stillHolds(item, metadata, scan = null) {
   // Not on the record as it was then, and the album may be on another now.
   if (metadata.source === 'tags' && !needsNobody(item) && !releaseIdOf(item)) {
     if (metadata.fits === undefined) return false
+    // Left where it was by a version that did not count through the discs.
+    if (!metadata.counted && (metadata.discAssumed || item.disc > 1)) return false
     if (album && !ownPressing(item, album) && (album.fresh || album.releases.size > 0)) return false
   }
   if (metadata.source === 'musicbrainz') {
@@ -429,6 +440,7 @@ function stillHolds(item, metadata, scan = null) {
     if (item.track == null && !sameTitle(ownTitle(item), metadata.title)) return false
   }
   if (item.disc != null) return metadata.disc === item.disc
+  if (metadata.countedAs != null) return metadata.countedAs === item.track
   if ((metadata.discTotal ?? 1) <= 1 && (item.album?.discTotal ?? 1) <= 1) return true
   return metadata.source === 'musicbrainz' && sameTitle(ownTitle(item), metadata.title)
 }
@@ -463,6 +475,8 @@ function fromRelease(item, release, placed) {
     source: 'musicbrainz',
     ...(placed.discAssumed ? { discAssumed: true } : {}),
     ...(placed.titleElsewhere ? { titleElsewhere: true } : {}),
+    // Its number over all discs, where the files have that.
+    ...(placed.countedAs ? { countedAs: placed.countedAs } : {}),
   }
 }
 
@@ -474,7 +488,10 @@ function fromTags(item, release = null) {
   const album = item.album ?? {}
   const disc = item.disc ?? tags.disc ?? 1
   const track = item.track ?? tags.track
-  const discTotal = album.discTotal ?? tags.discTotal ?? 1
+  // Not on a release of several discs, and nothing says which it was on. That others are
+  // on disc two by now does not make this one of disc one.
+  const nowhere = item.disc == null && release?.discTotal > 1
+  const discTotal = nowhere ? 1 : album.discTotal ?? tags.discTotal ?? 1
   return {
     trackId: tags.releaseId ? trackIdOf(tags.releaseId, disc, track) : null,
     slug: slugFor(disc, discTotal, track),
@@ -497,6 +514,43 @@ function fromTags(item, release = null) {
   }
 }
 
+// What the folder of a file's album is called, worked out once for all of its files.
+// `left` says why the release could not be asked, `score` how sure the release is
+// where the name comes from it. Null for a file that is by itself.
+async function folderFor(item, cache, asking) {
+  const folder = folderIn(asking.scan, item)
+  if (!folder) return null
+  folder.whole ??= await nameFolder(folder, cache, asking)
+  return folder.whole
+}
+
+async function nameFolder(folder, cache, { scan }) {
+  if (folder.settled) return { said: folder.settled }
+  if (settledByTags(folder)) return { said: folder.tagged }
+
+  const { first } = folder
+  const album = albumIn(scan, first)
+  const found = folder.releaseId || !album
+    ? await releaseById(folder.releaseId, cache, { scan, again: !folder.fresh })
+    : await pressingFor(first, album, cache, { scan })
+  const left = found.error || found.later ? { error: found.error ?? null, later: !!found.later, unasked: !!found.unasked } : null
+  if (left && (!found.release || !folder.fresh)) return { said: folder.had ?? folder.tagged, left }
+  if (!found.release) return { said: folder.tagged }
+
+  const { release } = found
+  const released = found.wording ?? wording({ albumArtist: release.albumArtist ?? first.album?.albumArtist, ...named(first, release), year: yearFor(first, release) })
+  const said = chosen(folder, released)
+  return { said, ...(said === released ? { score: found.score ?? 0 } : {}) }
+}
+
+// A file filed from its tags, in the folder its album has. The name of that is no surer
+// than the release it is from, and nor is the file then.
+function inFolder(metadata, folder, matchScore) {
+  if (!folder?.said || JSON.stringify(folder.said) === JSON.stringify(wording(metadata))) return { metadata, matchScore }
+  const byRelease = folder.score != null
+  return { metadata: { ...metadata, ...folder.said, ...(byRelease ? { byRelease } : {}) }, matchScore: byRelease ? folder.score : matchScore }
+}
+
 // Returns { metadata, error, fromCache, matchScore }.
 //
 // `fromCache` is the caller's word for "this cost no request", which is what a
@@ -505,8 +559,12 @@ function fromTags(item, release = null) {
 async function fetchMetadata(item, cache = null, _options = {}, asking = {}) {
   // Stage one. A track that knows which album it is on, who it is by, which
   // number it is and what it is called needs nothing from a provider.
+  // But for the name of the album's folder, where others of the album do.
   if (needsNobody(item)) {
-    return { metadata: fromTags(item), error: null, fromCache: true, matchScore: 1 }
+    const folder = await folderFor(item, cache, asking)
+    if (folder?.left && asking.again) return { metadata: null, ...folder.left, fromCache: false, matchScore: 0 }
+    const { metadata, matchScore } = inFolder(fromTags(item), folder, 1)
+    return { metadata: folder?.left ? { ...metadata, waits: true } : metadata, error: null, ...folder?.left, fromCache: true, matchScore }
   }
 
   // Stage two, and only for what the tags left unsaid.
@@ -541,18 +599,19 @@ async function fetchMetadata(item, cache = null, _options = {}, asking = {}) {
       : { metadata: null, ...left, fromCache: !!found.fromCache, matchScore: found.score ?? 0 }
   }
 
-  const placed = placeTrack(item, found.release)
+  const folder = await folderFor(item, cache, asking)
+  const placed = placeThrough(item, folderIn(asking.scan, item), found.release) ?? placeTrack(item, found.release)
   if (!placed) {
     // The record was found but this file is not on it — a track numbered past
     // the end of the disc, or a bonus track the pressing does not have.
     // Reported rather than filed under a title it does not have.
     return item.track != null
-      ? { metadata: { ...fromTags(item, found.release), ...(found.picked ? { fits: false } : {}) }, ...left, fromCache: true, matchScore: (found.score ?? 0) * 0.5, ...stale }
+      ? { ...left, fromCache: true, ...stale, ...inFolder({ ...fromTags(item, found.release), ...(found.picked ? { fits: false } : {}), counted: true }, folder, (found.score ?? 0) * 0.5) }
       : { metadata: null, ...left, fromCache: !!found.fromCache, matchScore: found.score ?? 0 }
   }
 
   return {
-    metadata: { ...fromRelease(item, found.release, placed), ...found.wording, ...(found.picked ? { fits: hasRoom(item, found.release) } : {}) },
+    metadata: { ...fromRelease(item, found.release, placed), ...(folder?.said ?? found.wording), ...(found.picked ? { fits: hasRoom(item, found.release) } : {}) },
     ...left,
     fromCache: !!found.fromCache,
     matchScore: found.score ?? 0,
@@ -637,6 +696,7 @@ function layoutValues(metadata, item, { keepTitle } = {}) {
 // Short of what a "safe" fix needs, however good the match: the record may well be
 // right, and the track still be another disc's.
 const ASSUMED_DISC = 0.6
+const ALBUM_UNASKED = 0.6
 // A match called something other than the file is: another song, for all anyone knows.
 const OTHER_TITLE = 0.4
 // Placed by its folders alone, or with no number to place it by.
@@ -650,6 +710,8 @@ function scoreConfidence(item, metadata, matchScore, putBack) {
   // Of another disc than the file now says it is on.
   if (putBack && item.disc != null && metadata.disc !== item.disc) limits.push(ASSUMED_DISC)
   if (metadata.discAssumed) limits.push(ASSUMED_DISC)
+  // Where its album goes could not be asked, and it goes there too.
+  if (metadata.waits || (putBack && needsNobody(item))) limits.push(ALBUM_UNASKED)
   if (metadata.source === 'musicbrainz') {
     const agrees = titleAgrees(item, metadata)
     if (agrees === false || metadata.titleElsewhere) limits.push(OTHER_TITLE)
@@ -661,8 +723,10 @@ function scoreConfidence(item, metadata, matchScore, putBack) {
 function howSure(item, metadata, matchScore) {
   // The tags said all of it and they were written by whatever ripped the disc.
   if (metadata.source === 'tags' && (noTags(item.tags) || numberOf(metadata, item) == null)) return PATH_ALONE
-  if (metadata.source === 'tags' && item.tags?.releaseId) return 1
-  if (metadata.source === 'tags') return 0.9
+  if (metadata.source === 'tags') {
+    const own = item.tags?.releaseId ? 1 : 0.9
+    return metadata.byRelease && matchScore > 0 ? Math.min(own, matchScore) : own
+  }
   if (typeof matchScore === 'number' && matchScore > 0) return Math.max(0, Math.min(1, matchScore))
   return 0.4
 }

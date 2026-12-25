@@ -38,9 +38,21 @@ const DIFFERENT_EDITION = `json_extract(item.metadata, '$.folderAsin') IS NOT NU
   AND instr(upper(item.name), '[' || upper(COALESCE(${MATCHED_ASIN}, '')) || ']') = 0
   AND (${NAMES_ONE}))`
 
+// The folder's own ASIN was found, by a version that did not ask whether the record is of
+// that book: see another-book.js. SQL cannot tell how alike two titles are. It can tell
+// that the first letters of the record's are nowhere in the folder's name, which is so of
+// nearly every wrong one, and of a few right ones, until the next scan. A title that opens
+// with "The", or in other letters, says too little to go by.
+const letters = text => [' ', "'", '’', '-', '.', ',', ':', '_', '!', '&'].reduce((sql, mark) => `replace(${sql}, '${mark.replace("'", "''")}', '')`, `lower(${text})`)
+const OPENING = `substr(${letters("COALESCE(json_extract(item.metadata, '$.title'), '')")}, 1, 4)`
+const TITLE_UNHELD = `json_extract(item.metadata, '$.asinGiven') IS NULL AND json_extract(item.metadata, '$.titleTyped') IS NULL AND json_extract(item.extra, '$.titleHeld') IS NULL
+  AND instr(upper(item.name), '[' || upper(${MATCHED_ASIN}) || ']') > 0
+  AND ${OPENING} GLOB '[a-z0-9][a-z0-9][a-z0-9][a-z0-9]' AND ${OPENING} NOT GLOB 'the*'
+  AND instr(${letters('item.name')}, ${OPENING}) = 0`
+
 // What no bulk action takes. How a title is worded is a judgement about one book, and
 // so is whether a record of another edition is of this one.
-const NOT_BULK = `(${TITLE_DIFFERS}) OR ${DIFFERENT_EDITION}`
+const NOT_BULK = `(${TITLE_DIFFERS}) OR ${DIFFERENT_EDITION} OR (${TITLE_UNHELD})`
 
 const FILTERS = [
   {
@@ -116,6 +128,12 @@ const FILTERS = [
     label: 'Other edition',
     help: "The Audible ID in the folder was not found, so the match came from its title and has another ID. The folder keeps its own. Never bulk-selected.",
     where: anyIssue(['different_edition']),
+  },
+  {
+    id: 'another_book',
+    label: 'Another book',
+    help: 'The Audible ID in the folder is of a book with quite another title. One of the two is wrong. Never bulk-selected.',
+    where: anyIssue(['another_book']),
   },
   {
     id: 'no_match',

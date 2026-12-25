@@ -124,7 +124,10 @@ function parseMovieFolder(name) {
   const year = found?.year ?? null
   // Everything after the year is about the file, not the film. With no year to
   // split on, the whole name has to be sifted instead.
-  let head = found ? rest.slice(0, found.at) : rest
+  //
+  // Its dots are counted by themselves: what follows may be all spaces, and the folder
+  // is named without it. With it, "Silent.River" would be kept and then read apart.
+  let head = unseparate(found ? rest.slice(0, found.at) : rest)
   const tail = found ? rest.slice(found.at + found.length) : ''
 
   let edition = tagged?.[1].trim() || null

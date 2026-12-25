@@ -7,6 +7,7 @@ const { computeIssues } = require('./issues')
 const { ASIN_BODY, extractAsin, sameAsin, keepingAsin } = require('./asin')
 const { FILTERS, NOT_BULK } = require('./filters')
 const { TOKENS, TEMPLATES, DEFAULT_PATTERN } = require('./layout')
+const { authorFolder } = require('./names')
 const { shortTitle, acceptableTitles, cutOf, sameTitle } = require('./title')
 const { diffLocation } = require('../../structure')
 const { parse } = require('../../templates')
@@ -154,7 +155,7 @@ const audiobooks = {
   filters: FILTERS,
 
   // Approvable one at a time, never swept up by a bulk action.
-  neverBulk: ['different_edition'],
+  neverBulk: ['different_edition', 'another_book'],
   notBulk: NOT_BULK,
 
   // The layout presets a library of this type can be pointed at, and the
@@ -187,6 +188,8 @@ const audiobooks = {
   extraFor: item => ({
     ...(item.notInAuthorFolder ? { notInAuthorFolder: true } : {}),
     ...(item.multiDisc ? { multiDisc: true, discCount: item.discCount ?? null } : {}),
+    // Scanned by a version that holds the title against the ASIN. See `NOT_BULK`.
+    titleHeld: true,
   }),
 
   classifyAll: classifier.classifyAll,
@@ -232,7 +235,7 @@ const audiobooks = {
     const metadata = keepingAsin(item, found)
     const given = givenFor(item, pattern)
     const build = title => {
-      const proposal = audnexus.buildProposal(item, metadata, root, { matchScore, pattern, keepTitle: title })
+      const proposal = audnexus.buildProposal(item, metadata, root, { matchScore, pattern, keepTitle: title, keepAuthor: authorFolder(item, metadata.authors?.[0]) })
       const proposedRelativePath = path.relative(root, proposal.proposedPath)
       return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, audiobooks) }
     }
@@ -267,7 +270,7 @@ const audiobooks = {
     const subtitle = record && title === record.title ? record.subtitle ?? its : its
 
     // One typed by hand is used as it was typed, for as long as nobody changes it.
-    const { titleTyped: _, folderAsin: _a, asinGiven: _g, ...kept } = current
+    const { titleTyped: _, folderAsin: _a, asinGiven: _g, authorKept, ...kept } = current
     const typed = given('title') ? !(record && title === record.title) : !!current.titleTyped
 
     // The form has the first author only. The others stay with the book.
@@ -281,6 +284,8 @@ const audiobooks = {
       ...(given('asin') || current.asinGiven ? { asinGiven: true } : {}),
       title,
       ...(typed ? { titleTyped: true } : {}),
+      // Nobody said how the author is spelt, so the folder goes on saying it.
+      ...(!given('author') && (authorKept || !edited.edited) ? { authorKept: true } : {}),
       subtitle,
       authors: author ? [author, ...authors.slice(1).filter(other => other !== author)] : [],
       narrators: narrators ?? [],
@@ -296,7 +301,9 @@ const audiobooks = {
   // folder had it: `keptTitle`, from `propose`.
   rebuild(item, metadata, root, { pattern } = {}) {
     const title = metadata.keptTitle || shortTitle(metadata, givenFor(item, pattern))
-    const proposal = audnexus.buildProposal(item, metadata, root, { pattern, keepTitle: title })
+    const proposal = audnexus.buildProposal(item, metadata, root, {
+      pattern, keepTitle: title, keepAuthor: metadata.authorKept ? authorFolder(item, metadata.authors?.[0]) : null,
+    })
     const proposedRelativePath = path.relative(root, proposal.proposedPath)
     return {
       proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, audiobooks),

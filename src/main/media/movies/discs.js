@@ -1,7 +1,7 @@
 const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
 const { isShelfOfFilms, isNamedForFilm, isCollection } = require('./shelf')
-const { compact } = require('../../match')
+const { compact, key, sameTitle } = require('../../match')
 const { partOf } = require('../../../shared/sidecars.mjs')
 const { DISC_RIP_RE, videoFiles, contentDirs } = require('../video')
 
@@ -31,15 +31,17 @@ const DEEPEST = 4
 // "Part 1" is in the titles of films, so it counts only under a folder with a year.
 function isDiscFolder(name, film) {
   const part = partOf(name)
-  if (!part || compact(part.after)) return false
+  if (!part || key(part.after)) return false
   if (part.word === 'part' && !film.year) return false
-  const before = compact(parseMovieFolder(part.before).title)
-  return !compact(part.before) || (before !== '' && before === compact(film.title))
+  const { title } = parseMovieFolder(part.before)
+  // In other letters than the film's, it may be the same name all the same.
+  if (!compact(part.before) && (!key(part.before) || compact(film.title))) return true
+  return key(title) !== '' && sameTitle(title, film.title)
 }
 
 // "Heat CD1": the folder is named for the film above it, which is what ties a
 // disc to it when nothing else does.
-const carriesName = child => !!compact(partOf(child).before)
+const carriesName = child => !!key(partOf(child).before)
 
 // Discs dated differently from one another belong to different films.
 function datedApart(discNames) {

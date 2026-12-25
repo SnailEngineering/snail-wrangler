@@ -197,7 +197,7 @@ const ownTitle = item => cleaned(item.trackTitle || parseTrackName(item.folderNa
 // A placeholder may still say which one it is, and then it has to be this one.
 function otherNumber(own, metadata) {
   const numberIn = title => (PLACEHOLDER_RE.test(spaced(title)) ? /\d+$/.exec(spaced(title))?.[0] : null)
-  const [mine, theirs] = [numberIn(own), numberIn(metadata.title) ?? metadata.track]
+  const [mine, theirs] = [numberIn(own), numberIn(metadata.title) ?? metadata.countedAs ?? metadata.track]
   return mine != null && theirs != null && Number(mine) !== Number(theirs)
 }
 
@@ -208,7 +208,7 @@ function spellings(item, title, metadata) {
   if (rest.length > 0 && [metadata.artist, metadata.albumArtist].some(who => wordsAgree(first, who))) out.push(rest.join(' - '))
   for (const spelling of [...out]) {
     const m = /^(\d{1,3})[\s._-]+(?=\S)/.exec(spelling)
-    if (m && metadata.track != null && Number(m[1]) === metadata.track) out.push(spelling.slice(m[0].length))
+    if (m && metadata.track != null && Number(m[1]) === (metadata.countedAs ?? metadata.track)) out.push(spelling.slice(m[0].length))
   }
   return out
 }

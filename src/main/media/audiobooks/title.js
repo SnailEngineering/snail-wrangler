@@ -197,4 +197,4 @@ function acceptableTitles(metadata, given) {
   return [shortTitle(metadata, given), String(metadata?.title ?? '').trim()].filter(Boolean)
 }
 
-module.exports = { shortTitle, acceptableTitles, cutOf, sameTitle }
+module.exports = { shortTitle, acceptableTitles, cutOf, sameTitle, key, volumesIn, idle }

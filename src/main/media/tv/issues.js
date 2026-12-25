@@ -1,4 +1,4 @@
-const { compact } = require('../../match')
+const { sameTitle } = require('../../match')
 const { parseEpisodeName } = require('./episode')
 
 // What is wrong with an episode file's name and place.
@@ -32,7 +32,7 @@ function computeIssues(item, metadata, diff = null) {
   if (metadata) {
     // The show folder disagreeing with the provider is the one that moves every
     // episode of the series, so it is worth saying plainly.
-    if (item.show && metadata.showName && compact(item.show) !== compact(metadata.showName)) {
+    if (item.show && metadata.showName && !sameTitle(item.show, metadata.showName)) {
       issues.push({
         code: 'wrong_show',
         label: `Show folder should be "${metadata.showName}"`,

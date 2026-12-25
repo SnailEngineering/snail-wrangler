@@ -77,4 +77,4 @@ function isOnOwn(item, metadata, album) {
   return own?.releaseId === metadata.releaseId && JSON.stringify(wording(own.metadata)) === JSON.stringify(wording(metadata))
 }
 
-module.exports = { albumsOf, albumIn, ownPressing, isOnOwn, wording }
+module.exports = { keyOf, albumsOf, albumIn, ownPressing, isOnOwn, wording }

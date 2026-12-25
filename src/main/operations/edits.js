@@ -107,7 +107,7 @@ function editOperations(app) {
       cosmetic: false,
       // What kept it out of bulk actions and the edit has settled. The rest of what is
       // said of it waits for a scan.
-      settled: (type.neverBulk ?? []).filter(code => !type.computeIssues(item, merged, diff).some(issue => issue.code === code)),
+      settled: (type.neverBulk ?? []).filter(code => !type.computeIssues({ ...item, edited: true }, merged, diff).some(issue => issue.code === code)),
     })
     return updated ? session.toItem(root, updated, type) : null
   }

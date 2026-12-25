@@ -1,4 +1,4 @@
-const { compact } = require('../../match')
+const { sameTitle } = require('../../match')
 
 // What is wrong with a track's name and place. The richer layer above
 // classification: this one has metadata in hand and may report several things
@@ -53,7 +53,7 @@ function computeIssues(item, metadata, diff = null) {
     // The artist folder disagreeing is the one that moves an entire
     // discography, so it is worth saying in its own words.
     const artistFolder = item.segments?.[0]
-    if (artistFolder && metadata.albumArtist && compact(artistFolder) !== compact(metadata.albumArtist)) {
+    if (artistFolder && metadata.albumArtist && !sameTitle(artistFolder, metadata.albumArtist)) {
       issues.push({
         code: 'wrong_artist',
         label: `Artist folder should be "${metadata.albumArtist}"`,

@@ -3,7 +3,8 @@ const { getJson, rateLimiter } = require('../../http')
 const { similarity, sharesPrefix, round } = require('../../match')
 const { render, parse, TemplateError } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
-const { fromAbsolute, placeNumber } = require('./number')
+const { parseEpisodeName } = require('./episode')
+const { fromAbsolute, episodesBefore, placeNumber } = require('./number')
 
 const BASE_URL = 'https://api.themoviedb.org/3'
 const IMAGE_BASE = 'https://image.tmdb.org/t/p/w342'
@@ -54,21 +55,44 @@ function scoreShow(query, candidate) {
   return round(score)
 }
 
+// What could not be fetched, by the cache a scan was given, which is that scan's own:
+// each is asked for once in it, and again in the next.
+const failures = new WeakMap()
+const failedOnce = (cache, key) => cache && failures.get(cache)?.get(key)
+function rememberFailure(cache, key, error) {
+  if (cache) failures.set(cache, (failures.get(cache) ?? new Map()).set(key, error))
+  return error
+}
+
+// A show kept without its seasons, by a version that took a failed request for an
+// answer. One that has none says so.
+const lacksSeasons = show => !show.seasons?.length && !show.seasonless
+
 // The show a folder names, resolved once and cached under that name: a library
-// with two hundred episodes of one series must not ask two hundred times.
-async function findShow(name, apiKey, cache) {
+// with two hundred episodes of one series must not ask two hundred times. One kept
+// without its seasons does for an episode whose own name says where it goes.
+async function findShow(name, apiKey, cache, needsSeasons) {
   if (!name) return { show: null, score: 0, error: null }
 
   const cached = cache?.getBySearch(name, null)
+  const failed = failedOnce(cache, `show:${name}`)
   if (cached?.metadata) {
-    return { show: cached.metadata, score: cached.matchScore ?? 1, error: null, fromCache: true, stale: !!cached.stale }
+    const had = { show: cached.metadata, score: cached.matchScore ?? 1, error: null, fromCache: true, stale: !!cached.stale }
+    if (!needsSeasons || !lacksSeasons(cached.metadata) || !apiKey) return had
+    // It may still do. Where it does not, `unasked` is why.
+    if (failed) return { ...had, unasked: failed }
+    const { show, error } = await fetchShow(cached.metadata.showId, apiKey)
+    if (!show) return { ...had, unasked: rememberFailure(cache, `show:${name}`, error) }
+    cache.setBySearch(name, null, { metadata: show, matchScore: had.score })
+    return { ...had, show, fromCache: false, stale: false }
   }
   if (cached?.notFound) return { show: null, score: cached.matchScore ?? 0, error: null, fromCache: true }
 
   if (!apiKey) return { show: null, score: 0, error: NO_KEY }
+  if (failed) return { show: null, score: 0, error: failed }
   await throttle()
   const res = await getJson(url('/search/tv', apiKey, { query: name, include_adult: 'false' }), { throttle })
-  if (res.error) return { show: null, score: 0, error: res.error }
+  if (res.error) return { show: null, score: 0, error: rememberFailure(cache, `show:${name}`, res.error) }
 
   const candidates = (res.data?.results ?? []).map(normalizeShow)
   const ranked = candidates
@@ -82,19 +106,22 @@ async function findShow(name, apiKey, cache) {
   }
 
   // The search result carries no season list, and absolute numbering cannot be
-  // resolved without one. One more request against an id now known.
-  const { matchScore, ...show } = best
-  const full = await fetchShow(show.showId, apiKey)
-  const resolved = full ?? show
-  cache?.setBySearch(name, null, { metadata: resolved, matchScore })
-  return { show: resolved, score: matchScore, error: null }
+  // resolved without one. One more request against an id now known; without its
+  // answer there is none, and nothing to keep.
+  const { matchScore, showId } = best
+  const { show, error } = await fetchShow(showId, apiKey)
+  if (!show) return { show: null, score: 0, error: rememberFailure(cache, `show:${name}`, error) }
+  cache?.setBySearch(name, null, { metadata: show, matchScore })
+  return { show, score: matchScore, error: null }
 }
 
 async function fetchShow(showId, apiKey) {
-  if (!apiKey || !showId) return null
+  if (!apiKey || !showId) return { show: null, error: apiKey ? 'no show to ask for' : NO_KEY }
   await throttle()
   const res = await getJson(url(`/tv/${encodeURIComponent(showId)}`, apiKey), { throttle })
-  return res.data ? normalizeShow(res.data) : null
+  if (!res.data) return { show: null, error: res.error ?? 'TMDB has no such show', notFound: !!res.notFound }
+  const show = normalizeShow(res.data)
+  return { show: show.seasons.length > 0 ? show : { ...show, seasonless: true }, error: null }
 }
 
 // --- the season -----------------------------------------------------------
@@ -109,34 +136,38 @@ function normalizeEpisodes(data) {
   }))
 }
 
-// The seasons that could not be fetched, by the cache a scan was given, which is that
-// scan's own: each is asked for once in it, and again in the next.
-const failures = new WeakMap()
-
 // One season's episode list, cached under the show and season it belongs to.
 // Every episode of that season is then named without another request. `episodes` is
 // null where there is no such season, and `error` says that nobody could tell.
-async function seasonEpisodes(showId, season, apiKey, cache) {
+//
+// A season that is still running is kept with the episodes it had that day. `lacks` says
+// whether a list is without what is looked for, and one that is over a day old is then
+// asked for again. `unasked` is why that could not be done.
+const A_DAY = 24 * 60 * 60 * 1000
+const has = (episodes, n) => episodes.some(e => e.episode === n)
+
+async function seasonEpisodes(showId, season, apiKey, cache, lacks = () => false) {
   if (showId == null || season == null) return { episodes: null, error: null }
 
   const key = seasonKey(showId, season)
   const cached = cache?.getById(key)
-  if (cached?.metadata) return { episodes: cached.metadata.episodes ?? [], error: null }
+  const failed = failedOnce(cache, key)
+  const had = cached?.metadata && { episodes: cached.metadata.episodes ?? [], error: null }
+  if (had && !(apiKey && lacks(had.episodes) && Date.now() - Date.parse(cached.fetchedAt) > A_DAY)) return had
+  if (had && failed) return { ...had, unasked: failed }
   if (cached?.notFound) return { episodes: null, error: null }
 
   if (!apiKey) return { episodes: null, error: NO_KEY }
-  const failed = cache && failures.get(cache)?.get(key)
   if (failed) return { episodes: null, error: failed }
   await throttle()
   const res = await getJson(url(`/tv/${encodeURIComponent(showId)}/season/${season}`, apiKey), { throttle })
+  if (had && !res.data) return { ...had, unasked: rememberFailure(cache, key, res.error ?? 'TMDB no longer has the season') }
   if (res.notFound) {
     cache?.setById(key, { metadata: null, notFound: true, reason: 'no such season' })
     return { episodes: null, error: null }
   }
   if (!res.data) {
-    const error = res.error ?? 'no answer'
-    if (cache) failures.set(cache, (failures.get(cache) ?? new Map()).set(key, error))
-    return { episodes: null, error }
+    return { episodes: null, error: rememberFailure(cache, key, res.error ?? 'no answer') }
   }
 
   const episodes = normalizeEpisodes(res.data)
@@ -152,8 +183,10 @@ async function fromDate(show, date, apiKey, cache) {
   const seasons = [...(show?.seasons ?? [])].filter(s => s.season > 0).reverse()
   let failed = null
   for (const s of seasons) {
-    const { episodes, error } = await seasonEpisodes(show.showId, s.season, apiKey, cache)
-    failed ??= error
+    // One that went out after the last that is known.
+    const { episodes, error, unasked } = await seasonEpisodes(show.showId, s.season, apiKey, cache,
+      s === seasons[0] ? known => !known.some(e => e.airDate >= date) : undefined)
+    failed ??= error ?? unasked
     const found = (episodes ?? []).find(e => e.airDate === date)
     if (found) return { season: s.season, episode: found.episode }
   }
@@ -170,9 +203,11 @@ async function placeEpisode(item, show, apiKey, cache) {
   }
   if (item.absolute != null) {
     if (item.season == null) return placeNumber(item, show, null)
-    const { episodes, error } = await seasonEpisodes(show.showId, item.season, apiKey, cache)
+    const before = episodesBefore(show, item.season)
+    const { episodes, error, unasked } = await seasonEpisodes(show.showId, item.season, apiKey, cache,
+      known => !has(known, item.absolute) && !(before != null && has(known, item.absolute - before)))
     if (error) return { error }
-    return placeNumber(item, show, episodes)
+    return placeNumber(item, show, episodes) ?? (unasked ? { error: unasked } : null)
   }
   if (item.date) return fromDate(show, item.date, apiKey, cache)
   return null
@@ -213,6 +248,8 @@ function normalize(show, placed, episode, item) {
     source: 'tmdb-tv',
     // Placed by a number alone, with its folder looked at. See `stillHolds`.
     ...(item.absolute != null ? { numberChecked: true } : {}),
+    // Every episode it holds is in the season, and not the first alone.
+    ...(episodes.length > 1 ? { allChecked: true } : {}),
     ...(placed.unsure ? { unsure: true } : {}),
   }
 }
@@ -224,23 +261,28 @@ async function fetchMetadata(item, cache = null, { tmdbApiKey } = {}) {
   const name = item.show || item.showFromName
   if (!name) return { metadata: null, error: null, fromCache: false, matchScore: 0 }
 
-  const { show, score, error, fromCache, stale: showStale } = await findShow(name, tmdbApiKey, cache)
+  const { show, score, error, fromCache, stale: showStale, unasked } = await findShow(name, tmdbApiKey, cache, !(item.season != null && item.episodes?.length > 0))
   if (error) return { metadata: null, error, fromCache: false, matchScore: 0 }
   if (!show) return { metadata: null, error: null, fromCache: !!fromCache, matchScore: score }
 
   const placed = await placeEpisode(item, show, tmdbApiKey, cache)
+  if (!placed && unasked) return { metadata: null, error: unasked, fromCache: false, matchScore: 0 }
   if (!placed) return { metadata: null, error: null, fromCache: !!fromCache, matchScore: score }
 
   if (placed.error) return { metadata: null, error: placed.error, fromCache: false, matchScore: 0 }
 
-  const { episodes, error: failed } = await seasonEpisodes(show.showId, placed.season, tmdbApiKey, cache)
+  const wanted = [placed.episode, ...(item.episodes ?? [])]
+  const { episodes, error: failed, unasked: later } = await seasonEpisodes(show.showId, placed.season, tmdbApiKey, cache,
+    known => !wanted.every(n => has(known, n)))
   if (failed) return { metadata: null, error: failed, fromCache: false, matchScore: 0 }
   const episode = (episodes ?? []).find(e => e.episode === placed.episode)
 
   // The season resolved but this episode is not in it — a file numbered past
   // the end of its season. Reported rather than filed under a title it does
   // not have.
-  if (episodes && !episode) {
+  // Nor may any other number that it has be past the end.
+  if (episodes && !wanted.every(n => has(episodes, n))) {
+    if (later) return { metadata: null, error: later, fromCache: false, matchScore: 0 }
     return { metadata: null, error: null, fromCache: !!fromCache, matchScore: score }
   }
 
@@ -270,7 +312,7 @@ async function fetchMetadata(item, cache = null, { tmdbApiKey } = {}) {
 async function refresh(target, cache, { tmdbApiKey } = {}) {
   if (!tmdbApiKey || !target) return false
   if (target.kind === 'show') {
-    const show = await fetchShow(target.showId, tmdbApiKey)
+    const { show } = await fetchShow(target.showId, tmdbApiKey)
     if (!show) return false
     const previous = cache?.getBySearch(target.name, null)
     cache?.setBySearch(target.name, null, { metadata: show, matchScore: previous?.matchScore ?? 1 })
@@ -301,8 +343,8 @@ async function searchTitleMulti(title, _narrow, { tmdbApiKey } = {}) {
 }
 
 async function fetchOneById(id, { tmdbApiKey } = {}) {
-  const show = await fetchShow(id, tmdbApiKey)
-  return show ? { metadata: { ...show, title: show.showName }, error: null } : { metadata: null, error: null }
+  const { show, error, notFound } = await fetchShow(id, tmdbApiKey)
+  return show ? { metadata: { ...show, title: show.showName }, error: null } : { metadata: null, error: notFound ? null : error }
 }
 
 // --- the proposal ---------------------------------------------------------
@@ -322,8 +364,18 @@ function layoutValues(metadata, { keepTitle } = {}) {
 // What a placement in doubt is worth at most: shown, and never a safe fix.
 const UNSURE = 0.6
 
+// Whether the title is the file's own for want of another, and may be what a release left
+// in the name: "S01E05-GRP", "S01E05 GERMAN DL". One set apart by " - " was put there.
+function leftover(item, metadata) {
+  const own = metadata.title ? '' : parseEpisodeName(item.folderName).title
+  if (!own) return false
+  const words = own.split(/\s+/).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s._]+')
+  return !new RegExp(`[\\s._][-–—][\\s._]+${words}`, 'u').test(item.folderName)
+}
+
 function scoreConfidence(item, metadata, matchScore) {
   if (metadata.unsure) return Math.min(UNSURE, matchScore > 0 ? matchScore * 0.9 : 0.4)
+  if (leftover(item, metadata)) return Math.min(UNSURE, scoreConfidence({ ...item, folderName: '' }, metadata, matchScore))
   // The season and episode came out of the file's own name and the show
   // matched: that is as certain as television gets.
   const stated = item.season != null && item.episodes?.length > 0

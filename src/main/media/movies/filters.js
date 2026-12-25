@@ -4,6 +4,9 @@
 
 const { diffFlag, anyIssue, needsAttention, NOT_IDENTIFIED } = require('../../filters')
 
+// In the right place and with the right year, and only its title is worded otherwise.
+const TITLE_DIFFERS = `item.cosmetic = 1 AND ${diffFlag('title')} = 1`
+
 const FILTERS = [
   {
     id: 'issues',
@@ -81,7 +84,7 @@ const FILTERS = [
     id: 'title_differs',
     label: 'Title differs',
     help: "Correctly filed, but the folder title differs from TMDB's. Never bulk-selected.",
-    where: `item.cosmetic = 1 AND ${diffFlag('title')} = 1`,
+    where: TITLE_DIFFERS,
   },
   {
     id: 'pending',
@@ -91,4 +94,5 @@ const FILTERS = [
   },
 ]
 
-module.exports = { FILTERS }
+// What no bulk action takes: how a title is worded is a judgement about one film.
+module.exports = { FILTERS, NOT_BULK: TITLE_DIFFERS }

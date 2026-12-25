@@ -5,10 +5,10 @@ const detect = require('./detect')
 const classifier = require('./classifier')
 const { names, parseMovieFolder } = require('./folder-name')
 const { computeIssues } = require('./issues')
-const { FILTERS } = require('./filters')
+const { FILTERS, NOT_BULK } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
-const { compact } = require('../../match')
+const { sameTitle } = require('../../match')
 const { editOf } = require('../edit')
 
 // The movie media type. Everything TMDB-shaped lives in this directory; the
@@ -106,6 +106,8 @@ const movies = {
     renamesFiles: true,
   },
 
+  notBulk: NOT_BULK,
+
   filters: FILTERS,
   templates: TEMPLATES,
   tokens: TOKENS,
@@ -168,7 +170,7 @@ const movies = {
 
     const current = parseMovieFolder(item.folderName).title
     const accepted = [metadata.title, metadata.originalTitle]
-      .filter(Boolean).some(t => compact(t) === compact(current))
+      .filter(Boolean).some(t => sameTitle(t, current))
     return accepted ? { ...build({ keepTitle: current }), keptTitle: current } : first
   },
 

@@ -170,11 +170,14 @@ function placeNumber(item, show, episodes) {
   return null
 }
 
-// Whether an earlier scan's match is one that would be made now. The show is in the
-// cache, so one that was in doubt costs nothing to ask about again.
+// Whether an earlier scan's match is one that would be made now. The show and its seasons
+// are in the cache, so one that was in doubt costs nothing to ask about again.
 function stillHolds(item, metadata) {
+  // With no title, the season may have been out of reach, or not have been there yet.
+  if (!metadata.title) return false
+  if (item.episodes?.length > 1 && !metadata.allChecked) return false
   if (item.episodes?.length > 0 || item.date) return true
   return item.absolute != null && !!metadata.numberChecked && !metadata.unsure
 }
 
-module.exports = { withNumbers, numberIn, fromAbsolute, placeNumber, stillHolds }
+module.exports = { withNumbers, numberIn, fromAbsolute, episodesBefore, placeNumber, stillHolds }
