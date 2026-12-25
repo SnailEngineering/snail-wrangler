@@ -19,6 +19,51 @@ function tidied(message) {
   return message.result?.isError ? { ...message, result: { ...message.result, content: tidy(message.result.content) } } : message
 }
 
+// How many calls of one connection are worked on at once, and how many more may wait.
+// Most of a call is done in one go, and nothing else in the app gets a turn meanwhile.
+const CALLS_AT_ONCE = 4
+const MAX_WAITING = 100
+
+// Each call is begun in a turn of its own, so that a window, and other agents, have
+// theirs in between.
+function createTurns() {
+  let running = 0
+  const waiting = []
+  let closed = false
+
+  function next() {
+    if (running >= CALLS_AT_ONCE || waiting.length === 0) return
+    running++
+    const { run, resolve, reject } = waiting.shift()
+    setImmediate(async () => {
+      try {
+        if (!closed) resolve(await run())
+      } catch (err) {
+        reject(err)
+      } finally {
+        running--
+        next()
+      }
+    })
+  }
+
+  return {
+    take(run) {
+      if (waiting.length >= MAX_WAITING) {
+        return { content: [{ type: 'text', text: 'There are too many calls waiting already. Wait for their answers before making more.' }], isError: true }
+      }
+      return new Promise((resolve, reject) => {
+        waiting.push({ run, resolve, reject })
+        next()
+      })
+    },
+    // Nobody is left to answer, so what has not been begun never is.
+    close() {
+      closed = true
+    },
+  }
+}
+
 // Speaks MCP over a pair of streams, to clients of either kind: those that open
 // with `initialize`, and those since 2026-07-28 that do not.
 //
@@ -28,10 +73,12 @@ function serve({ info, instructions, tools, input, output, onClose = () => {} })
   const { McpServer, fromJsonSchema } = require('@modelcontextprotocol/server')
   const { serveStdio, StdioServerTransport } = require('@modelcontextprotocol/server/stdio')
 
+  const turns = createTurns()
+
   function connection() {
     const server = new McpServer(info, { instructions, capabilities: { tools: { listChanged: false } } })
     for (const { name, title, description, inputSchema, annotations, call } of tools) {
-      server.registerTool(name, { title, description, inputSchema: fromJsonSchema(inputSchema), annotations }, args => call(args))
+      server.registerTool(name, { title, description, inputSchema: fromJsonSchema(inputSchema), annotations }, args => turns.take(() => call(args)))
     }
     return server
   }
@@ -44,6 +91,7 @@ function serve({ info, instructions, tools, input, output, onClose = () => {} })
     }
 
     async close() {
+      turns.close()
       await super.close()
       if (closed) return
       closed = true

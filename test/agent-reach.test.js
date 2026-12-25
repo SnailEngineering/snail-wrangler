@@ -103,6 +103,39 @@ test('reach: the tools go through the operations and nothing else', () => {
   }
 })
 
+// What is between an agent and those tools, and may do one thing that they may not:
+// open the door. Each by all that it loads.
+const DOOR = {
+  'agent/endpoint.js': ['../main/atomic', 'crypto', 'fs', 'net', 'os', 'path'],
+  'agent/launcher.js': ['fs', 'net'],
+  'agent/listener.js': ['./endpoint', 'crypto', 'fs', 'net', 'path'],
+}
+const SERVER = [
+  'agent/genuine.js', 'agent/limits.js', 'agent/progress.js', 'agent/protocol.js', 'agent/refs.js', 'agent/server.js', 'agent/shape.js',
+  'agent/tools/common.js', 'agent/tools/look.js', 'agent/tools/work.js',
+]
+
+test('reach: every file there is for agents is the server\'s, the door\'s or the sandbox\'s', () => {
+  const all = fs.readdirSync(path.join(SRC, 'agent'), { recursive: true, withFileTypes: true }).filter(e => !e.isDirectory())
+    .map(e => path.relative(SRC, path.join(e.parentPath, e.name)).split(path.sep).join('/'))
+  assert.deepEqual(all.sort(), [...SERVER, ...Object.keys(DOOR), ...SANDBOX].sort(), 'a file is new, gone, or in two lists')
+  assert.deepEqual(reach(path.join(SRC, 'agent/server.js')).filter(name => name.startsWith('agent/')).sort(), SERVER)
+})
+
+test('reach: the door opens a socket and its own files, and knows of nothing else', () => {
+  const forbidden = new RegExp(`\\b(${[...MAY, ...Object.values(MAY_NOT).flat()].join('|')})\\b`)
+  for (const [file, may] of Object.entries(DOOR)) {
+    const source = code(file)
+    assert.deepEqual([...new Set(loads(source))].sort(), may, file)
+    // It asks the process who it is, and the launcher talks through it. Nothing it can
+    // load another module with.
+    assert.doesNotMatch(source.replace(/\bprocess\.(?:pid|platform|getuid|kill|argv|exit|stdin|stdout|stderr|versions)\b/g, ''), BEYOND, file)
+    assert.doesNotMatch(source, forbidden, file)
+  }
+  assert.deepEqual(reach(path.join(SRC, 'agent/listener.js')).sort(), ['agent/endpoint.js', 'agent/listener.js', 'main/atomic.js'])
+  assert.deepEqual(loads(code('main/atomic.js')).sort(), ['fs', 'path'])
+})
+
 test('reach: what the tools share with the app does nothing but work things out', () => {
   const shared = [...fs.readdirSync(path.join(SRC, 'shared')).map(name => `shared/${name}`), 'main/paths.js']
   for (const file of shared) {
