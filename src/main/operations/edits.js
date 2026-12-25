@@ -6,7 +6,7 @@ const { noted, editedConfidence } = require('../media/edit')
 
 // The edit drawer: searching a provider, and proposing an item again.
 function editOperations(app) {
-  const { db, typeFor, libraryOfScan } = app
+  const { db, typeFor, libraryOfScan, libraryOfNewest, flushLibrary } = app
 
   // --- lookups and edits ---------------------------------------------------
 
@@ -72,11 +72,13 @@ function editOperations(app) {
     return { root, type, item, merged, rebuilt, diff, proposedRelativePath }
   }
 
-  // Preview only — deliberately does not write. The drawer used to reach for
+  // Preview only — deliberately writes nothing of the edit. The drawer used to reach for
   // the write-through handler on every debounce tick, so simply opening it and
   // typing mutated the saved proposal, and Cancel left those edits behind while
   // the list still showed the old one.
   function previewProposal({ scanId, itemPath, overrides }) {
+    // Not of the item as it was before it was looked up.
+    flushLibrary(libraryOfScan(scanId))
     const result = computeOverride(scanId, itemPath, overrides)
     if (!result) return null
     return {
@@ -89,6 +91,7 @@ function editOperations(app) {
   }
 
   function rebuildProposal({ scanId, itemPath, overrides }) {
+    libraryOfNewest(scanId)
     const result = computeOverride(scanId, itemPath, overrides)
     if (!result) return null
     const { root, type, item, merged, rebuilt, diff, proposedRelativePath } = result

@@ -14,7 +14,21 @@ const { moveOperations } = require('./moves')
 // What the operations share. Each takes from it by name what it needs.
 function createShared({ db, work, host, events }) {
   const context = createContext({ db, work, host, events })
-  return { ...context, ...createRoots(context), ...createEnrichment(context) }
+  const enrichment = createEnrichment(context)
+  // What the lookups have found is on show before it is written. Written after an item
+  // was decided about, or had moved, it would undo that or miss it, so it goes first.
+  // Also of a run that a new scan has just stopped, whose last lookup was on its way.
+  function flushLibrary({ id }) {
+    for (const run of context.unfinished) if (run.libraryId === id) enrichment.flush(run)
+  }
+  return {
+    ...context, ...createRoots(context), ...enrichment, flushLibrary,
+    libraryOfNewest(...asked) {
+      const library = context.libraryOfNewest(...asked)
+      flushLibrary(library)
+      return library
+    },
+  }
 }
 
 // One flat object of functions, called what the preload calls them. Four have no

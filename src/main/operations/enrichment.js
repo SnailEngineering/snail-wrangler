@@ -340,19 +340,16 @@ function createEnrichment(app) {
         for (const t of targets) if (t != null) staleTargets.set(JSON.stringify(t), t)
       }
 
-      const record = session.toRecord(enriched, { matchScore, type })
-      // Approved last scan for a different proposal than this one: the user
-      // never saw where this would go, so it is not approved any more.
-      if (run.approvedBefore?.has(record.relPath) && run.approvedBefore.get(record.relPath) !== record.proposedRelPath) {
-        record.approved = false
-      }
-      run.pending.push(record)
+      // Edited by hand while this was being looked up: that stands, and is what is shown.
+      const row = itemsRepo.getByRelPath(db, scanId, enriched.relativePath)
+      const settled = !!row && !row.pending
+      if (!settled) run.pending.push(session.toRecord(enriched, { matchScore, type }))
       done++
       if (run.pending.length >= WRITE_BATCH) flush(run)
 
       // Whether it is approved or ignored is the user's, and either may have
       // changed since the walk read it.
-      const { approved: _a, ignored: _i, ...shown } = enriched
+      const { approved: _a, ignored: _i, ...shown } = settled ? session.toItem(run.libraryPath, row, type) : enriched
       events.emit('metadata:item', { libraryId, scanId, item: shown, done, total: items.length })
     }
 

@@ -103,6 +103,17 @@ function createContext({ db, work, host, events }) {
     return library
   }
 
+  // The library of a scan that something is to be changed in. Only its newest can be:
+  // an agent may have scanned it again while somebody was looking at the last one, and
+  // what is decided there would be lost, or would be about what is no longer so.
+  function libraryOfNewest(scanId, outcome = 'Nothing was changed') {
+    const library = libraryOfScan(scanId)
+    if (scansRepo.latest(db, library.id).id !== scanId) {
+      throw new Error(`${outcome}. "${library.name}" has been scanned again since this list was made. Look over the new list, then try again.`)
+    }
+    return library
+  }
+
   const toRelative = (root, paths) =>
     (paths ?? []).map(p => session.relativeWithin(root, p)).filter(Boolean)
 
@@ -113,7 +124,7 @@ function createContext({ db, work, host, events }) {
   return {
     db, work, host, events, enrichments, unfinished, walks, isWalking,
     assertNotWalking, interrupted, checkInterrupted, isQuiet, discardRuns, typeFor, cacheFor,
-    libraryOfScan, toRelative, toRenderer,
+    libraryOfScan, libraryOfNewest, toRelative, toRenderer,
   }
 }
 

@@ -107,6 +107,8 @@ function createWindow(background) {
 // The one database connection. The renderer never sees it; everything reaches
 // it over IPC.
 let db = null
+// What lets agents in, if the owner has turned that on.
+let agentAccess = null
 
 // One instance at a time. Two would share one database and could run two
 // executes over the same library at once, each preflighting against a disk
@@ -188,8 +190,10 @@ async function start() {
   // window asks for the current one rather than keeping the first.
   win = createWindow(background())
   const currentWindow = () => (win && !win.isDestroyed() ? win : null)
-  const { checkAllInterrupted } = registerHandlers(currentWindow, db, { work })
-  checkAllInterrupted().catch(err => console.error('[startup] unfinished moves could not be checked:', err))
+  const handlers = registerHandlers(currentWindow, db, { work, agents: { dir: userDataDir, packaged: app.isPackaged } })
+  agentAccess = handlers.agentAccess
+  agentAccess.resume()
+  handlers.checkAllInterrupted().catch(err => console.error('[startup] unfinished moves could not be checked:', err))
 
   // On `system`, the OS switching theme under a running app has to move the
   // window's background with it — the renderer follows via matchMedia.
@@ -208,6 +212,8 @@ async function start() {
 // Not in `before-quit`: that one can be refused, and the work it was refused
 // for still has the database to write to.
 app.on('will-quit', () => {
+  // First: an agent's call may still be under way, and would come to a closed database.
+  try { agentAccess?.stop() } catch (err) { console.error('[agent]', err.message) }
   try { db?.close() } catch { /* nothing more we can do while exiting */ }
   db = null
 })

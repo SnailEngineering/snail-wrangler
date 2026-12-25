@@ -11,7 +11,7 @@ const scansRepo = require('../db/repo/scans')
 
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
 function itemOperations(app) {
-  const { db, work, host, libraryOfScan, toRelative, holdBefore } = app
+  const { db, work, host, libraryOfScan, libraryOfNewest, toRelative, holdBefore } = app
 
   // Which tabs the review screen offers, and which metadata its search box
   // looks through, are both the media type's answer.
@@ -78,18 +78,20 @@ function itemOperations(app) {
         exclude: toRelative(root, options?.exclude),
       }),
       approved: itemsRepo.approvedCount(db, scanId),
+      // Approved in an earlier scan, and still to be looked up in this one.
+      waiting: itemsRepo.waitingApproved(db, scanId).length,
     }
   }
 
   function approveItem(scanId, itemPath, approved) {
-    const relPath = session.relativeWithin(libraryOfScan(scanId).rootPath, itemPath)
+    const relPath = session.relativeWithin(libraryOfNewest(scanId).rootPath, itemPath)
     if (!relPath) return false
     itemsRepo.setApprovedOne(db, scanId, relPath, approved)
     return true
   }
 
   function approveMatching(scanId, options) {
-    const library = libraryOfScan(scanId)
+    const library = libraryOfNewest(scanId)
     holdBefore(library.id, scanId)
     return itemsRepo.approveMatching(db, scanId, {
       ...options,
@@ -102,17 +104,19 @@ function itemOperations(app) {
     })
   }
 
+  // What is approved and can be moved. One that is still to be looked up has nowhere to
+  // go yet, and keeps its approval.
   function getApproved(scanId) {
     const library = libraryOfScan(scanId)
     holdBefore(library.id, scanId)
     const type = mediaTypes.get(library.mediaType)
-    return itemsRepo.listApprovedItems(db, scanId).map(item => session.toItem(library.rootPath, item, type))
+    return itemsRepo.listApprovedItems(db, scanId).filter(item => !item.pending).map(item => session.toItem(library.rootPath, item, type))
   }
 
   // Set an item aside, or take it back. Refused while files are being moved: the
   // batch was checked with it in it, or without.
   function ignoreItem(scanId, itemPath, ignored) {
-    const library = libraryOfScan(scanId)
+    const library = libraryOfNewest(scanId)
     work.assertIdle(library)
     const relPath = session.relativeWithin(library.rootPath, itemPath)
     if (!relPath || !itemsRepo.setIgnored(db, scanId, relPath, !!ignored)) return false
@@ -166,6 +170,7 @@ function itemOperations(app) {
   // Keep this copy. The others are stood down, so whatever approval they had
   // goes: it would send them to the same place.
   function keepCopy(scanId, key, itemPath) {
+    libraryOfNewest(scanId)
     const group = getDuplicates(scanId).find(g => g.key === key)
     const kept = group?.items.find(i => i.path === itemPath && !i.ignored)
     if (!kept) return false

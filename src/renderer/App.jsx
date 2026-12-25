@@ -39,7 +39,10 @@ export default function App() {
   const [executeProgress, setExecuteProgress] = useState(null)
   const [results, setResults] = useState([])
   const [lastBatchId, setLastBatchId] = useState(null)
+  // What is about to be moved, `{ scanId, items, waiting }`, as it is on show.
   const [confirming, setConfirming] = useState(null)
+  // Said on the review screen once its scan has been replaced under it.
+  const [renewed, setRenewed] = useState(null)
   const [remainingIssues, setRemainingIssues] = useState(0)
 
   const active = cards.find(card => card.id === activeId) ?? null
@@ -50,8 +53,14 @@ export default function App() {
   // What is on screen now, for work that finishes long after the render it was
   // started from. A scan opens its library only for somebody still watching it.
   const here = useRef({})
-  here.current = { view, activeId }
+  here.current = { view, activeId, confirming }
   const watching = libraryId => here.current.view === 'scanning' && here.current.activeId === libraryId
+  // The scan that is open, from the moment it is and not from the next render.
+  const opened = useRef(null)
+  function showScan(current) {
+    opened.current = current
+    setScan(current)
+  }
   // Which request to scan a library is the newest one made of it.
   const [scanRequests] = useState(latestCalls)
 
@@ -69,12 +78,29 @@ export default function App() {
   // had before, or none. Whoever has gone on to something else is left there.
   async function leaveWalk(libraryId) {
     refreshCards().catch(() => {})
-    if (!watching(libraryId)) return
+    if (!watching(libraryId)) return renewScan(libraryId)
     const current = await window.electron.getScan(libraryId).catch(() => null)
     if (!watching(libraryId)) return
     if (current) openScan(current)
     else setView('home')
   }
+
+  // An agent can scan a library whose review screen is open. That goes on to the new
+  // scan, since nothing can be decided in the old one any more, and whatever was about
+  // to be moved is not what anybody has looked over.
+  async function renewScan(libraryId) {
+    const isOpen = () => opened.current?.libraryId === libraryId
+    if (!isOpen()) return
+    const current = await window.electron.getScan(libraryId).catch(() => null)
+    if (!current || !isOpen() || opened.current.scanId === current.scanId) return
+    showScan(current)
+    setRenewed({ stoppedMove: !!here.current.confirming })
+    setConfirming(null)
+  }
+
+  // Another walk, and what was said of the last one is no longer the news.
+  const walkingAgain = isWalking(progress, activeId)
+  useEffect(() => { if (walkingAgain) setRenewed(null) }, [walkingAgain])
 
   useEffect(() => {
     async function boot() {
@@ -106,7 +132,8 @@ export default function App() {
   }, [refreshCards])
 
   function openScan(current) {
-    setScan(current)
+    showScan(current)
+    setRenewed(null)
     setView('library')
   }
 
@@ -223,39 +250,44 @@ export default function App() {
     await window.electron.removeLibrary(activeId)
     setProgress(p => forgotten(p, activeId))
     setActiveId(null)
-    setScan(null)
+    showScan(null)
     await goHome()
   }
 
   async function handleDiscardScan() {
     if (!activeId) return
     await clearScan(activeId)
-    setScan(null)
+    showScan(null)
     await refreshCards()
   }
 
   // Ask before touching the filesystem. `handleExecute` only runs once the
   // user has seen the full list of moves and confirmed it.
   async function requestExecute() {
-    const toMove = await window.electron.getApproved(scan.scanId)
-    if (toMove.length === 0) return
-    setConfirming(toMove)
+    const { scanId } = scan
+    const [items, { waiting }] = await Promise.all([
+      window.electron.getApproved(scanId), window.electron.getActionCounts(scanId, { filter: 'all' }),
+    ])
+    if (items.length === 0 || opened.current?.scanId !== scanId) return
+    setConfirming({ scanId, items, waiting })
   }
 
   async function handleExecute() {
-    const toMove = confirming ?? []
+    const { scanId, items } = confirming
     setConfirming(null)
     setExecuteProgress(null)
     dismiss(activeId)
     setView('executing')
     try {
-      const res = await window.electron.executeProposals(scan.scanId, toMove)
+      const res = await window.electron.executeProposals(scanId, items)
       setResults(res.results)
       setLastBatchId(res.batchId ?? null)
-      setRemainingIssues((await window.electron.getCounts(scan.scanId)).issues ?? 0)
+      setRemainingIssues((await window.electron.getCounts(scanId)).issues ?? 0)
       setView('summary')
     } catch (err) {
       fail(activeId, err.message)
+      // It may have been refused for that, before this window had heard.
+      await renewScan(activeId)
       setView('library')
     }
   }
@@ -314,7 +346,11 @@ export default function App() {
           total={scan.total}
           skipped={scan.skipped}
           scanInfo={scanInfo}
-          scanning={isWalking(progress, activeId)}
+          walk={walkStatus(progress, activeId)}
+          onStopWalk={cancelScan}
+          renewed={renewed}
+          onDismissRenewed={() => setRenewed(null)}
+          onRefused={() => renewScan(activeId)}
           enrichProgress={enrichProgress}
           onExecute={requestExecute}
           onRescan={mode => {
@@ -356,10 +392,12 @@ export default function App() {
           onAdded={handleAdded}
         />
       )}
-      {confirming && (
+      {confirming && confirming.scanId === scan?.scanId && (
         <ConfirmMoves
-          items={confirming}
+          items={confirming.items}
+          waiting={confirming.waiting}
           type={activeType}
+          scanning={isWalking(progress, activeId)}
           onCancel={() => setConfirming(null)}
           onConfirm={handleExecute}
         />

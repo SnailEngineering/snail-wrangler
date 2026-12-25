@@ -243,6 +243,17 @@ test('items: enrichment updates in place and replaces the issue list', () => {
   db.close()
 })
 
+test('items: what was looked up is not written over a hand edit', () => {
+  const db = fresh()
+  const { library, scanId } = seed(db)
+  items.insertMany(db, { libraryId: library.id, scanId, items: [item('A/B')] })
+  items.applyEdit(db, scanId, 'A/B', { metadata: { title: 'By hand' }, confidence: 1, proposedRelPath: 'A/By hand', diff: { changed: true } })
+  assert.equal(items.enrichMany(db, scanId, [{ relPath: 'A/B', metadata: { title: 'Looked up' }, pending: false, issues: [] }]), 0)
+  const row = items.getByRelPath(db, scanId, 'A/B')
+  assert.deepEqual([row.metadata.title, row.edited, row.proposedRelPath], ['By hand', true, 'A/By hand'])
+  db.close()
+})
+
 test('items: enrichment for one scan does not touch another scan of the same folder', () => {
   const db = fresh()
   const { library } = seed(db)

@@ -351,6 +351,15 @@ The rest:
       into the track title and blanked its number; any edit dropped a film's edition known only from its folder,
       and an episode pair's second half; and an unidentified item's fields all started as the file's name.
       The drawer sends only what changed now, and typing makes nothing safe that was not
+- [x] **A decision could be lost during lookups.** *Reproduced:* an edit or approval on a card just shown as looked
+      up was overwritten by the batch still to be written, and an approval was lost when a scan was replaced
+      before its lookups finished. Typing in the edit drawer went to the search box while a scan ran
+- [ ] **Agent access has only run on macOS:** not on Windows or Linux, nor from an AppImage. The packaged launcher
+      was run on its own, never against the packaged app
+- [ ] **A folder re-cased by a move or undo while an item in it is still to be looked up** leaves that item pending
+      until the next scan. From reading the code
+- [ ] **A hidden library's root reached through a link** is not known for the same folder, so a book or music library
+      over it would show an agent its skipped folders
 - [ ] **An id typed over a safe match is not marked `unconfirmed`,** so once the item is moved and scanned again,
       with that id in its name, it counts as sure though nobody looked it up
 - [ ] **An id cleared or changed and then typed back** leaves the item at 50% until its record is picked

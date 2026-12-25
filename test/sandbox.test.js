@@ -801,7 +801,11 @@ test('sandbox: the app cannot reach it, nor confine itself', () => {
   const src = path.join(__dirname, '../src')
   const app = [...new Set(['main/index.js', 'preload/preload.js'].flatMap(entry => reach(path.join(src, entry))))]
   for (const file of ['main/ipc.js', 'main/operations/moves.js', 'main/disk-writes.js']) assert.ok(app.includes(file), file)
-  assert.deepEqual(app.filter(file => file.startsWith('agent/')), [])
+  // What lets agents in, and what answers them. `agent-reach.test.js` holds those to theirs.
+  assert.deepEqual(app.filter(file => file.startsWith('agent/')).sort(), [
+    'agent/endpoint.js', 'agent/genuine.js', 'agent/limits.js', 'agent/listener.js', 'agent/progress.js', 'agent/protocol.js',
+    'agent/refs.js', 'agent/server.js', 'agent/shape.js', 'agent/tools/common.js', 'agent/tools/look.js', 'agent/tools/work.js',
+  ])
   assert.ok(reach(path.join(src, 'agent/sandbox-moves.js')).includes('agent/sandbox.js'), 'it would be seen if it were there')
 
   const confining = fs.readdirSync(src, { recursive: true }).map(file => file.split(path.sep).join('/'))

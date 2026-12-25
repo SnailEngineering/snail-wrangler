@@ -23,9 +23,31 @@ function tidied(message) {
 // Most of a call is done in one go, and nothing else in the app gets a turn meanwhile.
 const CALLS_AT_ONCE = 4
 const MAX_WAITING = 100
+// How long calls may go on being begun before everything else has a turn.
+const TURN_MS = 20
 
-// Each call is begun in a turn of its own, so that a window, and other agents, have
-// theirs in between.
+// The calls that are next, whichever connection they came by: with a queue for each,
+// eight agents would have as many turns one straight after the other.
+const queue = []
+let isDue = false
+
+function begin(call) {
+  queue.push(call)
+  if (!isDue) setImmediate(take)
+  isDue = true
+}
+
+function take() {
+  const started = performance.now()
+  // None of them throws: see `next`.
+  do {
+    const call = queue.shift()
+    call()
+  } while (queue.length > 0 && performance.now() - started < TURN_MS)
+  isDue = queue.length > 0
+  if (isDue) setImmediate(take)
+}
+
 function createTurns() {
   let running = 0
   const waiting = []
@@ -35,7 +57,7 @@ function createTurns() {
     if (running >= CALLS_AT_ONCE || waiting.length === 0) return
     running++
     const { run, resolve, reject } = waiting.shift()
-    setImmediate(async () => {
+    begin(async () => {
       try {
         if (!closed) resolve(await run())
       } catch (err) {
@@ -74,6 +96,9 @@ function serve({ info, instructions, tools, input, output, onClose = () => {} })
   const { serveStdio, StdioServerTransport } = require('@modelcontextprotocol/server/stdio')
 
   const turns = createTurns()
+  // Each answer that is not read yet listens for when it is, and there can be this many.
+  // More than that would be a leak.
+  output.setMaxListeners(CALLS_AT_ONCE + MAX_WAITING + 10)
 
   function connection() {
     const server = new McpServer(info, { instructions, capabilities: { tools: { listChanged: false } } })

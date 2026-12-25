@@ -536,6 +536,14 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 .confirm-nav { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
 .confirm-nav input { flex: 1; }
 
+/* --- Agent access --- */
+.confirm-modal.agent-access { width: min(560px, 92vw); overflow-y: auto; }
+.agent-access .confirm-lead { display: flex; flex-direction: column; gap: 0.5rem; }
+.agent-access .error-msg .link-btn { padding: 0; }
+.agent-count { font-size: 0.85rem; }
+.agent-command { font-family: var(--mono); user-select: all; white-space: pre-wrap; }
+.agent-copy { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+
 /* --- Inline notices --- */
 /* A flex row, so a sentence with anything inline in it needs an element of its
    own: loose, each run of text is an item, with the gap around every one. */
@@ -679,6 +687,13 @@ progress::-webkit-progress-value { background: var(--primary); border-radius: 3p
 }
 .theme-picker button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 .theme-picker button.active { background: var(--primary); color: var(--on-primary); }
+
+.topbar-btn {
+  padding: 0.35rem 0.75rem; border-radius: 999px;
+  background: transparent; color: var(--text-muted);
+  font-size: 0.72rem; font-weight: 600;
+}
+.topbar-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 
 .home-intro { max-width: 760px; margin: clamp(3rem, 9vh, 6rem) 0 clamp(2rem, 5vh, 3.4rem); }
 .eyebrow {

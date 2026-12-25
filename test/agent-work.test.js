@@ -551,6 +551,7 @@ test('work: in the app lookups are one at a time and twenty a minute', async t =
   assert.ok((await h.ask('preview_correction', { item, fields: { title: 'Uno' } })).proposed_path, 'which asks nobody')
   await h.refused('start_scan', { library_id: h.id }, /less than 10 minutes ago/)
   assert.equal((await h.scan({ folder: 'Books' })).phase, 'done')
+  await h.refused('start_scan', { library_id: h.id, folder: 'Books' }, /only just scanned a folder/)
 })
 
 test('work: a scan that was refused is not one the next has to wait for', async t => {
@@ -590,7 +591,7 @@ test('work: limits run out and come back', async () => {
 
   const running = new Set()
   const scan = (id, whole = true) => {
-    const takeBack = limits.scan(id, { whole, isRunning: other => running.has(other) })
+    const { takeBack } = limits.scan(id, { whole, isRunning: other => running.has(other) })
     running.add(id)
     return takeBack
   }
@@ -607,6 +608,21 @@ test('work: limits run out and come back', async () => {
   now += 10 * 60 * 1000
   scan(1)
   running.clear()
+
+  // One folder after another, with a pause from the end of one to the next.
+  const folder = id => limits.scan(id, { whole: false, isRunning: () => false })
+  const long = folder(3)
+  now += 60 * 1000
+  long.walked()
+  assert.throws(() => folder(3), /only just scanned a folder of this library\. Try again in 5 seconds/)
+  folder(4).walked()
+  now += 4999
+  assert.throws(() => folder(3), /in 1 second\./)
+  now += 1
+  const none = folder(3)
+  none.walked()
+  none.takeBack()
+  folder(3)
 
   const free = createLimits(NONE, () => now)
   await Promise.all(Array.from({ length: 50 }, () => free.search(async () => {})))

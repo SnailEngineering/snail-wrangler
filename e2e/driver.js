@@ -109,6 +109,19 @@ async function launch(fixture, { quitAt = [] } = {}) {
     run,
     ends,
     answer: (kind, value) => ask('answer', kind, value),
+    // What the app has put on the clipboard, which is not the real one.
+    copied: () => ask('copied'),
+    // What a test can hold up, or keep from the window: see app.js.
+    holdWalks: on => ask('holdWalks', on),
+    holdAnswers: channel => ask('holdAnswers', channel),
+    letAnswerGo: (channel, n) => ask('letAnswerGo', channel, n),
+    answersHeld: (channel, n) => until(async () => await ask('answersHeld', channel) >= n, () => `never had ${n} of ${channel} to answer`),
+    mute: (channel, on) => ask('mute', channel, on),
+    // As a crash would end it.
+    async kill() {
+      child.kill('SIGKILL')
+      await within(START_MS, gone, () => 'the app did not die')
+    },
     see: pattern => until(async () => pattern.exec(await text()), () => `never saw ${pattern}`),
     until: (code, what) => until(() => run(code), () => `never: ${what}`),
     // `label` is the button's whole text, or a pattern. `scope` narrows it to

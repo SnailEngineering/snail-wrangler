@@ -100,13 +100,19 @@ function enrichMany(db, scanId, records) {
         pending = ?, edited = ?, lookup_error = ?
       WHERE scan_id = ? AND rel_path = ?
     `)
-    const findId = db.prepare('SELECT id FROM item WHERE scan_id = ? AND rel_path = ?')
-    const revoke = db.prepare('UPDATE item SET approved = 0 WHERE scan_id = ? AND rel_path = ?')
+    const find = db.prepare(`
+      SELECT id, pending, edited, approved, json_extract(extra, '$.approvedFor') AS approved_for
+      FROM item WHERE scan_id = ? AND rel_path = ?
+    `)
+    const approve = db.prepare("UPDATE item SET approved = ?, extra = json_remove(extra, '$.approvedFor') WHERE id = ?")
     const clearIssues = db.prepare('DELETE FROM issue WHERE item_id = ?')
     const leave = db.prepare("UPDATE item SET extra = json_set(extra, '$.lookupLeft', ?) WHERE scan_id = ? AND rel_path = ?")
 
     let written = 0
     for (const r of records) {
+      const found = find.get(scanId, r.relPath)
+      // Edited by hand since, which is not to be undone.
+      if (!found || (found.edited && !found.pending)) continue
       update.run(
         nullable(r.externalId), json(r.metadata), r.matchScore ?? 0, r.confidence ?? 0,
         nullable(r.proposedRelPath), json(r.diff),
@@ -114,12 +120,9 @@ function enrichMany(db, scanId, records) {
         bool(r.pending), bool(r.edited), nullable(r.lookupError),
         scanId, r.relPath
       )
-      // An approval carried from the last scan, for a proposal that has
-      // since changed: see carryApprovals.
       if (r.lookupLeft) leave.run(r.lookupLeft, scanId, r.relPath)
-      if (r.approved === false) revoke.run(scanId, r.relPath)
-      const found = findId.get(scanId, r.relPath)
-      if (!found) continue
+      // Approved for somewhere else than this, which nobody has seen: see carryApprovals.
+      if (found.pending) approve.run(bool(found.approved && r.proposedRelPath != null && found.approved_for === r.proposedRelPath), found.id)
       clearIssues.run(found.id)
       insertIssues(db, found.id, r.issues)
       written++
@@ -243,12 +246,14 @@ function applyEdit(db, scanId, relPath, patch) {
     db.prepare(`
       UPDATE item SET
         external_id = ?, metadata = ?, confidence = ?, proposed_rel_path = ?,
-        diff = ?, structural = ?, cosmetic = ?, edited = 1, pending = 0
+        diff = ?, structural = ?, cosmetic = ?, edited = 1, pending = 0,
+        approved = CASE WHEN pending = 1 THEN approved = 1 AND json_extract(extra, '$.approvedFor') IS ? ELSE approved END,
+        extra = json_remove(extra, '$.approvedFor')
       WHERE scan_id = ? AND rel_path = ?
     `).run(
       nullable(patch.externalId), json(patch.metadata), patch.confidence ?? 0,
       nullable(patch.proposedRelPath), json(patch.diff),
-      bool(patch.structural), bool(patch.cosmetic),
+      bool(patch.structural), bool(patch.cosmetic), nullable(patch.proposedRelPath),
       scanId, relPath
     )
     db.prepare(`
@@ -666,25 +671,32 @@ function spread(db, scanId, limit = 4) {
 // approval costs a click; keeping one for a proposal nobody looked at moves a
 // folder somewhere nobody chose.
 function approvedProposals(db, scanId) {
-  const rows = db.prepare('SELECT rel_path, proposed_rel_path FROM item WHERE scan_id = ? AND approved = 1')
-    .all(scanId)
-  return new Map(rows.map(r => [r.rel_path, r.proposed_rel_path ?? null]))
+  const rows = db.prepare(`
+    SELECT rel_path, CASE WHEN pending = 1 THEN json_extract(extra, '$.approvedFor') ELSE proposed_rel_path END AS approved_for
+    FROM item WHERE scan_id = ? AND approved = 1
+  `).all(scanId)
+  return new Map(rows.map(r => [r.rel_path, r.approved_for ?? null]))
 }
 
+// The approved ones that are still to be looked up.
+const waitingApproved = (db, scanId) =>
+  db.prepare(`SELECT rel_path FROM item WHERE scan_id = ? AND approved = 1 AND pending = 1 AND NOT (${IGNORED})`)
+    .all(scanId).map(r => r.rel_path)
+
 function carryApprovals(db, fromScanId, toScanId) {
-  const info = db.prepare(`
-    UPDATE item SET approved = 1
-    WHERE scan_id = ? AND rel_path IN (
-      SELECT rel_path FROM item WHERE scan_id = ? AND approved = 1
-    )
-  `).run(toScanId, fromScanId)
-  return info.changes
+  const carry = db.prepare(`
+    UPDATE item SET approved = 1, extra = CASE WHEN pending = 1 THEN json_set(extra, '$.approvedFor', ?) ELSE extra END
+    WHERE scan_id = ? AND rel_path = ?
+  `)
+  let carried = 0
+  for (const [relPath, proposal] of approvedProposals(db, fromScanId)) carried += carry.run(proposal, toScanId, relPath).changes
+  return carried
 }
 
 module.exports = {
   insertMany, enrichMany, holdShared, lookupsLeft, listForScan, getByRelPath, getById, listApproved,
   setApproved, applyEdit, relocate, recaseFolder, respell, relPaths, relPathsByCase, STALE, countForScan,
   counts, issueCounts, confidenceBands, page, actionCounts, approveMatching, setApprovedOne,
-  approvedCount, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
+  approvedCount, waitingApproved, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,
 }

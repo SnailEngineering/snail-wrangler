@@ -64,7 +64,11 @@ export function bulkButtons(actions, { filterLabel = 'All', search = '' } = {}) 
 }
 
 // The one button on the review screen that leads to files being moved.
-export const fixButton = approved => ({ label: `Fix ${items(approved ?? 0)}`, disabled: !(approved > 0) })
+// `waiting` of the approved are still being looked up, and have nowhere to go yet.
+export function fixButton(approved, waiting = 0) {
+  const ready = Math.max(0, (approved ?? 0) - (waiting ?? 0))
+  return { label: `Fix ${items(ready)}`, disabled: ready === 0 }
+}
 
 export const MOVES_PER_PAGE = 100
 

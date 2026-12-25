@@ -13,8 +13,8 @@ const { transaction } = require('../db')
 // Everything that moves files: a batch, its undo, and the check on ones cut short.
 function moveOperations(app) {
   const {
-    db, work, events, enrichments, assertNotWalking, checkInterrupted, isQuiet, typeFor,
-    libraryOfScan, toRelative, flush, holdBefore,
+    db, work, events, assertNotWalking, checkInterrupted, isQuiet, typeFor,
+    libraryOfScan, libraryOfNewest, toRelative, flushLibrary, holdBefore,
   } = app
 
   // --- executing ----------------------------------------------------------
@@ -62,6 +62,8 @@ function moveOperations(app) {
   async function executeProposals({ scanId, approved }) {
     const library = libraryOfScan(scanId)
     return whileChanging(library, 'move', job => {
+      // From here on nothing can scan it again.
+      libraryOfNewest(scanId, 'Nothing was moved')
       // What was confirmed was read from rows an earlier batch had left behind.
       if (checkInterrupted(library)) {
         throw new Error('Nothing was moved. An earlier batch of moves, or an undo, had been cut short, and this list has just been brought up to date with it. Look it over, then try again.')
@@ -76,7 +78,9 @@ function moveOperations(app) {
 
     // Commit anything enrichment is still holding, so preflight compares
     // against the proposals the user is actually looking at.
-    flush(enrichments.get(library.id))
+    flushLibrary(library)
+    // These are no part of it, and keep their approval if they still have it afterwards.
+    const waiting = new Set(itemsRepo.waitingApproved(db, scanId))
     holdBefore(library.id, scanId)
 
     // What the database currently believes, for exactly the books being
@@ -170,9 +174,14 @@ function moveOperations(app) {
 
     // Walk the scan forward to match the disk: a moved book gets its new path
     // and loses the problems that were about where it used to be.
+    // The lookups went on meanwhile, and what they found is by the paths there were.
+    flushLibrary(library)
     transaction(db, () => {
       // First, while every row still has the path it was approved under.
-      itemsRepo.setApproved(db, scanId, toRelative(libraryPath, unmoved.map(p => p.path)))
+      itemsRepo.setApproved(db, scanId, [
+        ...toRelative(libraryPath, unmoved.map(p => p.path)),
+        ...itemsRepo.listApproved(db, scanId).filter(rel => waiting.has(rel)),
+      ])
       for (const result of results) {
         if (!landed(result)) continue
         // One that failed and could not be put back is followed too, with whichever of
@@ -278,6 +287,7 @@ function moveOperations(app) {
     // One that failed with its item unable to go back again has been put back
     // all the same, and the scan follows the disk.
     const undone = results.filter(r => r.status === 'undone' || r.stranded?.some(f => f.entry === r.entry))
+    flushLibrary(library)
     transaction(db, () => {
       if (current) {
         for (const r of undone) {

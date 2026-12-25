@@ -6,6 +6,7 @@ const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { PassThrough } = require('node:stream')
 const { createOperations, createEvents } = require('../src/main/operations')
+const { operationsForAgents } = require('../src/main/operations/agent')
 const { open } = require('../src/main/db')
 const { createDiskWork } = require('../src/main/disk-work')
 const mediaTypes = require('../src/main/media')
@@ -153,6 +154,19 @@ test('reach: only the sandbox says what is a sandbox', () => {
   const passing = fs.readdirSync(SRC, { recursive: true }).map(file => file.split(path.sep).join('/'))
     .filter(file => /\.(mjs|jsx?)$/.test(file) && /\bcreateSandboxMoves\s*\(/.test(fs.readFileSync(path.join(SRC, file), 'utf8')))
   assert.deepEqual(passing.sort(), ['agent/headless.js', 'agent/sandbox-moves.js'])
+})
+
+test('reach: the app makes a server in one place, with what agents may have of it and nothing of a sandbox', () => {
+  const sources = fs.readdirSync(SRC, { recursive: true }).map(file => file.split(path.sep).join('/')).filter(file => /\.(mjs|jsx?)$/.test(file))
+  const making = sources.filter(file => /\bcreateAgentServer\s*\(/.test(code(file).replace(/function createAgentServer\(/, '')))
+  assert.deepEqual(making.sort(), ['agent/headless.js', 'main/agent-access.js'])
+  const access = code('main/agent-access.js')
+  assert.deepEqual(access.match(/createAgentServer\([^)]*\)/g), ['createAgentServer({ operations: seen.operations, events: seen.events })'])
+  assert.match(access, /const seen = operationsForAgents\(\{ db, operations, events \}\)/)
+  assert.deepEqual(sources.filter(file => !file.startsWith('agent/') && /sandboxMoves|genuine/.test(code(file))), [])
+
+  const { operations } = operationsForAgents({ db: null, operations: {}, events: createEvents() })
+  assert.deepEqual(Object.keys(operations).sort(), MAY)
 })
 
 // --- what it does --------------------------------------------------------------

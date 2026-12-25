@@ -116,6 +116,8 @@ test('review: the button that moves files says how many', () => {
   assert.deepEqual(fixButton(1812), { label: 'Fix 1,812 items', disabled: false })
   assert.deepEqual(fixButton(1), { label: 'Fix 1 item', disabled: false })
   assert.deepEqual(fixButton(0), { label: 'Fix 0 items', disabled: true })
+  assert.deepEqual(fixButton(3, 2), { label: 'Fix 1 item', disabled: false }, 'less what is still being looked up')
+  assert.deepEqual(fixButton(2, 2), { label: 'Fix 0 items', disabled: true })
 })
 
 test('review: a batch cut short is described by what became of its items', () => {

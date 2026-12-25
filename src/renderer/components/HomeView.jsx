@@ -1,4 +1,5 @@
-import React from 'react'
+import React, { useCallback, useState } from 'react'
+import AgentAccess from './AgentAccess'
 import BrandMark from './BrandMark'
 import MediaIcon from './MediaIcon'
 import { scanTime, count } from '../format'
@@ -106,15 +107,20 @@ function LibraryCard({ card, walk, error, interrupted, onOpen, onScan, onSetting
 }
 
 export default function HomeView({ cards, theme, walkOf, errorOf, interruptedOf, onThemeChange, onAdd, onOpen, onScan, onSettings, onDismissError }) {
+  const [showingAgents, setShowingAgents] = useState(false)
+  const closeAgents = useCallback(() => setShowingAgents(false), [])
+
   return (
     <main className="home-view">
       <header className="topbar">
         <div className="brand"><BrandMark />Snail Wrangler</div>
         <div className="topbar-right">
           <span className="tagline">A calmer home lab starts here</span>
+          <button className="topbar-btn" onClick={() => setShowingAgents(true)}>Agent access…</button>
           <ThemePicker theme={theme} onChange={onThemeChange} />
         </div>
       </header>
+      {showingAgents && <AgentAccess onClose={closeAgents} />}
 
       <section className="home-intro">
         <p className="eyebrow">Keep your media library clean, organized, and clutter free.</p>

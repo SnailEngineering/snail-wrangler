@@ -51,13 +51,29 @@ const inside = (p, root) => {
 function fence(name, pathsOf) {
   const real = fs[name]
   fs[name] = (...args) => {
-    const out = pathsOf(args).find(p => typeof p !== 'number' && !inside(p, dir))
+    const out = pathsOf(args).find(p => typeof p !== 'number' && !inside(p, dir) && !(madeForSockets.has(path.resolve(String(p))) || madeForSockets.has(path.dirname(path.resolve(String(p))))))
     if (out !== undefined) {
       problem(`fs.${name} outside the test folder: ${out}`)
       throw new Error(`e2e: ${out} is outside the test folder`)
     }
     return real(...args)
   }
+}
+// But for the folder a socket is put in when its own path would be too long: one that
+// is made here, straight in the temp folder.
+const madeForSockets = new Set()
+// And the one that this test's own profile says a run before this was using. One that was
+// killed left it there, and the app clears it away.
+try {
+  const { socket } = JSON.parse(fs.readFileSync(path.join(userData, 'agent-access.json'), 'utf8'))
+  const left = path.dirname(socket)
+  if (path.dirname(left) === os.tmpdir() && /^snail-wrangler-\w{6}$/.test(path.basename(left))) madeForSockets.add(left)
+} catch { /* there was none */ }
+const mkdtemp = fs.mkdtempSync
+fs.mkdtempSync = (prefix, ...rest) => {
+  const made = mkdtemp(prefix, ...rest)
+  if (prefix === path.join(os.tmpdir(), 'snail-wrangler-')) madeForSockets.add(path.resolve(made))
+  return made
 }
 for (const name of ['appendFileSync', 'mkdirSync', 'rmSync', 'rmdirSync', 'unlinkSync', 'writeFileSync']) fence(name, args => [args[0]])
 for (const name of ['copyFileSync']) fence(name, args => [args[1]])
@@ -72,6 +88,16 @@ let renames = 0
 fs.renameSync = (from, to) => {
   rename(from, to)
   if (inside(from, libraries) && quitAt.includes(++renames)) setImmediate(() => app.quit())
+}
+
+// Holds up every walk while a test looks at the window.
+const fsp = require('node:fs/promises')
+const readdir = fsp.readdir
+let walksHeld = null
+let letWalksGo = () => {}
+fsp.readdir = async (dir, ...rest) => {
+  if (walksHeld && inside(dir, libraries)) await walksHeld
+  return readdir(dir, ...rest)
 }
 
 // --- the network ----------------------------------------------------------
@@ -96,6 +122,12 @@ app.whenReady().then(() => {
 const Hidden = class BrowserWindow extends electron.BrowserWindow {
   constructor(options) {
     super({ ...options, show: false, webPreferences: { ...options.webPreferences, backgroundThrottling: false } })
+    const { send } = this.webContents
+    this.webContents.send = (channel, ...sent) => {
+      const tellIt = () => send.call(this.webContents, channel, ...sent)
+      if (muted.has(channel)) muted.get(channel).push(tellIt)
+      else tellIt()
+    }
     this.webContents.on('console-message', e => { if (e.level === 'error') problem(`the window's console: ${e.message}`) })
     this.webContents.on('preload-error', (_, file, err) => problem(`the preload script: ${err?.stack ?? err}`))
     this.webContents.on('did-fail-load', (_, code, text, url) => problem(`${url} did not load: ${text}`))
@@ -125,11 +157,25 @@ for (const kind of Object.keys(answers)) {
   }
 }
 
+// What the window asks for on one channel can be held up, after it has been answered, and
+// let go of in any order. What it is told on one can be kept from it, and told it later.
+const held = new Map()
+const muted = new Map()
+const { handle } = electron.ipcMain
+electron.ipcMain.handle = (channel, answer) => handle.call(electron.ipcMain, channel, async (...args) => {
+  const value = await answer(...args)
+  if (held.has(channel)) await new Promise(resolve => held.get(channel).push(resolve))
+  return value
+})
+
+let copied = null
 const seen = {
   BrowserWindow: Hidden,
   dialog,
   // The real one keeps its key in the user's keychain.
   safeStorage: { isEncryptionAvailable: () => false },
+  // The user's own has something of theirs on it.
+  clipboard: { writeText: text => { copied = text } },
   shell: { openExternal: async url => problem(`tried to open ${url}`) },
 }
 const wrapped = new Proxy(electron, { get: (target, key) => seen[key] ?? target[key] })
@@ -142,6 +188,25 @@ Module._load = function (request, ...rest) {
 
 const methods = {
   run: code => electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(code, true),
+  copied: () => copied,
+  holdWalks: on => {
+    letWalksGo()
+    walksHeld = on ? new Promise(resolve => { letWalksGo = resolve }) : null
+  },
+  holdAnswers: channel => { held.set(channel, []) },
+  answersHeld: channel => held.get(channel).length,
+  // The nth of those held, or all of them and any still to come.
+  letAnswerGo: (channel, n) => {
+    if (n != null) return held.get(channel)[n]()
+    for (const go of held.get(channel)) go()
+    held.delete(channel)
+  },
+  mute: (channel, on) => {
+    const kept = muted.get(channel) ?? []
+    if (on) return void muted.set(channel, kept)
+    muted.delete(channel)
+    for (const tellIt of kept) tellIt()
+  },
   answer: (kind, value) => { answers[kind].push(value) },
   quit: () => { setImmediate(() => app.quit()) },
 }

@@ -1,8 +1,8 @@
-const { dialog, nativeTheme } = require('electron')
+const { clipboard, dialog, nativeTheme } = require('electron')
 const { backgroundFor } = require('../shared/theme.mjs')
 
 // What an operation asks of the desktop around it: a dialog, the window's
-// colour. This is the Electron one; without a window there is another, or none.
+// colour, the clipboard. This is the Electron one; without a window there is another, or none.
 // `currentWindow` answers the window that is open right now, or null.
 function createHost(currentWindow) {
   // A dialog with no live window to belong to is still a dialog.
@@ -22,6 +22,7 @@ function createHost(currentWindow) {
       const result = await showDialog('showSaveDialog', options)
       return result.canceled || !result.filePath ? null : result.filePath
     },
+    copyText: text => clipboard.writeText(text),
     paintBackground(theme) {
       currentWindow()?.setBackgroundColor(backgroundFor(theme, nativeTheme.shouldUseDarkColors))
     },

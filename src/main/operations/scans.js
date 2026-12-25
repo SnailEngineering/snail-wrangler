@@ -47,8 +47,11 @@ function scanOperations(app) {
     if (isHidden(top)) throw new Error(`${top} is hidden, and a scan never looks inside hidden folders.`)
     if (isSystemFolder(top)) throw new Error(`${top} belongs to the NAS or the operating system, and a scan never looks inside it.`)
     let stat = null
-    try { stat = fs.statSync(path.join(root, top)) } catch {}
+    try { stat = fs.lstatSync(path.join(root, top)) } catch {}
     if (!stat) throw new Error(`${top} is not there any more.`)
+    // Walking the whole library passes over these, further down as well. Followed here,
+    // one could lead anywhere on the computer.
+    if (stat.isSymbolicLink()) throw new Error(`${top} is a link to somewhere else, and a scan never follows links.`)
     if (!stat.isDirectory()) throw new Error(`${top} is a file, not a folder. Drop the folder it belongs in, or use Re-scan.`)
     return asListed(root, top)
   }
@@ -168,7 +171,6 @@ function scanOperations(app) {
     })
     if (cancelled()) return abandon()
     if (previous) respellRows(previous, libraryPath, folders)
-    const carriedOver = carryOverFrom(library, type)
     // The share can drop while it is being walked, which looks like folders
     // going missing rather than like an error. Asked again after classifying,
     // which for music reads every file.
@@ -214,13 +216,20 @@ function scanOperations(app) {
     assertRootAvailable(library, { expectContents })
     const reclassified = together ? everything.slice(folders.length) : rebuilt
 
+    // What the last scan says is read here, where nothing is waited for any more until
+    // this one is stored. With an agent scanning, the owner may have gone on approving
+    // and editing in it all this time.
+    const carriedOver = carryOverFrom(library, type)
+    const asLeft = new Map(scope ? itemsRepo.listForScan(db, previous.id).map(row => [row.relPath, row]) : [])
+
     // What is outside the folder is copied across exactly as the last scan
     // left it — proposal, issues, approval, hand edits and all — unless it
     // still needs work: its verdict changed just now, or the scan it came
     // from was stopped before reaching it.
     const copied = []
     const redo = []
-    outside.forEach((row, i) => {
+    outside.forEach(({ relPath }, i) => {
+      const row = asLeft.get(relPath)
       if (row.pending || reclassified[i].classification !== row.classification) redo.push(reclassified[i])
       else copied.push(row)
     })
@@ -307,9 +316,6 @@ function scanOperations(app) {
       // underneath a run without a rescan, and a thousand books would
       // otherwise look it up a thousand times.
       pattern: mediaTypes.patternFor(type, library.layout),
-      // What each carried approval was for, so one whose proposal changes can
-      // be revoked as the new proposal lands.
-      approvedBefore: previous ? itemsRepo.approvedProposals(db, previous.id) : new Map(),
       ...seen,
       // What is not looked up, being as the last scan left it.
       copied,

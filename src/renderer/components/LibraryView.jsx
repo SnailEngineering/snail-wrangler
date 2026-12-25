@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react'
+import React, { useState, useMemo, useEffect, useLayoutEffect, useRef, useCallback } from 'react'
 import ItemCard from './ItemCard'
 import EditDrawer from './EditDrawer'
 import RescanDialog from './RescanDialog'
@@ -18,12 +18,20 @@ import { openingFilter, bulkButtons, fixButton, interruptedNotice, lookupsNotice
 
 const PAGE_SIZE = 60
 const REFRESH_DEBOUNCE_MS = 400
+// Until a page of the scan that is open has come.
+const NOT_READ = { offset: 0, items: [], total: null }
 
 export default function LibraryView({
-  libraryId, name, rootPath, scanId, total, skipped, scanInfo, scanning, error,
+  libraryId, name, rootPath, scanId, total, skipped, scanInfo, walk, onStopWalk, error,
   enrichProgress, onRescan, onBack, onExecute, onStopEnriching,
   onScanFolder, partial, onDismiss, interrupted, onDismissInterrupted,
+  renewed, onDismissRenewed, onRefused,
 }) {
+  // The library being walked again while this is open, which an agent can ask for.
+  // When that is stored `scanId` changes, and this goes on with the new scan: the
+  // filter, the search and the place in the list stay, and what was read of the old one is
+  // not shown.
+  const scanning = !!walk
   const [filters, setFilters] = useState([])
   // The media type's roles and diff wording, so the cards can say what a move
   // fixes without knowing what an audiobook is.
@@ -32,10 +40,11 @@ export default function LibraryView({
   const [activeFilter, setActiveFilter] = useState(null)
   const [query, setQuery] = useState('')
   const [search, setSearch] = useState('')
-  const [window_, setWindow] = useState({ offset: 0, items: [], total: 0 })
-  const [actions, setActions] = useState({ fixable: 0, unselectedSafe: 0, approved: 0, of: null })
+  const [window_, setWindow] = useState(NOT_READ)
+  const [actions, setActions] = useState({ fixable: 0, unselectedSafe: 0, approved: 0, waiting: 0, of: null })
   const [groups, setGroups] = useState(new Map())
-  const [editingPath, setEditingPath] = useState(null)
+  // The item in the edit drawer, and the scan it was opened in.
+  const [editing, setEditing] = useState(null)
   const [exported, setExported] = useState(null)
   // The item just ignored, so that a slip can be put right where it was made.
   const [justIgnored, setJustIgnored] = useState(null)
@@ -60,20 +69,30 @@ export default function LibraryView({
   // with, and appending to a stale window loses pages.
   const windowRef = useRef(window_)
   useEffect(() => { windowRef.current = window_ }, [window_])
+  // How far down the list is scrolled, and where it is to be again in a scan that has
+  // replaced the one it was in: `{ offset, size, top }`.
+  const scrolled = useRef(0)
+  const place = useRef(null)
+  // What is on screen: never an item of one scan where a click is about another.
+  const list = window_.scanId === scanId ? window_ : NOT_READ
 
   const suppressed = useMemo(() => stoodDown(groups.values()), [groups])
 
   const excluded = useMemo(() => [...suppressed], [suppressed])
   view.current = { scanId, filter: activeFilter, query: search, exclude: excluded }
+  // Whether an answer is still about the scan that is open, asked as it arrives.
+  const isOpen = useCallback(() => view.current.scanId === scanId, [scanId])
+  const isShown = useCallback((filter, q) => isOpen() && view.current.filter === filter && view.current.query === q, [isOpen])
 
   const loadDuplicates = useCallback(async () => {
     const list = await window.electron.getDuplicates(scanId)
-    setGroups(new Map(list.map(g => [g.key, g])))
-  }, [scanId])
+    if (isOpen()) setGroups(new Map(list.map(g => [g.key, g])))
+  }, [scanId, isOpen])
 
   const loadCounts = useCallback(async () => {
-    setCounts(await window.electron.getCounts(scanId))
-  }, [scanId])
+    const next = await window.electron.getCounts(scanId)
+    if (isOpen()) setCounts(next)
+  }, [scanId, isOpen])
 
   const loadActions = useCallback(async () => {
     const of = view.current
@@ -84,10 +103,21 @@ export default function LibraryView({
     if (asked === actionsAsked.current) setActions({ ...next, of })
   }, [])
 
-  const loadPage = useCallback(async (filter, q, offset) => {
-    const page = await window.electron.getPage(scanId, { filter, query: q, limit: PAGE_SIZE, offset })
-    setWindow({ offset: page.offset, items: page.items, total: page.total })
-  }, [scanId])
+  const loadPage = useCallback(async (filter, q, offset, limit = PAGE_SIZE) => {
+    const read = from => window.electron.getPage(scanId, { filter, query: q, limit, offset: from })
+    let page = await read(offset)
+    // The list has become shorter than that.
+    if (page.items.length === 0 && page.total > 0) page = await read(Math.max(0, page.total - limit))
+    if (isShown(filter, q)) setWindow({ scanId, filter, query: q, offset: page.offset, items: page.items, total: page.total })
+  }, [scanId, isShown])
+
+  // Re-read the window that is currently on screen, keeping its size and
+  // position, rather than snapping the user back to the first page.
+  const reloadWindow = useCallback(async () => {
+    const w = windowRef.current
+    const same = w.scanId === scanId && w.filter === activeFilter && w.query === search
+    await loadPage(activeFilter, search, same ? w.offset : 0, same ? Math.max(w.items.length, PAGE_SIZE) : PAGE_SIZE)
+  }, [scanId, activeFilter, search, loadPage])
 
   // Filters and the opening view. Landing on "All" buries the handful of
   // problems among thousands of correctly-filed items, so open on what needs
@@ -117,10 +147,14 @@ export default function LibraryView({
     return () => clearTimeout(id)
   }, [query])
 
-  // A new filter or search is a new list: back to the first page.
+  // A new filter or search is a new list: back to the first page. The same one in a new
+  // scan is read from where it was.
   useEffect(() => {
     if (!activeFilter) return
-    loadPage(activeFilter, search, 0)
+    const w = windowRef.current
+    const replaced = w.scanId != null && w.scanId !== scanId && w.filter === activeFilter && w.query === search
+    place.current = replaced ? { offset: w.offset, size: Math.max(w.items.length, PAGE_SIZE), top: scrolled.current } : null
+    loadPage(activeFilter, search, place.current?.offset ?? 0, place.current?.size)
   }, [activeFilter, search, scanId, loadPage])
 
   // The bulk-action counts also move when a duplicate is stood down, which
@@ -136,7 +170,7 @@ export default function LibraryView({
     const offItem = window.electron.onMetadataItem(({ scanId: id, item }) => {
       if (id !== scanId) return
       setWindow(w => {
-        const at = w.items.findIndex(b => b.path === item.path)
+        const at = w.scanId === scanId ? w.items.findIndex(b => b.path === item.path) : -1
         if (at < 0) return w
         const items = [...w.items]
         items[at] = { ...items[at], ...item }
@@ -154,7 +188,10 @@ export default function LibraryView({
       loadCounts()
       loadDuplicates()
       if (activeFilter) {
-        loadPage(activeFilter, search, 0)
+        // A list that was short while all this was being looked up may reach there now.
+        const back = place.current
+        if (back) loadPage(activeFilter, search, back.offset, back.size)
+        else reloadWindow()
         loadActions()
       }
     })
@@ -163,20 +200,9 @@ export default function LibraryView({
       offDone()
       clearTimeout(refreshTimer.current)
     }
-  }, [scanId, activeFilter, search, loadCounts, loadActions, loadPage, loadDuplicates])
+  }, [scanId, activeFilter, search, loadCounts, loadActions, loadPage, reloadWindow, loadDuplicates])
 
   const canFix = useCallback(item => standingInputs(item, { suppressed }).canFix, [suppressed])
-
-  // Re-read the window that is currently on screen, keeping its size and
-  // position, rather than snapping the user back to the first page.
-  const reloadWindow = useCallback(async () => {
-    const w = windowRef.current
-    const page = await window.electron.getPage(scanId, {
-      filter: activeFilter, query: search,
-      limit: Math.max(w.items.length, PAGE_SIZE), offset: w.offset,
-    })
-    setWindow({ offset: page.offset, items: page.items, total: page.total })
-  }, [scanId, activeFilter, search])
 
   async function refresh({ page = true } = {}) {
     await Promise.all([
@@ -197,6 +223,19 @@ export default function LibraryView({
     refresh()
   }, [interrupted])
 
+  // Something the user decided about an item. It can be refused, and then what is on
+  // screen may not be so any more.
+  async function decide(run) {
+    try {
+      await run()
+      return true
+    } catch (err) {
+      setDropError(err.message)
+      onRefused()
+      return false
+    }
+  }
+
   async function toggle(item) {
     const next = !item.approved
     // Optimistic: the card responds now, the count catches up.
@@ -204,30 +243,25 @@ export default function LibraryView({
       ...w,
       items: w.items.map(b => (b.path === item.path ? { ...b, approved: next } : b)),
     }))
-    await window.electron.approveItem(scanId, item.path, next)
-    loadActions()
+    if (await decide(() => window.electron.approveItem(scanId, item.path, next))) loadActions()
+    else refresh()
   }
 
   async function bulk(mode) {
-    await window.electron.approveMatching(scanId, { filter: activeFilter, query: search, exclude: excluded, mode })
+    await decide(() => window.electron.approveMatching(scanId, { filter: activeFilter, query: search, exclude: excluded, mode }))
     await refresh()
   }
 
   async function chooseKeeper(key, itemPath) {
     // Remembered with the item, across rescans. The copies stood down lose any
     // approval they had, or a stale one would sail through into the batch.
-    await window.electron.keepCopy(scanId, key, itemPath)
+    await decide(() => window.electron.keepCopy(scanId, key, itemPath))
     await Promise.all([loadDuplicates(), refresh()])
   }
 
   async function ignore(item, ignored = !item.ignored) {
     setJustIgnored(null)
-    try {
-      await window.electron.ignoreItem(scanId, item.path, ignored)
-      if (ignored) setJustIgnored(item)
-    } catch (err) {
-      setDropError(err.message)
-    }
+    if (await decide(() => window.electron.ignoreItem(scanId, item.path, ignored)) && ignored) setJustIgnored(item)
     await Promise.all([loadDuplicates(), refresh()])
   }
 
@@ -249,35 +283,50 @@ export default function LibraryView({
       })
       setWindow(prev => (
         // Only append if the window is still the one that asked.
-        prev.offset === w.offset && prev.items.length === w.items.length
+        prev.scanId === w.scanId && prev.filter === w.filter && prev.query === w.query && isOpen() && prev.offset === w.offset && prev.items.length === w.items.length
           ? { ...prev, items: [...prev.items, ...page.items], total: page.total }
           : prev
       ))
     } finally {
       loadingMore.current = false
     }
-  }, [scanId, activeFilter, search])
+  }, [scanId, isOpen, activeFilter, search])
 
   const jumpToStart = useCallback(() => loadPage(activeFilter, search, 0), [loadPage, activeFilter, search])
   const jumpToEnd = useCallback(
-    () => loadPage(activeFilter, search, Math.max(0, window_.total - PAGE_SIZE)),
-    [loadPage, activeFilter, search, window_.total]
+    () => loadPage(activeFilter, search, Math.max(0, list.total - PAGE_SIZE)),
+    [loadPage, activeFilter, search, list.total]
   )
 
   const { cursor, setCursor, containerRef, sentinelRef, hasMore, loaded } = useListNavigation({
-    items: window_.items,
-    total: window_.total,
-    offset: window_.offset,
+    items: list.items,
+    total: list.total,
+    offset: list.offset,
     onLoadMore: loadMore,
     onJumpToStart: jumpToStart,
     onJumpToEnd: jumpToEnd,
     onApprove: item => { if (canFix(item) || item.approved) toggle(item) },
-    onEdit: item => { if (!item.pending && !item.ignored) setEditingPath(item.path) },
+    onEdit: item => { if (!item.pending && !item.ignored) setEditing({ scanId, item }) },
     onSearchFocus: () => searchRef.current?.focus(),
     resetKey: `${activeFilter}|${search}|${scanId}`,
   })
 
-  const editingItem = window_.items.find(b => b.path === editingPath) ?? null
+  // Back to where it was in the last scan, until somebody scrolls it themselves.
+  useLayoutEffect(() => {
+    const [back, node] = [place.current, containerRef.current]
+    if (!back || !node || window_.scanId !== scanId) return
+    if (back.set != null && node.scrollTop !== back.set) { place.current = null; return }
+    node.scrollTop = back.top
+    back.set = node.scrollTop
+  }, [window_, scanId])
+
+  function onScroll(e) {
+    // Not the list being emptied for a new scan.
+    if (windowRef.current.scanId === scanId) scrolled.current = e.currentTarget.scrollTop
+  }
+
+  // As the list has it now, unless it has left the list or the scan has been replaced.
+  const editingItem = editing && ((editing.scanId === scanId && list.items.find(b => b.path === editing.item.path)) || editing.item)
   const issueCount = counts.issues ?? 0
   const unidentified = counts.no_match ?? 0
   const visible = filters.filter(f => (counts[f.id] ?? 0) > 0 || f.id === activeFilter || f.id === 'all')
@@ -289,7 +338,7 @@ export default function LibraryView({
     filterLabel: filters.find(f => f.id === activeFilter)?.label, search,
   })
 
-  const fix = fixButton(actions.approved)
+  const fix = fixButton(actions.approved, actions.waiting)
 
   const unit = (type?.unit ?? 'items').toLowerCase()
   const one = unit.replace(/s$/, '')
@@ -362,6 +411,7 @@ export default function LibraryView({
               </>}
               {issueCount === 0 && unidentified === 0 && 'Nothing needs attention · '}
               {actions.approved.toLocaleString()} approved
+              {actions.waiting > 0 && ` (${actions.waiting.toLocaleString()} still being looked up)`}
               {counts.ignored > 0 && <>
                 {' · '}
                 <button className="link-btn" onClick={() => setActiveFilter('ignored')}>
@@ -390,7 +440,8 @@ export default function LibraryView({
           <button onClick={() => setRescanning(true)} disabled={scanning}>
             {scanning ? 'Scanning…' : 'Re-scan'}
           </button>
-          <button className="primary" onClick={onExecute} disabled={fix.disabled}>{fix.label}</button>
+          <button className="primary" onClick={onExecute} disabled={fix.disabled || scanning}
+            title={scanning ? 'Nothing can be moved while the library is being scanned' : undefined}>{fix.label}</button>
         </div>
       </div>
 
@@ -449,6 +500,29 @@ export default function LibraryView({
         <div className="notice notice-warning">
           <span>{lookupsNotice(scanInfo, one, unit)}</span>
           <button className="link-btn" onClick={() => onRescan('soft')} disabled={scanning}>Scan again</button>
+        </div>
+      )}
+
+      {walk && (
+        <div className="notice notice-progress" role="status">
+          <span>
+            This library is being scanned again. {walk.message} You can go on meanwhile: what you
+            decide here is carried over.
+          </span>
+          <button className="link-btn" onClick={onStopWalk} disabled={walk.label === 'Stopping…'}>
+            {walk.label === 'Stopping…' ? walk.label : 'Cancel scan'}
+          </button>
+        </div>
+      )}
+
+      {renewed && (
+        <div className={`notice ${renewed.stoppedMove ? 'notice-warning' : 'notice-info'}`} role="status">
+          <span>
+            {renewed.stoppedMove
+              ? 'This library was scanned again, so nothing was moved. Look over the new list, then press Fix again.'
+              : 'This library was scanned again, and this is the new list. What you had approved still is, wherever the same move is proposed.'}
+          </span>
+          <button className="link-btn" onClick={onDismissRenewed}>Dismiss</button>
         </div>
       )}
 
@@ -521,15 +595,15 @@ export default function LibraryView({
         <button className="bulk-export" onClick={exportPlan} disabled={actions.fixable === 0}>Export plan</button>
       </div>
 
-      <div className="item-list" ref={containerRef}>
-        {window_.total === 0 && (
+      <div className="item-list" ref={containerRef} onScroll={onScroll}>
+        {list.total === 0 && (
           <p className="list-empty">
             {search
               ? <>Nothing matches “{search}”. <button className="link-btn" onClick={() => setQuery('')}>Clear search</button></>
               : <>Nothing in this filter. <button className="link-btn" onClick={() => setActiveFilter('all')}>Show all</button></>}
           </p>
         )}
-        {window_.items.map((item, i) => (
+        {list.items.map((item, i) => (
           <ItemCard
             key={item.path}
             item={item}
@@ -542,14 +616,14 @@ export default function LibraryView({
             onChooseKeeper={chooseKeeper}
             onToggle={() => toggle(item)}
             onFocus={() => setCursor(i)}
-            onEdit={() => setEditingPath(item.path)}
+            onEdit={() => setEditing({ scanId, item })}
             onIgnore={() => ignore(item)}
           />
         ))}
         {hasMore && (
           <div className="list-more" ref={sentinelRef}>
             <button className="link-btn" onClick={loadMore}>
-              Showing {loaded} of {window_.total} — show more
+              Showing {loaded} of {list.total} — show more
             </button>
           </div>
         )}
@@ -574,8 +648,9 @@ export default function LibraryView({
           item={editingItem}
           type={type}
           libraryId={libraryId}
-          scanId={scanId}
-          onClose={() => setEditingPath(null)}
+          scanId={editing.scanId}
+          replaced={editing.scanId !== scanId}
+          onClose={() => setEditing(null)}
           onApplied={updated => {
             if (!updated) return
             const { others = [], ...edited } = updated

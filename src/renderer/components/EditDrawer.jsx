@@ -30,9 +30,12 @@ function extractProviderId(raw, pattern) {
   return null
 }
 
+const REPLACED = 'This library has been scanned again since you opened this, so it can no longer be applied. What you typed is still here to copy. Close this, then edit the item again.'
 const GONE = 'This item is not in the current scan any more. Re-scan, then try again.'
 
-export default function EditDrawer({ item, type, libraryId, scanId, onClose, onApplied }) {
+// `replaced` is the scan it was opened in no longer being the library's newest. It stays
+// open, since what was typed is nowhere else.
+export default function EditDrawer({ item, type, libraryId, scanId, replaced = false, onClose, onApplied }) {
   const editFields = type?.editFields ?? []
   const [start] = useState(() => startOf(item, editFields))
   const [fields, setFields] = useState(start)
@@ -80,7 +83,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   // Preview only. This never writes to the session, so abandoning the drawer
   // leaves the saved proposal exactly as it was.
   useEffect(() => {
-    if (hasErrors) return
+    if (hasErrors || replaced) return
     if (!dirty) {
       setPreview(unchanged)
       setPreviewError(null)
@@ -103,7 +106,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
       }
     }, 250)
     return () => { cancelled = true; clearTimeout(t); setPreviewing(false) }
-  }, [item.path, unchanged, edit, dirty, hasErrors])
+  }, [item.path, unchanged, edit, dirty, hasErrors, replaced])
 
   useEffect(() => {
     function onKey(e) {
@@ -111,9 +114,12 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
     }
     const node = drawerRef.current
     node?.addEventListener('keydown', onKey)
-    node?.querySelector('input')?.focus()
     return () => node?.removeEventListener('keydown', onKey)
   }, [requestClose])
+
+  // Once. `onClose` is new on every render of the app, which a scan running behind this
+  // causes constantly, and would take the focus out of the box being typed in.
+  useEffect(() => { drawerRef.current?.querySelector('input')?.focus() }, [])
 
   // A pasted link or id is unambiguous, so it skips fuzzy search entirely —
   // exactly the fast path for when a human has already gone and confirmed the
@@ -168,7 +174,7 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
   }
 
   async function handleApply() {
-    if (hasErrors) return
+    if (hasErrors || replaced) return
     setSaving(true)
     setSaveError(null)
     try {
@@ -273,11 +279,12 @@ export default function EditDrawer({ item, type, libraryId, scanId, onClose, onA
               : <code className="drawer-path to">{preview}</code>}
         </div>
 
-        {saveError && <p className="error-msg" role="alert">Not applied: {saveError}</p>}
+        {replaced && <p className="error-msg" role="alert">{REPLACED}</p>}
+        {saveError && !replaced && <p className="error-msg" role="alert">Not applied: {saveError}</p>}
 
         <div className="drawer-actions">
           <button onClick={requestClose}>Cancel</button>
-          <button className="primary" onClick={handleApply} disabled={saving || hasErrors || !dirty}>
+          <button className="primary" onClick={handleApply} disabled={saving || hasErrors || !dirty || replaced}>
             {saving ? 'Saving…' : 'Apply'}
           </button>
         </div>

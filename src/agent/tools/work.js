@@ -34,10 +34,11 @@ function workTools(operations, { progress, limits, assertScannable }) {
     if (isRunning(library.id)) throw new Error('This library is being scanned already. Follow it with scan_progress.')
     const relative = folderIn(library, folder)
     assertScannable(library.id, relative && relative.split(path.sep)[0])
-    const takeBack = limits.scan(library.id, { whole: !relative, isRunning })
+    const { walked, takeBack } = limits.scan(library.id, { whole: !relative, isRunning })
     const scan = relative
       ? operations.scanFolder(library.id, path.join(library.rootPath, relative))
       : operations.scanLibrary(library.id)
+    scan.then(walked, walked)
     return { scan, takeBack }
   }
 

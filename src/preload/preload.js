@@ -98,6 +98,12 @@ contextBridge.exposeInMainWorld('electron', {
     invoke('metadata:search', { libraryId, title, narrow }),
   fetchMetadataById: (libraryId, id) => invoke('metadata:fetch-by-id', { libraryId, id }),
 
+  // Whether agents may connect: { on, running, connected, error, setup }.
+  getAgentStatus: () => invoke('agent:status'),
+  setAgentAccess: on => invoke('agent:set-access', on),
+  // Puts what an agent is set up with on the clipboard: 'command' or 'json'.
+  copyAgentSetup: which => invoke('agent:copy-setup', which),
+
   onScanProgress: on('scan:progress'),
   // A walk is over, whatever came of it: { libraryId, error, partial }.
   onScanSettled: on('scan:settled'),

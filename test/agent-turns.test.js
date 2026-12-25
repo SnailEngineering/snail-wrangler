@@ -72,6 +72,47 @@ test('turns: a call that keeps the app busy lets everything else have a turn, an
   assert.ok(turns >= 10, `${turns} turns`)
 })
 
+test('turns: eight agents together hold everything else up no longer than one does', async t => {
+  const held = []
+  let before = performance.now()
+  const tick = setInterval(() => { const now = performance.now(); held.push(now - before); before = now }, 1)
+  t.after(() => clearInterval(tick))
+  let inOneGo = 0
+  let most = 0
+  const agents = await Promise.all(Array.from({ length: 8 }, () => agent(t, async () => {
+    most = Math.max(most, ++inOneGo)
+    setImmediate(() => { inOneGo = 0 })
+    const until = performance.now() + 15
+    while (performance.now() < until);
+    return said('done')
+  })))
+  await Promise.all(agents.flatMap(one => Array.from({ length: 4 }, () => one.call('work'))))
+  // Two of 15 ms are past the 20 there are, and 32 one after the other are not two.
+  assert.ok(most <= 3, `${most} in one go`)
+  assert.ok(held.length >= 8, `${held.length} turns`)
+})
+
+test('turns: answers nobody reads yet are no leak', async t => {
+  const warned = []
+  const note = warning => warned.push(warning.name)
+  process.on('warning', note)
+  t.after(() => process.off('warning', note))
+  const [input, output] = [new PassThrough(), new PassThrough()]
+  const tool = { name: 'work', title: 'Work', description: 'Works.', inputSchema: { type: 'object' }, annotations: {}, call: async () => said('x'.repeat(30000)) }
+  const handle = serve({ info: { name: 'test', version: '1' }, instructions: '', tools: [tool], input, output })
+  t.after(() => handle.close())
+  const { open, call } = connect({ send: input, receive: output })
+  await open()
+  output.pause()
+  const calls = Array.from({ length: 40 }, () => call('work'))
+  await until(() => output.listenerCount('drain') > 20, 'the answers piling up')
+  assert.ok(output.getMaxListeners() < 200, 'and more than there can be would still be told of')
+  output.resume()
+  await Promise.all(calls)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.deepEqual(warned, [])
+})
+
 test('turns: what an agent that has gone was waiting for is never begun', async t => {
   for (const leave of [one => one.input.end(), one => one.handle.close()]) {
     let began = 0
