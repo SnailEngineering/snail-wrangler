@@ -314,3 +314,29 @@ test('a book matched to another edition keeps its ASIN, and one from before is n
   assert.deepEqual(filesIn(root), before)
   await app.close()
 })
+
+test('what a scan could not ask about is said when the library is opened, until one has asked', LIMIT, async t => {
+  const f = fixture(t)
+  const root = f.library('Audio', ['Books/One [B000000001]/a.m4b', 'Books/Two [B000000002]/a.m4b'])
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' })
+    cache('audnexus').setById('B000000001', { metadata: book('B000000001', 'One') })
+    cache('audnexus').setById('B000000002', { metadata: book('B000000002', 'Two') })
+  })
+  const quiet = app => app.until(`!/could not be looked up/.test(document.body.innerText)`, 'no word of lookups that failed')
+  let app = await launch(f)
+  await app.click('Scan library', library('Audio'))
+  await app.see(/Approve all matching \(2\)/)
+  await quiet(app)
+  await app.close()
+
+  // As a scan with nobody to ask leaves it: there is no network here to fail.
+  f.prepare(({ db }) => db.prepare("UPDATE item SET extra = json_set(extra, '$.lookupLeft', 'failed') WHERE name LIKE 'One%'").run())
+  app = await launch(f)
+  await app.click(/^Open library/, library('Audio'))
+  await app.see(/1 book could not be looked up and keeps its earlier match\. Scanning again asks about the rest\./)
+  await app.click('Scan again')
+  await quiet(app)
+  await app.see(/Approve all matching \(2\)/)
+  await app.close()
+})

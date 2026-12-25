@@ -84,6 +84,21 @@ export function movesPage(moves, { query = '', page = 0, size = MOVES_PER_PAGE }
   return { rows, total: found.length, page: at, pages, from: rows.length ? at * size + 1 : 0, to: at * size + rows.length }
 }
 
+// What the newest scan could not ask about, and what to do. Null when it asked about
+// everything. `one` and `many` are what the library's items are called.
+export function lookupsNotice(scan, one, many) {
+  const { kept = 0, later = 0, gaveUp = false } = scan ?? {}
+  if (kept + later === 0 && !gaveUp) return null
+  const counted = n => `${n.toLocaleString()} ${n === 1 ? one : many}`
+  const keep = (n, until = '') => `${n === 1 ? 'keeps its' : 'keep their'} earlier match${until}`
+  return [
+    kept > 0 && `${counted(kept)} could not be looked up and ${keep(kept)}.`,
+    gaveUp && 'The provider was not answering, so this scan stopped asking.',
+    later > 0 && `${counted(later)} ${later === 1 ? 'was' : 'were'} left for the next scan, since one scan asks about only so many again, and ${keep(later, ' until then')}.`,
+    'Scanning again asks about the rest.',
+  ].filter(Boolean).join(' ')
+}
+
 // What became of a batch of moves that was cut short, once the disk has been
 // asked. Counted in items. Null when there is nothing to say.
 export function interruptedNotice(found) {

@@ -102,7 +102,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
   const scanSummary = {
     name: 'scan_summary',
     title: 'Summarise a scan',
-    description: 'What the newest scan of a library found: how many items are under each filter, have each issue, and were matched how surely. The filter ids and issue codes are what find_items takes. A confidence band runs from its from up to its below and does not include that, which is what find_items takes as min_confidence and below_confidence. Items the owner ignored count only towards total and the filters "all" and "ignored".',
+    description: 'What the newest scan of a library found: how many items are under each filter, have each issue, and were matched how surely. The filter ids and issue codes are what find_items takes. A confidence band runs from its from up to its below and does not include that, which is what find_items takes as min_confidence and below_confidence. Items the owner ignored count only towards total and the filters "all" and "ignored". ' + common.LOOKUPS,
     inputSchema: closed({ library_id: LIBRARY_ID }, ['library_id']),
     run({ library_id: libraryId }, shape) {
       const scan = scanIn(libraryId)
@@ -120,6 +120,7 @@ function lookTools(operations, { librariesFolder = null } = {}) {
         total: scan.total,
         approved: scan.approved,
         skipped: scan.skipped.length,
+        lookups_left: common.lookupsLeft(scan.scan),
         filters: operations.getFilters(libraryId).map(({ id, label }) => ({ id, label, count: counts[id] ?? 0 })),
         issues: fitting(issues, INNER_ROOM, ({ code, severity, count }) => ({ code: shape.text(code), severity: shape.text(severity), count })),
         confidence: confidence.map(({ from, below, count }) => ({ from, below, count })),

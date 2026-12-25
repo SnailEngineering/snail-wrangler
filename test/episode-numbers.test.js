@@ -205,6 +205,22 @@ test('numbers: what an earlier version matched is not safe, and is matched again
   assert.deepEqual(placed(h), { ...now, 'Show/Season 2/05.mkv': ['S02E07', DOUBT] })
 })
 
+test('numbers: with nobody to ask, what an earlier version matched stays as it was, and out of every bulk action', async t => {
+  const h = await scanned(t, 'tv', ['Show/Season 2/01.mkv', ...files('Doubt/Season 2', range(14, 15))], shows({ Show: { seasons: { 1: 12, 2: 12 } }, Doubt: { seasons: { 1: 12, 2: 12 } } }))
+  h.db.prepare("UPDATE item SET metadata = json_set(json_remove(metadata, '$.numberChecked'), '$.season', 1, '$.slug', 'S01E01'), confidence = 0.9, match_score = 1 WHERE scan_id = ? AND name = '01.mkv'").run(h.scanId)
+  const was = placed(h)
+  assert.deepEqual(Object.values(was).map(([, how]) => how), [DOUBT, DOUBT, DOUBT])
+  h.db.prepare('DELETE FROM metadata_cache').run()
+  for (let i = 0; i < 2; i++) {
+    h.scanId = await h.scan()
+    assert.deepEqual(placed(h), was)
+    assert.ok(h.items().every(item => item.proposedRelativePath && !item.lookupError))
+    assert.equal(h.item('Show/Season 2/01.mkv').metadata.numberChecked, undefined)
+    const { kept, later, gaveUp } = h.operations.getScan(h.library.id).scan
+    assert.deepEqual([kept, later, gaveUp], [3, 0, false], 'and the scan says how many')
+  }
+})
+
 test('numbers: a season half filed keeps what the whole of it settled', async t => {
   const h = await scanned(t, 'tv', files('Show/Season 02', range(1, 24)), shows({ Show: { seasons: { 1: 12, 2: 24 } } }))
   const first = h.items().filter(item => item.metadata.episode <= 12)

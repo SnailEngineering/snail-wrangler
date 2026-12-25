@@ -1,7 +1,7 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
 
-const { standing, openingFilter, bulkButtons, movesPage, undoFailed, interruptedNotice, moveStatus } = require('../src/shared/review.mjs')
+const { standing, openingFilter, bulkButtons, movesPage, undoFailed, interruptedNotice, lookupsNotice, moveStatus } = require('../src/shared/review.mjs')
 
 const item = (over = {}) => ({ pending: false, metadata: { title: 'Heat' }, issues: [], lookupError: null, ...over })
 const issue = { code: 'shelved', severity: 'info', label: 'On a shelf' }
@@ -10,6 +10,15 @@ test('review: only an identified item can be called correctly filed', () => {
   assert.equal(standing(item()), 'correct')
   assert.equal(standing(item({ metadata: null })), 'unidentified')
   assert.equal(standing(item({ metadata: null, issues: [issue] })), 'unidentified')
+})
+
+test('review: what a scan could not ask about is said in plain words, and nothing is where it asked about all', () => {
+  const said = scan => lookupsNotice(scan, 'track', 'tracks')
+  for (const scan of [null, {}, { kept: 0, later: 0, gaveUp: false }]) assert.equal(said(scan), null)
+  assert.equal(said({ kept: 1600, later: 0, gaveUp: true }), `${(1600).toLocaleString()} tracks could not be looked up and keep their earlier match. The provider was not answering, so this scan stopped asking. Scanning again asks about the rest.`)
+  assert.equal(said({ kept: 1, later: 0, gaveUp: false }), '1 track could not be looked up and keeps its earlier match. Scanning again asks about the rest.')
+  assert.equal(said({ kept: 0, later: 40, gaveUp: false }), '40 tracks were left for the next scan, since one scan asks about only so many again, and keep their earlier match until then. Scanning again asks about the rest.')
+  assert.match(said({ kept: 0, later: 0, gaveUp: true }), /^The provider was not answering/)
 })
 
 test('review: waiting and failing are not the same as finding nothing', () => {

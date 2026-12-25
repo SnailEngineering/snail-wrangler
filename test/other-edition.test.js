@@ -85,6 +85,20 @@ test('edition: the folder keeps its ASIN, the rest is fixed, and no bulk action 
   assert.deepEqual([filed.relativePath, filed.changed, codes(filed)], [native(FILED), false, []])
 })
 
+test('edition: with nobody to ask, the match stays as it was, and is still said to be another', async t => {
+  const h = await shelf(t)
+  const said = () => h.items().map(item => [item.metadata, item.proposedRelativePath, item.confidence, codes(item), item.lookupError])
+  const was = said()
+  h.db.prepare('DELETE FROM metadata_cache').run()
+  for (let i = 0; i < 2; i++) {
+    h.scanId = await h.scan()
+    assert.deepEqual(said(), was)
+    assert.deepEqual(bulk(h), [0, 0])
+  }
+  assert.equal(h.db.prepare('SELECT api_errors AS n FROM scan WHERE id = ?').get(h.scanId).n, 1, 'and the scan says it was not answered')
+  assert.equal(h.operations.getScan(h.library.id).scan.kept, 1)
+})
+
 test('edition: only another ASIN is one', async t => {
   const found = metadata => cache => cache.setById(OWN, { metadata })
   for (const [name, options] of [

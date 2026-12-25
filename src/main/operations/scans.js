@@ -282,6 +282,8 @@ function scanOperations(app) {
       // be revoked as the new proposal lands.
       approvedBefore: previous ? itemsRepo.approvedProposals(db, previous.id) : new Map(),
       ...seen,
+      // What is not looked up, being as the last scan left it.
+      copied,
       cancelled: false, pending: [], stats: () => ({}),
     }
     enrichments.set(library.id, run)

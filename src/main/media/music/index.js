@@ -35,6 +35,8 @@ const albumFor = album => ({
   year: album.year ?? null,
   edition: album.edition ?? null,
   discTotal: album.discTotal ?? 1,
+  // Read where a scan that was stopped is taken up by one of another folder.
+  ...(album.needed ? { needed: album.needed } : {}),
   ...(album.releaseId ? { releaseId: album.releaseId } : {}),
 })
 
@@ -176,7 +178,7 @@ const music = {
   classifiesLocally: true,
   computeIssues,
 
-  identify: (item, cache, options) => musicbrainz.fetchMetadata(item, cache, options),
+  identify: (item, cache, options, asking) => musicbrainz.fetchMetadata(item, cache, options, asking),
   search: (title, narrow, _options) => musicbrainz.searchAlbums(title, narrow),
   fetchById: (id, _options) => musicbrainz.fetchOneById(id),
 
@@ -190,9 +192,9 @@ const music = {
   // tagger disagree about punctuation, brackets and the odd featured artist,
   // and churning a correct name into a differently-punctuated one fixes
   // nothing and touches every file on the record.
-  propose(item, metadata, root, { matchScore, pattern } = {}) {
+  propose(item, metadata, root, { matchScore, pattern, putBack } = {}) {
     const build = options => {
-      const proposal = musicbrainz.buildProposal(item, metadata, root, { matchScore, pattern, ...options })
+      const proposal = musicbrainz.buildProposal(item, metadata, root, { matchScore, pattern, putBack, ...options })
       const proposedRelativePath = path.relative(root, proposal.proposedPath)
       return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, music) }
     }
@@ -210,6 +212,7 @@ const music = {
     return first.diff.trackTitle || !kept.diff.name ? { ...kept, keptTitle: current } : first
   },
 
+  startLookups: musicbrainz.startLookups,
   stillHolds: musicbrainz.stillHolds,
 
   // The id is made of the other three, so without them there is none: the one it

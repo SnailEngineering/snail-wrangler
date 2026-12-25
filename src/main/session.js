@@ -495,7 +495,7 @@ function describeScan(db, libraryId) {
       relativePath: s.relativePath,
       reason: s.reason,
     })),
-    scan: scanSummary(scan),
+    scan: { ...scanSummary(scan), ...itemsRepo.lookupsLeft(db, scan.id) },
   }
 }
 
@@ -612,6 +612,7 @@ function toRecord(item, { matchScore = 0, type = null } = {}) {
     pending: !!item.pending,
     edited: !!item.edited,
     lookupError: item.lookupError ?? null,
+    lookupLeft: item.lookupLeft ?? null,
     issues: item.issues ?? [],
   }
 }

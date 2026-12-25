@@ -3,7 +3,7 @@ const { fitting } = require('../shape')
 const { resolveItem, referenceTo, CHANGED } = require('../refs')
 const { relativeWithin } = require('../../main/paths')
 const { startOf, changedFrom, editFrom, pickedFrom, validate } = require('../../shared/fields.mjs')
-const { LIST_ROOM, LIBRARY_ID, ITEM, closed, libraryIn, shown, fixedBy, matchOf, fieldsOf } = require('./common')
+const { LIST_ROOM, LIBRARY_ID, ITEM, LOOKUPS, lookupsLeft, closed, libraryIn, shown, fixedBy, matchOf, fieldsOf } = require('./common')
 
 // Working on a library without changing anything in it: scanning it, asking its
 // provider, and seeing where a correction would put an item. A correction is only
@@ -69,15 +69,16 @@ function workTools(operations, { progress, limits, assertScannable }) {
   const scanProgress = {
     name: 'scan_progress',
     title: 'Follow a scan',
-    description: 'How the scan of a library is getting on. phase is one of: walking (going through its folders), looking_up (finding out what each item is; done and total count items), stopping, done, failed, stopped, never_scanned. The last four are not going to change by themselves. last_error is why it failed, or the last lookup that did.',
+    description: 'How the scan of a library is getting on. phase is one of: walking (going through its folders), looking_up (finding out what each item is; done and total count items), stopping, done, failed, stopped, never_scanned. The last four are not going to change by themselves. last_error is why it failed, or the last lookup that did. Once a scan has been stored, ' + LOOKUPS,
     inputSchema: closed({ library_id: LIBRARY_ID }, ['library_id']),
     annotations: { readOnlyHint: true, openWorldHint: false },
     run({ library_id: libraryId }, shape) {
       libraryIn(operations, libraryId)
-      const { phase, message, done, total, lastError, scannedAt } = progress.of(libraryId)
+      const { phase, message, done, total, lastError, scannedAt, left } = progress.of(libraryId)
       return {
         library_id: libraryId, phase, message: shape.text(message), done, total,
         last_error: shape.text(lastError), scanned_at: scannedAt,
+        ...(left ? { lookups_left: lookupsLeft(left) } : {}),
       }
     },
   }

@@ -5,7 +5,7 @@ import RescanDialog from './RescanDialog'
 import useListNavigation from './useListNavigation'
 import FilterBar from './FilterBar'
 import { duplicateInfoFor, stoodDown } from '../../shared/duplicates.mjs'
-import { openingFilter, bulkButtons, fixButton, interruptedNotice, standingInputs } from '../../shared/review.mjs'
+import { openingFilter, bulkButtons, fixButton, interruptedNotice, lookupsNotice, standingInputs } from '../../shared/review.mjs'
 
 // The review list.
 //
@@ -442,6 +442,13 @@ export default function LibraryView({
             checked yet.
           </span>
           <button className="link-btn" onClick={() => onRescan('soft')} disabled={scanning}>Finish the lookups</button>
+        </div>
+      )}
+
+      {!enrichProgress && !scanInfo?.enriching && lookupsNotice(scanInfo, one, unit) && (
+        <div className="notice notice-warning">
+          <span>{lookupsNotice(scanInfo, one, unit)}</span>
+          <button className="link-btn" onClick={() => onRescan('soft')} disabled={scanning}>Scan again</button>
         </div>
       )}
 

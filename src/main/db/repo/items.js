@@ -103,6 +103,7 @@ function enrichMany(db, scanId, records) {
     const findId = db.prepare('SELECT id FROM item WHERE scan_id = ? AND rel_path = ?')
     const revoke = db.prepare('UPDATE item SET approved = 0 WHERE scan_id = ? AND rel_path = ?')
     const clearIssues = db.prepare('DELETE FROM issue WHERE item_id = ?')
+    const leave = db.prepare("UPDATE item SET extra = json_set(extra, '$.lookupLeft', ?) WHERE scan_id = ? AND rel_path = ?")
 
     let written = 0
     for (const r of records) {
@@ -115,6 +116,7 @@ function enrichMany(db, scanId, records) {
       )
       // An approval carried from the last scan, for a proposal that has
       // since changed: see carryApprovals.
+      if (r.lookupLeft) leave.run(r.lookupLeft, scanId, r.relPath)
       if (r.approved === false) revoke.run(scanId, r.relPath)
       const found = findId.get(scanId, r.relPath)
       if (!found) continue
@@ -124,6 +126,20 @@ function enrichMany(db, scanId, records) {
     }
     return written
   })
+}
+
+// What a scan could not ask its provider about: how many items `kept` the match they
+// had because the lookup failed, how many it put off till `later`, and whether it
+// `gaveUp`. Noted on each item, so that a scan of one folder still says it of the rest.
+function lookupsLeft(db, scanId) {
+  const row = db.prepare(`
+    SELECT count(CASE WHEN why IN ('failed', 'unasked') AND matched THEN 1 END) AS kept,
+           count(CASE WHEN why = 'later' THEN 1 END) AS later,
+           count(CASE WHEN why = 'unasked' THEN 1 END) AS unasked
+    FROM (SELECT json_extract(item.extra, '$.lookupLeft') AS why, item.metadata IS NOT NULL AS matched
+          FROM item WHERE item.scan_id = ? AND item.edited = 0 AND NOT (${IGNORED}))
+  `).get(scanId)
+  return { kept: row.kept, later: row.later, gaveUp: row.unasked > 0 }
 }
 
 // One parameter however many there are: SQLite has a limit on those.
@@ -599,7 +615,7 @@ function carryApprovals(db, fromScanId, toScanId) {
 }
 
 module.exports = {
-  insertMany, enrichMany, listForScan, getByRelPath, getById, listApproved,
+  insertMany, enrichMany, lookupsLeft, listForScan, getByRelPath, getById, listApproved,
   setApproved, applyEdit, relocate, recaseFolder, relPathsByCase, STALE, countForScan,
   counts, issueCounts, confidenceBands, page, actionCounts, approveMatching, setApprovedOne,
   approvedCount, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,

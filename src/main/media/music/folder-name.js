@@ -137,5 +137,5 @@ const isDiscFolder = name => DISC_FOLDER_RE.test(String(name ?? '').trim())
 
 module.exports = {
   parseAlbumFolder, discFromFolder, discFromAlbum, statedDisc, isYear, isLive, isRemaster, isBoxSet, isDiscFolder,
-  stripNoise, tidy, EARLIEST_YEAR, DISC_FOLDER_RE, EDITION_RE, BOX_SET_RE,
+  stripNoise, tidy, EARLIEST_YEAR, DISC_FOLDER_RE, EDITION_RE, BOX_SET_RE, ALBUM_DISC_RE,
 }

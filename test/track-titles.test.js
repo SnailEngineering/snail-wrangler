@@ -204,7 +204,9 @@ function safely(h, answers) {
 // The condition in SQL, said again in JavaScript.
 const bare = s => String(s ?? '').replace(/[A-Z]/g, c => c.toLowerCase()).replace(/&/g, 'and').replace(/['’‘".…,!?\-_() ]/g, '')
 function notSafe({ name, edited, extra, metadata }) {
-  if (edited || metadata?.source !== 'musicbrainz' || metadata.titleChecked != null) return false
+  if (edited || metadata?.source !== 'musicbrainz') return false
+  if (extra.lookupLeft != null) return true
+  if (metadata.titleChecked != null) return false
   if (bare(extra.trackTitle)) return bare(extra.trackTitle) !== bare(metadata.title)
   const disc = metadata.disc ?? 1
   return ((metadata.discTotal ?? 1) > 1 && (extra.folderDisc ?? extra.disc) == null) ||
@@ -221,7 +223,8 @@ test('titles: in a library of every shape, no safe fix gives a file another song
   const fresh = safely(h, answers)
   assert.deepEqual(fresh.wrong, [])
   assert.deepEqual(fresh.missed, [], 'and every ordinary album is still safe')
-  assert.ok(rows().every(row => !row.out), 'nothing scanned now is left to the condition in SQL')
+  agreed()
+  assert.ok(rows().every(row => !row.out || row.extra.lookupLeft), 'no title scanned now is left to the condition in SQL')
 
   // As a version before this left them: every match as sure as its record.
   h.db.prepare(`UPDATE item SET confidence = 1, metadata = json_remove(metadata, '$.titleChecked', '$.discAssumed')

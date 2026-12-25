@@ -98,8 +98,12 @@ const DISC_IN_DOUBT = `COALESCE(${extra('folderDisc')}, ${extra('disc')}, -1) <>
     OR ${['cd', 'disc', 'disk'].map(word => `COALESCE(${extra('albumFolder')}, '') LIKE '%${word}%'`).join(' OR ')}
     OR item.name GLOB '[BDFHbdfh][0-9]*'`
 
-const NOT_SAFE = `item.edited = 0 AND COALESCE(${matched('source')}, '') = 'musicbrainz'
-  AND ${matched('titleChecked')} IS NULL
+const TITLE_UNCHECKED = `${matched('titleChecked')} IS NULL
   AND CASE WHEN ${OWN} = '' THEN (${DISC_IN_DOUBT}) ELSE ${OWN} <> ${plain(matched('title'))} END`
+
+// Nor is a match the last scan let go of and could not ask about: it is not the one that
+// would be made now, and an album may be on two pressings until it has been.
+const NOT_SAFE = `item.edited = 0 AND COALESCE(${matched('source')}, '') = 'musicbrainz'
+  AND (${extra('lookupLeft')} IS NOT NULL OR (${TITLE_UNCHECKED}))`
 
 module.exports = { FILTERS, REMARKS, NOT_SAFE }

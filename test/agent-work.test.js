@@ -112,6 +112,20 @@ test('work: a library is scanned, and followed to its end', async t => {
   assert.deepEqual(fs.readdirSync(h.root), ['Books'], 'and nothing has moved')
 })
 
+test('work: what a scan could not ask about is said while it is so', async t => {
+  const h = await working(t)
+  const said = async () => [(await h.progress()).lookups_left, (await h.ask('scan_summary', { library_id: h.id })).lookups_left]
+  const none = { kept_earlier_match: 0, left_for_next_scan: 0, stopped_asking: false }
+  await h.scan()
+  assert.deepEqual(await said(), [none, none])
+  // A match that is asked about again every time, with nobody to ask.
+  h.db.prepare("UPDATE item SET metadata = json_set(metadata, '$.folderAsin', 'B000000001') WHERE name LIKE 'One%'").run()
+  h.db.prepare('DELETE FROM metadata_cache').run()
+  await h.scan()
+  const one = { ...none, kept_earlier_match: 1 }
+  assert.deepEqual(await said(), [one, one])
+})
+
 test('work: two scans asked for at once are one', async t => {
   const h = await working(t)
   const answers = await Promise.all([1, 2, 3].map(() => h.call('start_scan', { library_id: h.id })))

@@ -40,7 +40,7 @@ function createEnrichment(app) {
     const byId = identity && carriedOver.get(identity)
     const known = (byId && !byId.editedAt && byId) || (identity == null && carriedOver.get(item.relativePath)) || null
     // A type can say that a match made before would not be made now.
-    const carried = known && type.stillHolds?.(item, known.metadata) === false ? null : known
+    const carried = known && type.stillHolds?.(item, known.metadata, run.asking) === false ? null : known
 
     let metadata = carried?.metadata ?? null
     let lookupError = null
@@ -51,12 +51,26 @@ function createEnrichment(app) {
 
     let stale = false
     let refresh = null
+    let putBack = false
+    let lookupLeft = null
     if (!metadata) {
-      const res = await type.identify(item, cache, options)
-      metadata = res.metadata
+      const res = await type.identify(item, cache, options, { scan: run.asking, again: !!known }).catch(err => {
+        // Reported by `enrichOrReport`, but not at the price of a match it had.
+        if (!known) throw err
+        console.error(`[scan] ${item.relativePath}:`, err)
+        return { metadata: null, error: messageOf(err) }
+      })
       lookupError = res.error
-      matchScore = res.matchScore ?? 0
-      usedApi = !!metadata && !res.fromCache
+      // A match let go of to be made anew, and nobody to make it: it was the best
+      // there is, and is what it was before. `later` is a type leaving it for the
+      // next scan to ask about.
+      putBack = !!known && !res.metadata && !!(res.error || res.later)
+      // Why the provider had no say in it, for `itemsRepo.lookupsLeft` to count.
+      if (res.later) lookupLeft = 'later'
+      else if (res.error) lookupLeft = res.unasked ? 'unasked' : 'failed'
+      metadata = putBack ? known.metadata : res.metadata
+      matchScore = putBack ? known.matchScore : res.matchScore ?? 0
+      usedApi = !putBack && !!metadata && !res.fromCache
       stale = !!res.stale
       refresh = res.refresh ?? null
     }
@@ -68,7 +82,7 @@ function createEnrichment(app) {
     let layoutError = null
     if (metadata) {
       try {
-        proposed = type.propose(item, metadata, libraryPath, { matchScore, pattern })
+        proposed = type.propose(item, metadata, libraryPath, { matchScore, pattern, putBack })
       } catch (err) {
         if (!(err instanceof templates.TemplateError)) throw err
         layoutError = err.message
@@ -83,6 +97,8 @@ function createEnrichment(app) {
         matchScore,
         item: {
           ...proposal,
+          // No surer than it was.
+          confidence: putBack ? Math.min(proposal.confidence, known.confidence) : proposal.confidence,
           proposedRelativePath,
           diff,
           // Any difference is offerable; `structural` is what separates a
@@ -95,15 +111,17 @@ function createEnrichment(app) {
           cosmetic: diff.cosmetic,
           issues: type.computeIssues(item, metadata, diff),
           lookupError: null,
+          lookupLeft,
           pending: false,
           edited: false,
         },
         usedApi,
-        lookupError: null,
+        // Counted against the scan, though the item has what it had.
+        lookupError,
       }
     }
 
-    return unresolved(item, type, { metadata: layoutError ? metadata : null, matchScore, layoutError, lookupError })
+    return unresolved(item, type, { metadata: layoutError ? metadata : null, matchScore, layoutError, lookupError: layoutError ? null : lookupError, lookupLeft })
   }
 
   // The hand edit this item carries, if it has one. An edit belongs to the item
@@ -144,7 +162,7 @@ function createEnrichment(app) {
           ...proposal, proposedRelativePath, diff, confidence: editedConfidence(metadata, proposal.confidence),
           changed: diff.changed, structural: diff.structural, cosmetic: false,
           issues: run.type.computeIssues(item, metadata, diff),
-          lookupError: null, pending: false, edited: true,
+          lookupError: null, lookupLeft: null, pending: false, edited: true,
         },
       }
     } catch (err) {
@@ -154,7 +172,7 @@ function createEnrichment(app) {
   }
 
   // An item with nowhere to go, saying why.
-  function unresolved(item, type, { metadata = null, matchScore = 0, layoutError = null, lookupError = null, edited = false } = {}) {
+  function unresolved(item, type, { metadata = null, matchScore = 0, layoutError = null, lookupError = null, lookupLeft = null, edited = false } = {}) {
     const issues = type.computeIssues(item, null)
     if (layoutError) {
       issues.push({ code: 'layout_unfillable', label: layoutError, severity: 'warning' })
@@ -177,6 +195,7 @@ function createEnrichment(app) {
         diff: null,
         issues,
         lookupError,
+        lookupLeft,
         pending: false,
         edited,
       },
@@ -267,6 +286,13 @@ function createEnrichment(app) {
     const staleTargets = new Map()
 
     run.pending = []
+    // The type's own, to remember what it asked and was not answered in this scan, and
+    // what the items it is to look up were matched to before.
+    run.asking = type.startLookups?.({
+      tracks: items.filter(item => !editFor(item, run, carriedOver))
+        .map(item => ({ item, metadata: carriedOver.get(item.relativePath)?.metadata ?? null })),
+      copied: run.copied ?? [],
+    }) ?? {}
     run.stats = () => ({
       analysed: done,
       discovered: items.length,
@@ -323,7 +349,7 @@ function createEnrichment(app) {
     if (enrichments.get(libraryId) === run) enrichments.delete(libraryId)
     unfinished.delete(run)
 
-    events.emit('metadata:done', { libraryId, scanId, ...progress() })
+    events.emit('metadata:done', { libraryId, scanId, ...progress(), ...itemsRepo.lookupsLeft(db, scanId) })
 
     // Not awaited: the library is already usable and this only warms the cache
     // for next time.
@@ -359,6 +385,7 @@ function createEnrichment(app) {
         metadata: item.metadata,
         // Null rather than 0: "unscored" is what lets a type judge for itself.
         matchScore: item.matchScore > 0 ? item.matchScore : null,
+        confidence: item.confidence,
       }
       if (item.metadata.asin) carried.set(item.metadata.asin, known)
       if (item.externalId) carried.set(item.externalId, known)

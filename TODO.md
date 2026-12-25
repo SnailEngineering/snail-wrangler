@@ -266,9 +266,10 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
 - [x] **A MusicBrainz record was kept without its tracks** when the search worked and the track list
       did not. *Verified live.* It is a failed lookup now, and records already kept like that are
       asked for again
-- [ ] **Which pressing of a record is picked is chance.** Every pressing of *The Dark Side of the Moon*
-      scores the same, so the first listed wins: a 2011 "Experience Edition", whose year and edition
-      then go in the folder name. Prefer the pressing whose track count, year or edition fits the files
+- [x] **Which pressing of a record was picked was chance.** Every pressing of *The Dark Side of the Moon*
+      scores the same, so the first listed won: a 2011 "Experience Edition", whose year and edition then went
+      in the folder name. `music/pressing.js` picks the one that fits the files and leaves the folder's name as
+      it is, and `own-pressing.js` keeps an album on one. At most 200 records a scan are asked about again
 - [x] **A title was cut at its first colon.** "STAR TREK: THE EUGENICS WARS, VOLUME #2" was filed as
       `STAR TREK [B002UZN2BW]`, and so would volume one be. `audiobooks/title.js` decides what is cut now. A
       folder that has the short title keeps it unless a volume number is gone, so one cut to `Star Trek`
@@ -333,6 +334,11 @@ A throwaway library, looked up with Audible and MusicBrainz for real. Movies and
       book's ASIN is offered that book's author and title at 100%, and is safe. Flag it and hold it from bulk
       where the two titles have next to nothing in common: below 0.2, and neither begins the other, a trial
       held no right book of 20,000 made up and 74% of the wrong ones. Try it on real folder names first
+- [ ] **An album is split where only some of its files are fully tagged,** or where one has a track the release
+      does not: those have no year from anywhere, and go to `X/` beside `1973 - X/`, safe at 90%
+- [ ] **Files numbered straight through two discs** are not placed on a record of two
+- [ ] **An album put off to the next scan** can be approved by hand, or by "Approve all matching", while its files
+      disagree about the pressing. "Select safe fixes" passes over it
 - [ ] **One author spelt two ways re-cases the shared folder on every scan:** "Ann Author" and "ann author"
 - [ ] **Undoing past a rescan leaves a row for a folder that is gone,** where a loose film had been given one
 - [ ] The summary offers no Undo when the only film in a batch was parted from its files. Move history does

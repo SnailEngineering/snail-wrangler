@@ -33,7 +33,7 @@ async function scanned(t, mediaType, files, seed) {
     await operations.scanLibrary(library.id)
     return done
   }
-  const h = { db, operations, root, library, scan, scanId: await scan() }
+  const h = { db, operations, events, root, library, scan, scanId: await scan() }
   h.at = rel => path.join(root, native(rel))
   h.items = () => operations.getPage(h.scanId, { filter: 'all', limit: 100000 }).items
   h.item = rel => h.items().find(item => item.relativePath === native(rel))

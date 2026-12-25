@@ -92,6 +92,7 @@ function createProgress(operations, events) {
       total: own && (lookups?.total ?? own.scan.discovered),
       lastError: own ? lookups?.error ?? null : phase === ended?.phase ? ended.error : null,
       scannedAt: scan?.scannedAt ?? null,
+      left: own?.scan ?? null,
     }
   }
 

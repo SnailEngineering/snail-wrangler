@@ -3,6 +3,7 @@ const { readTags, empty: noTags, NO_TAGS } = require('./tags')
 const { parseTrackName } = require('./track')
 const { parseAlbumFolder, discFromAlbum, isLive, isRemaster, isBoxSet } = require('./folder-name')
 const { albumKeyOf, artistFolderOf } = require('./detect')
+const { tracksNeeded } = require('./pressing')
 
 // The single most notable thing about a track, answered from its tags, its
 // name and its place. What the provider later disagrees with is an issue, not
@@ -46,7 +47,10 @@ function discOf({ tags, folderDisc, albumDisc, folderName }) {
 // What a folder of tracks amounts to. Everything here is decided once per
 // album and copied onto each of its tracks, which is also what makes one
 // provider lookup do for all of them.
-function summarise(tracks) {
+//
+// `all` is the record's tracks where its discs have a folder each, side by side: they
+// are one pressing, and have to be found to be.
+function summarise(tracks, all = tracks) {
   const tags = tracks.map(t => t.tags ?? NO_TAGS)
   const folderName = tracks[0]?.albumFolder ?? ''
   const parsed = parseAlbumFolder(folderName)
@@ -98,7 +102,19 @@ function summarise(tracks) {
     remaster: isRemaster(folderName) || (!!taggedAlbum && isRemaster(taggedAlbum)),
     untagged: tags.every(noTags),
     trackCount: tracks.length,
+    needed: tracksNeeded(all.map(track => {
+      const { track: number, disc, trackTitle } = numbering(track)
+      return { track: number, disc, title: trackTitle, total: track.tags?.trackTotal, folderName: track.folderName }
+    })),
   }
+}
+
+// What "Record (Disc 1)" and "Record (Disc 2)" share. Not where the tags have the disc
+// in the album's name as well: see `discOf`.
+function setOf(key, tracks) {
+  const [first] = tracks
+  if (first.albumDisc == null || tracks.some(t => discFromAlbum(t.tags?.album) != null)) return key
+  return JSON.stringify([key.slice(0, key.length - first.albumFolder.length), parseAlbumFolder(first.albumFolder).album.toLowerCase()])
 }
 
 // Which track this is: the tags first, then the folder and the file name.
@@ -150,8 +166,14 @@ async function classifyAll(items, { onProgress, isCancelled, concurrency = TAG_R
     groups.get(key).push(item)
   }
 
+  const sets = new Map()
+  for (const [key, tracks] of groups) {
+    const set = setOf(key, tracks)
+    sets.set(set, [...(sets.get(set) ?? []), ...tracks])
+  }
+
   const albums = new Map()
-  for (const [key, tracks] of groups) albums.set(key, summarise(tracks))
+  for (const [key, tracks] of groups) albums.set(key, summarise(tracks, sets.get(setOf(key, tracks))))
 
   return tagged.map(item => {
     const albumKey = albumKeyOf(item)
