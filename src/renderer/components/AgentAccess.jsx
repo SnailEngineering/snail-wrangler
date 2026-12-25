@@ -109,8 +109,12 @@ export default function AgentAccess({ onClose }) {
           </p>
           <p>Agents can start scans and look titles up online. They cannot move files or approve anything.</p>
           <p>
+            They can leave suggestions beside your items. A suggestion changes nothing until you accept
+            it, but an item an agent says is matched wrongly is left out when you approve many at once.
+          </p>
+          <p>
             A scan that an agent has started carries on after this is turned off. You can cancel it
-            in the library.
+            in the library. Suggestions stay too, until you decide about them.
           </p>
           <p>
             Film and television libraries are not shown to them, because TMDB's terms do not allow

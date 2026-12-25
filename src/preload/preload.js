@@ -80,6 +80,10 @@ contextBridge.exposeInMainWorld('electron', {
   // `suggestions`. Accepting answers the item as it then is.
   acceptSuggestion: (scanId, id) => invoke('suggestions:accept', scanId, id),
   dismissSuggestion: (scanId, id) => invoke('suggestions:dismiss', scanId, id),
+  // Those of these ids that are still there. Answers how many.
+  dismissSuggestions: (scanId, ids) => invoke('suggestions:dismiss-many', scanId, ids),
+  // Every one nobody has decided about: [{ id, path, state }].
+  getOpenSuggestions: (scanId, options) => invoke('suggestions:open', scanId, options),
 
   executeProposals: (scanId, approved) => invoke('proposals:execute', { scanId, approved }),
   previewProposal: (scanId, itemPath, overrides) =>
@@ -117,6 +121,8 @@ contextBridge.exposeInMainWorld('electron', {
   dismissInterrupted: libraryId => invoke('library:dismiss-interrupted', libraryId),
   onMetadataItem: on('metadata:item'),
   onMetadataDone: on('metadata:done'),
+  // Something was suggested, taken back or decided about: { libraryId }.
+  onSuggestionsChanged: on('suggestions:changed'),
   onExecuteProgress: on('execute:progress'),
   onUndoProgress: on('undo:progress'),
 })

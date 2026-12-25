@@ -107,6 +107,18 @@ net.Socket.prototype.connect = function (...args) {
   problem(`the main process tried to connect to ${to?.host ?? to?.path ?? to}`)
   throw new Error('e2e: no network')
 }
+// What a test says a provider has at an address is answered with here, and is all that is.
+const https = require('node:https')
+const { PassThrough } = require('node:stream')
+const provided = new Map()
+const get = https.get
+https.get = (url, options, onResponse) => {
+  const { href } = new URL(url)
+  if (!provided.has(href)) return get(url, options, onResponse)
+  const answer = Object.assign(new PassThrough(), { statusCode: 200, headers: {} })
+  setImmediate(() => { onResponse(answer); answer.end(JSON.stringify(provided.get(href))) })
+  return Object.assign(new PassThrough(), { setTimeout() {} })
+}
 // Asked for before index.js asks, so it is in place before there is a window.
 app.whenReady().then(() => {
   electron.session.defaultSession.webRequest.onBeforeRequest(({ url }, callback) => {
@@ -189,6 +201,17 @@ Module._load = function (request, ...rest) {
 const methods = {
   run: code => electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(code, true),
   copied: () => copied,
+  // The mouse as it is, which unlike a click by script is over whatever is there. `type` is
+  // mouseMove, mouseDown or mouseUp.
+  mouse: (type, x, y, clickCount) => electron.BrowserWindow.getAllWindows()[0].webContents.sendInputEvent({ type, x, y, button: 'left', clickCount }),
+  // The keyboard as it is, which presses the button that has the focus.
+  key: keyCode => {
+    const { webContents } = electron.BrowserWindow.getAllWindows()[0]
+    webContents.sendInputEvent({ type: 'keyDown', keyCode })
+    if (keyCode.length === 1 || keyCode === 'Enter') webContents.sendInputEvent({ type: 'char', keyCode })
+    webContents.sendInputEvent({ type: 'keyUp', keyCode })
+  },
+  size: (width, height) => electron.BrowserWindow.getAllWindows()[0].setContentSize(width, height),
   holdWalks: on => {
     letWalksGo()
     walksHeld = on ? new Promise(resolve => { letWalksGo = resolve }) : null
@@ -207,6 +230,7 @@ const methods = {
     muted.delete(channel)
     for (const tellIt of kept) tellIt()
   },
+  provide: (address, body) => { provided.set(new URL(address).href, body) },
   answer: (kind, value) => { answers[kind].push(value) },
   quit: () => { setImmediate(() => app.quit()) },
 }

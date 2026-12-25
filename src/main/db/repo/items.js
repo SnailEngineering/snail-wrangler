@@ -478,10 +478,10 @@ function bulkable(neverBulk, notBulk) {
 // round-trip or a near-certain title match, and the move is structural — a
 // title rename is a matter of taste even when the identification is certain.
 const SAFE_CONFIDENCE = 0.9
-const SAFE = `${FIXABLE} AND item.structural = 1 AND item.confidence >= ${SAFE_CONFIDENCE}`
+const SURE = `item.structural = 1 AND item.confidence >= ${SAFE_CONFIDENCE}`
 
 // Less whatever else the media type says is not, as a fragment like its filters'.
-const safe = notSafe => (notSafe ? `${SAFE} AND NOT (${notSafe})` : SAFE)
+const sure = notSafe => (notSafe ? `${SURE} AND NOT (${notSafe})` : SURE)
 
 function excludeClause(exclude) {
   if (!exclude?.length) return { sql: '', params: [] }
@@ -491,51 +491,63 @@ function excludeClause(exclude) {
   }
 }
 
-// Something that stands for exactly these items of a scan, whatever order they are in. When
-// the scan was begun goes in as well: one that is discarded leaves its id and those of its
-// items to the next.
-function setOf(db, scanId, ids) {
-  const { started_at: startedAt } = db.prepare('SELECT started_at FROM scan WHERE id = ?').get(scanId)
-  return crypto.createHash('sha256').update(`${scanId}\0${startedAt}\0`).update(Float64Array.from(ids).sort()).digest('hex').slice(0, 32)
+// A number for where an item would go, which is another for any other place.
+const placeOf = to => (to == null ? 0 : crypto.hash('sha1', to, 'buffer').readUIntLE(0, 6))
+
+// Items to be approved or cleared, each by its id and by where it would go: what was
+// counted for one place is not what is taken for another. In the order of their ids.
+function takenOf(rows) {
+  const taken = new Float64Array(rows.length * 2)
+  rows.sort((a, b) => a.id - b.id).forEach(({ id, to }, i) => { taken[2 * i] = id; taken[2 * i + 1] = placeOf(to) })
+  return taken
 }
-const idsIn = list => (list ? list.split(',').map(Number) : [])
+
+// Something that stands for exactly these items of a scan. When the scan was begun goes in
+// as well: one that is discarded leaves its id and those of its items to the next.
+function setOf(db, scanId, taken) {
+  const { started_at: startedAt } = db.prepare('SELECT started_at FROM scan WHERE id = ?').get(scanId)
+  return crypto.createHash('sha256').update(`${scanId}\0${startedAt}\0`).update(taken).digest('hex').slice(0, 32)
+}
+
+// The ids of those that would still go where they would have. Clearing is not of a place.
+function stillSo(db, scanId, taken) {
+  const places = new Map()
+  for (let i = 0; i < taken.length; i += 2) places.set(taken[i], taken[i + 1])
+  return db.prepare('SELECT id, proposed_rel_path AS "to" FROM item WHERE scan_id = ?').all(scanId)
+    .filter(({ id, to }) => places.has(id) && (places.get(id) === 0 || places.get(id) === placeOf(to))).map(({ id }) => id)
+}
 
 // What the bulk buttons need to label themselves, and what each of them would take. The
-// ids are had by the one look at each item that counting them takes.
+// items are had by the one look at each that counting them takes.
 function actions(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe, notBulk } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
   // Counted the way the buttons would actually select, so "Select safe fixes
-  // (5)" never turns out to mean three.
-  const undoubted = bulkable(neverBulk, notBulk)
-  const bulk = `${undoubted} AND NOT ${DOUBTED}`
+  // (5)" never turns out to mean three. Each thing is asked once of an item, since there
+  // can be twenty thousand, and they are counted again for as long as an agent goes on.
+  const rows = db.prepare(`
+    SELECT item.id, item.approved, item.proposed_rel_path AS "to", (${sure(notSafe)}) AS safe, ${DOUBTED} AS doubted
+    FROM item WHERE scan_id = ? AND ${sql}${ex.sql} AND ${FIXABLE} AND ${bulkable(neverBulk, notBulk)}
+  `).all(scanId, ...params, ...ex.params)
+  const free = rows.filter(row => !row.doubted)
   // What a button would take as well, had an agent not said that its match is wrong.
-  const leftOut = wanted => `SUM(CASE WHEN ${DOUBTED} AND item.approved = 0 AND ${wanted} AND ${undoubted} THEN 1 ELSE 0 END)`
-  const row = db.prepare(`
-    SELECT
-      SUM(CASE WHEN ${FIXABLE} AND ${bulk} THEN 1 ELSE 0 END) AS fixable,
-      SUM(CASE WHEN ${safe(notSafe)} AND ${bulk} THEN 1 ELSE 0 END) AS safe,
-      group_concat(CASE WHEN ${safe(notSafe)} AND ${bulk} AND item.approved = 0 THEN item.id END) AS unselectedSafe,
-      group_concat(CASE WHEN ${FIXABLE} AND ${bulk} AND item.approved = 0 THEN item.id END) AS unselected,
-      ${leftOut(safe(notSafe))} AS doubtedSafe,
-      ${leftOut(FIXABLE)} AS doubted
-    FROM item WHERE scan_id = ? AND ${sql}${ex.sql}
-  `).get(scanId, ...params, ...ex.params)
+  const doubted = rows.filter(row => row.doubted && !row.approved)
+  const unselected = free.filter(row => !row.approved)
   // Clearing takes in everything selected here, whatever put it there.
-  const { ids } = db.prepare(`SELECT group_concat(id) AS ids FROM item WHERE scan_id = ? AND approved = 1 AND ${sql}`)
-    .get(scanId, ...params)
-  const taken = { safe: idsIn(row.unselectedSafe), fixable: idsIn(row.unselected), clear: idsIn(ids) }
+  const selected = db.prepare(`SELECT id FROM item WHERE scan_id = ? AND approved = 1 AND ${sql}`).all(scanId, ...params)
+  const taken = { safe: takenOf(unselected.filter(row => row.safe)), fixable: takenOf(unselected), clear: takenOf(selected) }
   return {
     counts: {
-      fixable: row.fixable ?? 0,
-      safe: row.safe ?? 0,
-      unselectedSafe: taken.safe.length,
-      unselected: taken.fixable.length,
-      doubtedSafe: row.doubtedSafe ?? 0,
-      doubted: row.doubted ?? 0,
-      selected: taken.clear.length,
+      fixable: free.length,
+      safe: free.filter(row => row.safe).length,
+      unselectedSafe: taken.safe.length / 2,
+      unselected: unselected.length,
+      doubtedSafe: doubted.filter(row => row.safe).length,
+      doubted: doubted.length,
+      selected: selected.length,
     },
     sets: Object.fromEntries(Object.entries(taken).map(([mode, of]) => [mode, setOf(db, scanId, of)])),
+    taken,
   }
 }
 const actionCounts = (...asked) => actions(...asked).counts
@@ -557,30 +569,38 @@ function doubtedCount(db, scanId, { neverBulk, notBulk, exclude }) {
 // Bulk selection, done in SQL rather than by shipping the whole filtered list
 // to the renderer and back. `mode` mirrors the three buttons: approve
 // everything offerable, approve only the near-certain structural fixes, or
-// clear the selection for what is on screen. Answers the ids of what it changed.
-function takeMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe, notBulk } = {}) {
-  const { sql, params } = conditions({ filter, query, filters, searchFields })
+// clear the selection for what is on screen. `among` leaves out all but the items with
+// those ids. Answers what it changed, as `takenOf`.
+function takeMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe, notBulk, among = null } = {}) {
+  const { sql: matching, params: matched } = conditions({ filter, query, filters, searchFields })
+  const sql = among ? `${matching} AND item.id IN (SELECT value FROM json_each(?))` : matching
+  const params = among ? [...matched, json(among)] : matched
   const ex = excludeClause(exclude)
 
   if (mode === 'clear') {
-    return db.prepare(`
+    return takenOf(db.prepare(`
       UPDATE item SET approved = 0
       WHERE scan_id = ? AND approved = 1 AND rel_path IN (
         SELECT rel_path FROM item WHERE scan_id = ? AND ${sql}
       ) RETURNING id
-    `).all(scanId, scanId, ...params).map(r => r.id)
+    `).all(scanId, scanId, ...params))
   }
 
-  const predicate = mode === 'safe' ? safe(notSafe) : FIXABLE
-  return db.prepare(`
+  const predicate = mode === 'safe' ? `${FIXABLE} AND ${sure(notSafe)}` : FIXABLE
+  return takenOf(db.prepare(`
     UPDATE item SET approved = 1
     WHERE scan_id = ? AND approved = 0 AND rel_path IN (
       SELECT rel_path FROM item
       WHERE scan_id = ? AND ${sql}${ex.sql} AND ${predicate} AND ${bulkable(neverBulk, notBulk)} AND NOT ${DOUBTED}
-    ) RETURNING id
-  `).all(scanId, scanId, ...params, ...ex.params).map(r => r.id)
+    ) RETURNING id, proposed_rel_path AS "to"
+  `).all(scanId, scanId, ...params, ...ex.params))
 }
-const approveMatching = (...asked) => takeMatching(...asked).length
+// The ids of the items a filter and a search show.
+function idsMatching(db, scanId, wanted) {
+  const { sql, params } = conditions(wanted)
+  return db.prepare(`SELECT id FROM item WHERE scan_id = ? AND ${sql}`).all(scanId, ...params).map(r => r.id)
+}
+const approveMatching = (...asked) => takeMatching(...asked).length / 2
 
 function setApprovedOne(db, scanId, relPath, approved) {
   db.prepare(`UPDATE item SET approved = ? WHERE scan_id = ? AND rel_path = ? AND (? = 0 OR NOT (${IGNORED}))`)
@@ -736,7 +756,7 @@ function carryApprovals(db, fromScanId, toScanId) {
 module.exports = {
   insertMany, enrichMany, holdShared, lookupsLeft, listForScan, getByRelPath, getById, listApproved,
   setApproved, applyEdit, relocate, recaseFolder, respell, relPaths, relPathsByCase, STALE, countForScan,
-  counts, issueCounts, confidenceBands, page, actions, actionCounts, setOf, doubtedCount, takeMatching, approveMatching, setApprovedOne,
+  counts, issueCounts, confidenceBands, page, actions, actionCounts, setOf, stillSo, doubtedCount, takeMatching, idsMatching, approveMatching, setApprovedOne,
   approvedCount, waitingApproved, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,
 }

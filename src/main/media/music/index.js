@@ -101,7 +101,10 @@ const music = {
     },
   ],
   // What a picked record is known by, and what comes with it beside the form.
-  record: { id: 'releaseId', facts: ['releaseGroupId', 'coverUrl', 'discTotal', 'trackTotal'] },
+  record: {
+    id: 'releaseId', facts: ['releaseGroupId', 'coverUrl', 'discTotal', 'trackTotal'],
+    beside: [{ fact: 'discTotal', label: 'number of discs' }, { fact: 'trackTotal', label: 'number of tracks' }],
+  },
   // A record is searched for by its title, narrowed by who it is by.
   searchFrom: 'album',
   searchWith: 'albumArtist',

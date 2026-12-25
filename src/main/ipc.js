@@ -50,6 +50,8 @@ const channelsFor = (operations, agentAccess) => ({
 
   'suggestions:accept': operations.acceptSuggestion,
   'suggestions:dismiss': operations.dismissSuggestion,
+  'suggestions:dismiss-many': operations.dismissSuggestions,
+  'suggestions:open': operations.getOpenSuggestions,
 
   'metadata:search': operations.searchMetadata,
   'metadata:fetch-by-id': operations.fetchMetadataById,

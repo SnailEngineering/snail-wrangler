@@ -9,6 +9,8 @@ import { useState, useEffect, useRef, useCallback } from 'react'
 // library of any size navigable with j and k.
 
 const GROW_WHEN_WITHIN = 15
+// Long enough for a list that has just been read to be drawn.
+const STILL_MS = 150
 
 export default function useListNavigation({
   items, total, offset = 0,
@@ -20,6 +22,8 @@ export default function useListNavigation({
   // Jumping to an edge takes a round trip, so the cursor is parked until the
   // window it asked for has actually arrived.
   const [pendingEdge, setPendingEdge] = useState(null)
+  // When the cursor was last put somewhere without the list being scrolled to it.
+  const still = useRef(-Infinity)
   const containerRef = useRef(null)
   const sentinelRef = useRef(null)
 
@@ -60,6 +64,7 @@ export default function useListNavigation({
   }, [onLoadMore, hasMore, items.length])
 
   const move = useCallback(delta => {
+    still.current = -Infinity
     setCursor(prev => {
       const next = Math.max(0, Math.min(items.length - 1, (prev < 0 ? -1 : prev) + delta))
       // Keep the window ahead of the cursor so j never runs off the end.
@@ -69,10 +74,16 @@ export default function useListNavigation({
   }, [items.length, onLoadMore])
 
   useEffect(() => {
-    if (cursor < 0) return
+    if (cursor < 0 || performance.now() - still.current < STILL_MS) return
     const el = containerRef.current?.querySelector(`[data-index="${cursor}"]`)
     el?.scrollIntoView({ block: 'nearest' })
   }, [cursor, items.length])
+
+  // For whoever has the list where it should be already.
+  const pointAt = useCallback(at => {
+    still.current = performance.now()
+    setCursor(at)
+  }, [])
 
   useEffect(() => {
     function onKey(e) {
@@ -84,6 +95,15 @@ export default function useListNavigation({
       if (e.metaKey || e.ctrlKey || e.altKey) return
       // A dialog owns the keyboard while it is open.
       if (document.querySelector('.drawer-backdrop')) return
+
+      // On a button these press it, and where one was a moment ago, by what an agent did,
+      // they were meant for that. Neither is for the item with the cursor.
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (target.closest?.('button, a[href], summary')) return
+        if (target.closest?.('.agent-panel, .agent-news, .bulk-note')) { e.preventDefault(); return }
+      }
+      // From here on the keys are for the cursor, and not for a button clicked before.
+      if (['j', 'k', 'g', 'G', 'ArrowDown', 'ArrowUp'].includes(e.key)) containerRef.current?.focus({ preventScroll: true })
 
       switch (e.key) {
         case '/':
@@ -113,5 +133,5 @@ export default function useListNavigation({
     return () => window.removeEventListener('keydown', onKey)
   }, [cursor, items, move, offset, hasMore, onApprove, onEdit, onSearchFocus, onJumpToStart, onJumpToEnd])
 
-  return { cursor, setCursor, containerRef, sentinelRef, hasMore, loaded }
+  return { cursor, setCursor, pointAt, containerRef, sentinelRef, hasMore, loaded }
 }

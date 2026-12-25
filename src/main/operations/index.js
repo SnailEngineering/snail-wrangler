@@ -39,12 +39,12 @@ function createShared({ db, work, host, events }) {
 // `previewCorrection`, `suggest` and `withdraw` are for agents.
 function createOperations({ db, work, host, events = createEvents() }) {
   const shared = createShared({ db, work, host, events })
-  const items = itemOperations(shared)
+  const { suggestedItems, ...items } = itemOperations(shared)
   const { correctionFor, ...edits } = editOperations(shared)
   return {
     ...libraryOperations(shared), ...items, ...edits, ...scanOperations(shared), ...moveOperations(shared),
     // Accepting one is an approval, an edit or a choice of copy like any other.
-    ...suggestionOperations({ ...shared, ...items, ...edits, correctionFor }),
+    ...suggestionOperations({ ...shared, ...items, ...edits, correctionFor, suggestedItems }),
   }
 }
 

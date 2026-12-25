@@ -10,7 +10,7 @@
 
 // Cover art per media type: Audible's CDN for audiobooks, TMDB's own image
 // host for movies and TV, and the Internet Archive's Cover Art Archive for
-// music. The archive.org entries are both load-bearing, not redundant —
+// music. The three of those are all load-bearing, not redundant —
 // coverartarchive.org 307s to a bare archive.org URL, which itself 302s to
 // whichever numbered subdomain actually has the bytes (dn710101.ca.archive.org
 // and the like), so the wildcard covers the hop the bare origin cannot.
@@ -21,6 +21,7 @@ export const IMAGE_HOSTS = [
   'https://*.media-amazon.com',
   'https://*.ssl-images-amazon.com',
   'https://image.tmdb.org',
+  'https://coverartarchive.org',
   'https://archive.org',
   'https://*.archive.org',
 ].join(' ')

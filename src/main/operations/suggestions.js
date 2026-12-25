@@ -1,3 +1,4 @@
+const path = require('path')
 const session = require('../session')
 const mediaTypes = require('../media')
 const itemsRepo = require('../db/repo/items')
@@ -39,17 +40,28 @@ const TOLD_EVERY_MS = 500
 
 // A suggestion as it is on show, beside its item. `fields` is what would be different and
 // `was` what the item has for each of those now; `coverUrl` is of the record it was taken
-// from, if there was one. What else of that record would be taken over is not in here.
+// from, if there was one. `brings` is what else would be another once that record is used,
+// by what its type calls it, and null where there is no record.
 function onShow({ id, kind, payload: { fields = null, edit }, result, reason, agent, state, createdAt }, item, type) {
   const now = fields && startOf(item, type.editFields)
   return {
     id, kind, fields, was: fields && Object.fromEntries(Object.keys(fields).map(field => [field, now[field]])),
-    coverUrl: edit?.record?.coverUrl ?? null, proposedRelativePath: result, reason, agent, state, createdAt,
+    coverUrl: edit?.record?.coverUrl ?? null, brings: edit?.record ? broughtBy(edit, item, type) : null, proposedRelativePath: result, reason, agent, state, createdAt,
   }
 }
 
+// What the fields do not say of it: a record comes with more than the form has.
+function broughtBy(edit, item, type) {
+  const accepted = type.mergeOverrides(item, edit)
+  const said = (metadata, { fact, after = 0 }) => {
+    const value = metadata?.[fact] ?? ''
+    return JSON.stringify(Array.isArray(value) ? value.slice(after) : value).replace(/^\[\]$/, '""')
+  }
+  return (type.record.beside ?? []).filter(one => said(accepted, one) !== said(item.metadata, one)).map(one => one.label)
+}
+
 function suggestionOperations(app) {
-  const { db, work, events, libraryOfNewest, standingOf, duplicatesNow, writingSuggestions, copiesIn, getItem, approveItem, keepCopy, correctionFor, previewProposal, rebuildProposal } = app
+  const { db, work, events, libraryOfNewest, standingOf, duplicatesNow, writingSuggestions, copiesIn, getItem, approveItem, keepCopy, correctionFor, previewProposal, rebuildProposal, libraryOfScan, suggestedItems, flushLibrary } = app
 
   const rowAt = (library, scanId, itemPath) => {
     const relPath = typeof itemPath === 'string' ? session.relativeWithin(library.rootPath, itemPath) : null
@@ -248,7 +260,39 @@ function suggestionOperations(app) {
     return true
   }
 
-  return { suggest, withdraw, acceptSuggestion, dismissSuggestion }
+  // For a window: every one the owner has not decided about, as `{ id, path, state }`, to
+  // see whether what it has on show is still so. With a `query`, only those that can be
+  // accepted, of the items that search has on the agents' tab.
+  function getOpenSuggestions(scanId, { query = null } = {}) {
+    const library = libraryOfScan(scanId)
+    const read = () => suggestionsRepo.standings(db, scanId, standingOf(scanId))
+    let all = read()
+    // One whose card shows what was found is not to go on saying that it is looked up.
+    if (all.some(one => one.state === 'waiting')) {
+      flushLibrary(library)
+      all = read()
+    }
+    const within = query == null ? null : new Set(suggestedItems(scanId, query))
+    return all.filter(one => !within || (one.state === 'open' && within.has(one.itemId)))
+      .map(({ id, relPath, state }) => ({ id, path: path.join(library.rootPath, relPath), state }))
+  }
+
+  // Many at once, by their ids: what the owner was asked about and nothing that has come
+  // in, or taken the place of one, since. Answers how many there still were.
+  function dismissSuggestions(scanId, ids) {
+    const library = libraryOfNewest(scanId)
+    if (!Array.isArray(ids) || !ids.every(Number.isInteger)) throw new Error('Nothing was changed. Say which suggestions to dismiss.')
+    return telling(library, () => transaction(db, () => writingSuggestions(() => {
+      const found = [...new Set(ids)].map(id => suggestionsRepo.get(db, scanId, id)).filter(one => one?.status === 'open')
+      for (const { id, itemId, kind } of found) {
+        suggestionsRepo.settle(db, id, 'dismissed')
+        suggestionsRepo.forgetDismissed(db, itemId, kind, MOST_DISMISSED)
+      }
+      return found.length
+    })))
+  }
+
+  return { suggest, withdraw, acceptSuggestion, dismissSuggestion, dismissSuggestions, getOpenSuggestions }
 }
 
 module.exports = { suggestionOperations, onShow }

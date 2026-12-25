@@ -109,13 +109,20 @@ async function launch(fixture, { quitAt = [] } = {}) {
     run,
     ends,
     answer: (kind, value) => ask('answer', kind, value),
+    // What a provider has at an address, which is not asked.
+    provide: (address, body) => ask('provide', address, body),
     // What the app has put on the clipboard, which is not the real one.
     copied: () => ask('copied'),
+    mouse: (type, x, y, clickCount = 1) => ask('mouse', type, Math.round(x), Math.round(y), clickCount),
+    // One at a time, by Electron's name for it: 'j', 'Space', 'Enter', 'Tab'.
+    key: keyCode => ask('key', keyCode),
+    size: (width, height) => ask('size', width, height),
     // What a test can hold up, or keep from the window: see app.js.
     holdWalks: on => ask('holdWalks', on),
     holdAnswers: channel => ask('holdAnswers', channel),
     letAnswerGo: (channel, n) => ask('letAnswerGo', channel, n),
     answersHeld: (channel, n) => until(async () => await ask('answersHeld', channel) >= n, () => `never had ${n} of ${channel} to answer`),
+    howManyHeld: channel => ask('answersHeld', channel),
     mute: (channel, on) => ask('mute', channel, on),
     // As a crash would end it.
     async kill() {

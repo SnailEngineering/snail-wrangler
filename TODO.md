@@ -797,3 +797,11 @@ a library has its own), the repo rename (done in Phase 10), scan
 retention (three per library), the add-library flow's display name (prefilled with the media
 type's), and Plex vs Jellyfin (one organizer with a preset per library — a second convention is a
 row in `templates`, not a second kind of library).
+- [x] **Space or Enter on a focused button acted on another item,** the one with the list's cursor. *Reproduced,* in main
+      too. A press on a card half out of view scrolled the list and was lost, and music covers were blocked,
+      since `coverartarchive.org` was not among the image hosts. No live cover has been looked at in the window
+- [ ] **The list may jump back to the cursor's card** when more items load while scrolling with the wheel. From
+      reading the code
+- [ ] **Counts can be some seconds old while an agent goes on suggesting,** 4 to 5 at 20,000 items: counting them
+      holds up the main process, so it rests in between. A bulk click takes only what was counted
+- [ ] **Suggestions have not been tried with a real screen reader**

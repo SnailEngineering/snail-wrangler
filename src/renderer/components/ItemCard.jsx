@@ -1,5 +1,6 @@
 import React from 'react'
 import PathDiff from './PathDiff'
+import AgentSuggestion from './AgentSuggestion'
 import { valueAt } from '../../shared/fields.mjs'
 import { fileMoves } from '../../shared/sidecars.mjs'
 import { standing, standingInputs } from '../../shared/review.mjs'
@@ -26,6 +27,7 @@ function describeDiff(diff, type) {
 export default function ItemCard({
   item, type, approved, onToggle, onEdit, index, focused, onFocus,
   suppressed, duplicate, onChooseKeeper, onIgnore,
+  suggestionShown, onAccept, onDismiss,
 }) {
   const { metadata, issues, confidence, diff } = item
 
@@ -145,6 +147,18 @@ export default function ItemCard({
             </div>
           </div>
         )}
+
+        {item.suggestions?.map(suggestion => (
+          <AgentSuggestion
+            key={suggestion.id}
+            suggestion={suggestion}
+            item={item}
+            type={type}
+            {...suggestionShown(suggestion, item)}
+            onAccept={onAccept}
+            onDismiss={onDismiss}
+          />
+        ))}
       </div>
 
       <div className="card-right">

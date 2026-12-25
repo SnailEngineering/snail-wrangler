@@ -9,7 +9,7 @@ const ENVELOPE = {
 
 // `era` is 'handshake' for clients that open with `initialize`, and 'newest' for
 // those that say who they are in every request instead.
-function connect({ send, receive, era = 'handshake' }) {
+function connect({ send, receive, era = 'handshake', name = 'test' }) {
   const waiting = new Map()
   const lines = []
   let rest = ''
@@ -36,7 +36,7 @@ function connect({ send, receive, era = 'handshake' }) {
   async function open() {
     if (era === 'newest') return (await request('server/discover')).result
     const { result } = await request('initialize', {
-      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' },
+      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name, version: '1' },
     })
     write({ method: 'notifications/initialized' })
     return result

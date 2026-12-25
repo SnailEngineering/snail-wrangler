@@ -43,10 +43,10 @@ const MAY_NOT = {
   'edits, sets aside or keeps a copy': ['rebuildProposal', 'ignoreItem', 'keepCopy'],
   'stops, discards or clears': ['cancelScan', 'clearScan', 'clearCache', 'dismissInterrupted'],
   'adds, removes or sets up a library': ['addLibrary', 'updateLibrary', 'removeLibrary', 'setActiveLibrary', 'checkRoot', 'inspectRoot', 'previewLayout'],
-  'settings, credentials, or a window\'s own': ['getSettings', 'saveSettings', 'getSharedCredentials', 'forgetSharedCredential', 'getActiveLibrary', 'getCacheStats', 'openFolderDialog'],
+  'settings, credentials, or a window\'s own': ['getSettings', 'saveSettings', 'getSharedCredentials', 'forgetSharedCredential', 'getActiveLibrary', 'getCacheStats', 'openFolderDialog', 'getOpenSuggestions'],
   'takes a provider\'s record from whoever asks': ['previewProposal'],
   'writes a file': ['exportPlan'],
-  'decides about a suggestion': ['acceptSuggestion', 'dismissSuggestion'],
+  'decides about a suggestion': ['acceptSuggestion', 'dismissSuggestion', 'dismissSuggestions'],
 }
 
 test('reach: every operation is one an agent may have, or one it may not', () => {

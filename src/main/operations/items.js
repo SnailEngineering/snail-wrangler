@@ -11,6 +11,9 @@ const scansRepo = require('../db/repo/scans')
 const suggestionsRepo = require('../db/repo/suggestions')
 const { onShow } = require('./suggestions')
 
+// Three for each time they are counted, which while lookups run is every moment.
+const MOST_COUNTED = 30
+
 // The review screen: its pages and counts, approvals, duplicates and the exported plan.
 function itemOperations(app) {
   const { db, work, host, libraryOfScan, libraryOfNewest, toRelative, holdBefore, getDuplicates, duplicatesNow, standingOf } = app
@@ -89,12 +92,25 @@ function itemOperations(app) {
     return { libraryId, scanId, item: { ...item, matchScore: row.matchScore } }
   }
 
+  // What the last few sets that were counted had in them, by what stands for each.
+  const counted = new Map()
+  function remember(sets, taken) {
+    for (const [mode, set] of Object.entries(sets)) {
+      counted.delete(set)
+      counted.set(set, taken[mode])
+    }
+    for (const set of counted.keys()) {
+      if (counted.size <= MOST_COUNTED) break
+      counted.delete(set)
+    }
+  }
+
   // `sets` has something for each mode of `approveMatching` that stands for the very items
   // it would take, to be given back to it as `expected`.
   function getActionCounts(scanId, options) {
     const library = libraryOfScan(scanId)
     const root = library.rootPath
-    const { counts, sets } = itemsRepo.actions(db, scanId, {
+    const { counts, sets, taken } = itemsRepo.actions(db, scanId, {
       ...options,
       filters: filtersFor(library, scanId),
       searchFields: searchFieldsFor(library),
@@ -103,6 +119,7 @@ function itemOperations(app) {
       notBulk: notBulkFor(library, options?.filter),
       exclude: toRelative(root, options?.exclude),
     })
+    remember(sets, taken)
     return {
       ...counts, sets,
       approved: itemsRepo.approvedCount(db, scanId),
@@ -120,9 +137,16 @@ function itemOperations(app) {
 
   // `expected` is what `getActionCounts` had among its `sets` for this. If it would now take
   // any other items, by what an agent or a lookup did in the meantime, it takes none.
-  function approveMatching(scanId, { expected = null, ...options } = {}) {
+  //
+  // With `orFewer` it takes those that were counted and still would be taken, to the same
+  // place, and nothing that has come to be since: while lookups run there is always something new, and a set
+  // that has to be the same to the last item would hardly ever be. One that was counted too
+  // long ago to be remembered is held to that.
+  function approveMatching(scanId, { expected = null, orFewer = false, ...options } = {}) {
     const library = libraryOfNewest(scanId)
     holdBefore(library.id, scanId)
+    const known = orFewer ? counted.get(expected) : null
+    const among = known ? itemsRepo.stillSo(db, scanId, known) : null
     return transaction(db, () => {
       const taken = itemsRepo.takeMatching(db, scanId, {
         ...options,
@@ -132,11 +156,12 @@ function itemOperations(app) {
         notSafe: notSafeFor(library),
         notBulk: notBulkFor(library, options.filter),
         exclude: toRelative(library.rootPath, options.exclude),
+        among,
       })
-      if (expected != null && itemsRepo.setOf(db, scanId, taken) !== expected) {
+      if (!among && expected != null && itemsRepo.setOf(db, scanId, taken) !== expected) {
         throw new Error('Nothing was changed. The items this would take are no longer the ones it was counted from. Look over the list, then try again.')
       }
-      return taken.length
+      return taken.length / 2
     })
   }
 
@@ -226,8 +251,14 @@ function itemOperations(app) {
     return { saved: true, filePath, count: rows.length }
   }
 
+  // The items the agents' tab has for a search, by their rows.
+  function suggestedItems(scanId, query) {
+    const library = libraryOfScan(scanId)
+    return itemsRepo.idsMatching(db, scanId, { filter: filters.AGENT_TAB, query, filters: filtersFor(library, scanId), searchFields: searchFieldsFor(library) })
+  }
+
   return {
-    getFilters, getCounts, getTallies, getPage, getItem, getActionCounts, approveItem, approveMatching, getApproved,
+    suggestedItems, getFilters, getCounts, getTallies, getPage, getItem, getActionCounts, approveItem, approveMatching, getApproved,
     ignoreItem, getDuplicates, keepCopy, exportPlan,
   }
 }

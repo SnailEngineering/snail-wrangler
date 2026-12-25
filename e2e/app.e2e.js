@@ -10,6 +10,7 @@ const { launch } = require('./driver')
 const { fixture, filesIn, book } = require('./fixtures')
 const { readLog } = require('../src/main/executor')
 const { connect } = require('../test/support/mcp')
+const suggestionsRepo = require('../src/main/db/repo/suggestions')
 
 // Longer than any wait inside, which says more about what went wrong.
 const LIMIT = { timeout: 120000 }
@@ -387,7 +388,7 @@ async function letAgentsIn(app) {
 }
 
 // An agent, started with that as it stands: a command by the system's own shell.
-async function agentBy(f, setup) {
+async function agentBy(f, setup, name = undefined) {
   const stdio = ['pipe', 'pipe', 'pipe']
   const { command, args, env } = setup.startsWith('{') ? JSON.parse(setup).mcpServers['snail-wrangler'] : {}
   const child = command ? spawn(command, args, { env: { ...process.env, ...env }, stdio }) : spawn(setup, { shell: true, stdio })
@@ -397,7 +398,7 @@ async function agentBy(f, setup) {
   const ended = new Promise(resolve => child.on('close', code => resolve({ code, said })))
   // One whose app has gone goes by itself.
   f.atEnd(() => { child.stdin.end() })
-  const client = connect({ send: child.stdin, receive: child.stdout })
+  const client = connect({ send: child.stdin, receive: child.stdout, name })
   const opened = await Promise.race([client.open(), ended.then(({ said }) => { throw new Error(`the launcher ended: ${said}`) })])
   // Scans, and waits until it is over.
   const scan = async args => {
@@ -442,7 +443,7 @@ test('agents are let in from the window, look and scan while it is on, and move 
 
   await app.run(`document.querySelector('.topbar-btn').focus()`)
   await app.click('Agent access…')
-  await app.see(/Agents you connect can read your audiobook and music libraries: file names, folder paths and what they were matched to\. If an agent uses a cloud model, those are sent to it\. Agents can start scans and look titles up online\. They cannot move files or approve anything\. A scan that an agent has started carries on after this is turned off\. You can cancel it in the library\. Film and television libraries are not shown to them, because TMDB's terms do not allow its data to be used with AI\./)
+  await app.see(/Agents you connect can read your audiobook and music libraries: file names, folder paths and what they were matched to\. If an agent uses a cloud model, those are sent to it\. Agents can start scans and look titles up online\. They cannot move files or approve anything\. They can leave suggestions beside your items\. A suggestion changes nothing until you accept it, but an item an agent says is matched wrongly is left out when you approve many at once\. A scan that an agent has started carries on after this is turned off\. You can cancel it in the library\. Suggestions stay too, until you decide about them\. Film and television libraries are not shown to them, because TMDB's terms do not allow its data to be used with AI\./)
   assert.equal(await app.run(`document.querySelector('[role=dialog] input').checked`), false, 'it is off')
   await app.until(`document.activeElement === document.querySelector('[role=dialog] input')`, 'the focus on the switch')
   assert.equal(await app.run(`!!document.querySelector('.agent-command')`), false)
@@ -762,5 +763,552 @@ test('the list is where it was once its scan has been replaced', LIMIT, async t 
   await app.mute('metadata:done', false)
   await new Promise(resolve => setTimeout(resolve, 500))
   assert.match(await app.run(first), /Title 30/)
+  await app.close()
+})
+
+// --- what an agent suggests -------------------------------------------------------
+
+const COVER = colour => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="60" height="60"><rect width="60" height="60" fill="${colour}"/></svg>`)}`
+const NUMBERS = ['One', 'Two', 'Three', 'Four', 'Five', 'Six']
+const asinOf = title => `B00000000${NUMBERS.indexOf(title) + 1}`
+
+// The review screen of a library that an agent has scanned, and the agent. `rel` is where
+// the book of a title is, and `suggest` leaves something with it.
+async function suggesting(t, { files = NUMBERS.slice(0, 4).map(title => `Books/${title} [${asinOf(title)}]/a.m4b`), name = 'Claude Code' } = {}) {
+  const f = fixture(t)
+  const root = f.library('Audio', files)
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' })
+    for (const title of NUMBERS) cache('audnexus').setById(asinOf(title), { metadata: book(asinOf(title), title, { coverUrl: COVER('teal') }) })
+  })
+  const app = await launch(f)
+  await app.provide('https://api.audnex.us/books/B000000099', {
+    asin: 'B000000099', title: 'Other', authors: [{ name: 'Ben Writer' }, { name: 'Cee Other' }], narrators: [{ name: 'Dee Reader' }],
+    seriesPrimary: { name: 'Tales', position: '2' }, image: COVER('crimson'),
+  })
+  const agent = await agentBy(f, await letAgentsIn(app), name)
+  const [{ id }] = (await agent.ask('list_libraries')).libraries
+  await agent.scan({ library_id: id })
+  await app.click('Open library →', library('Audio'))
+  await app.see(/Approve all matching/)
+  const refOf = async (title, where = '') => {
+    const { items } = await agent.ask('find_items', { library_id: id, query: title })
+    return items.find(item => item.path.includes(title) && item.path.includes(where)).item
+  }
+  const suggest = async (title, kind = 'approve', more = {}, where) =>
+    agent.ask('suggest', { item: await refOf(title, where), kind, reason: 'It fits.', ...more })
+  const withdraw = async (title, kind) => agent.ask('withdraw_suggestion', { item: await refOf(title), kind })
+  return { f, app, agent, root, id, suggest, withdraw, refOf }
+}
+const panel = text => ({ selector: '.agent-panel', text })
+const AGENTS = /^Agent suggestions\s*\d+$/
+const panelIn = title => `[...document.querySelectorAll('.item-card')].find(c => c.textContent.includes(${JSON.stringify(title)}))?.querySelector('.agent-panel')`
+const find = (app, text) => app.run(`(() => {
+  const box = document.querySelector('.library-search')
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(box, ${JSON.stringify(text)})
+  box.dispatchEvent(new Event('input', { bubbles: true }))
+})()`)
+// How far from the top of the window something is, once it is drawn.
+const topOf = (app, what) => app.run(`new Promise(done => requestAnimationFrame(() => done((${what}).getBoundingClientRect().top)))`)
+
+test('what an agent suggests is on the card, and only what the owner accepts is done', LIMIT, async t => {
+  const { app, agent, root, id, suggest } = await suggesting(t)
+  const before = filesIn(root)
+  assert.equal(await app.run(`document.body.innerText.includes('Agent suggestions')`), false, 'no tab with nothing in it')
+  const markup = 'See <b>this</b> <img src=x onerror=alert(1)> **now** at https://example.com [link](https://example.com)'
+  await suggest('One', 'approve', { reason: markup })
+  await suggest('Two', 'approve', { reason: 'Two is right.' })
+  await app.see(/2 suggestions from an agent have come in since this list was read\. Show them/)
+  assert.equal(await app.run(`document.querySelectorAll('.agent-panel').length`), 0, 'the list is left alone')
+  await app.click('Show them')
+  await app.see(/An agent calling itself “Claude Code” suggests approving this move\. Its reason:/)
+  assert.equal(await app.run(`${panelIn('One [')}.querySelector('.agent-reason').textContent`), `“${markup}”`)
+  assert.equal(await app.run(`${panelIn('One [')}.querySelector('.agent-reason').childElementCount`), 0)
+  assert.equal(await app.run(`document.activeElement.className`), 'item-list')
+
+  // Accepted, by the keyboard: the focus goes to what came of it.
+  await app.run(`${panelIn('One [')}.querySelector('.agent-accept').focus()`)
+  const place = await topOf(app, `${panelIn('Two [')}`)
+  await app.click('Approve this move', panel('See <b>'))
+  await app.see(/Approved\. Nothing is moved until you press Fix\./)
+  assert.equal(await app.run(`document.activeElement.className`), 'agent-note')
+  assert.equal(await topOf(app, `${panelIn('Two [')}`), place, 'and nothing has moved up')
+  await app.see(/1 approved/)
+  assert.deepEqual(filesIn(root), before)
+
+  // The other is dismissed on the tab, which says that there are none left.
+  await app.click(AGENTS)
+  await app.until(`document.querySelectorAll('.item-card').length === 1`, 'the one on the tab')
+  assert.match(await app.run(`[...document.querySelectorAll('.bulk-bar button')].find(b => b.textContent.startsWith('Approve all')).title`), /one at a time/)
+  await app.click('Dismiss', panel('Two is right.'))
+  await app.see(/Dismissed\. It stays so if an agent suggests the same again\./)
+  await app.see(/There are no suggestions left to decide about\. Go to “Needs attention”/)
+  await app.click('Go to “Needs attention”')
+  await app.until(`![...document.querySelectorAll('.filter-tab')].some(tab => tab.textContent.startsWith('Agent'))`, 'the tab gone')
+  assert.equal((await suggest('Two', 'approve')).suggestion.state, 'dismissed')
+
+  await app.click('Fix 1 item')
+  await app.click('Move 1 folder', dialog)
+  await app.see(/Done\s*1\s*moved/)
+  assert.ok('Ann Author/One [B000000001]/a.m4b' in filesIn(root))
+  await app.click('Undo 1 move')
+  await app.click(/^Click again|^Confirm/)
+  await app.see(/Reverted 1 of 1 moves/)
+  assert.deepEqual(filesIn(root), before)
+
+  // Scanned again, it stays dismissed.
+  await app.click(/^Back to library/)
+  await agent.scan({ library_id: id, folder: 'Books' })
+  await app.see(/this is the new list/)
+  await suggest('Two', 'approve')
+  await new Promise(resolve => setTimeout(resolve, 700))
+  assert.equal(await app.run(`document.querySelectorAll('.agent-panel').length + document.querySelector('.agent-news').childElementCount`), 0)
+  await app.close()
+})
+
+test('another match says all that it changes, and is used without the move being approved', LIMIT, async t => {
+  const { app, suggest } = await suggesting(t, { name: 'X” suggests nothing. “Approved by owner' })
+  await suggest('One', 'rematch', { provider_id: 'B000000099', reason: 'The folder has the wrong ID.' })
+  await app.click('Show it')
+  await app.see(/An agent calling itself “X' suggests nothing\. 'Approved by owner” suggests other details for this item\. Its reason:/)
+  const rows = `[...document.querySelectorAll('.agent-fields tbody tr')].map(row => [...row.children].map(cell => cell.textContent))`
+  assert.deepEqual(await app.run(rows), [
+    ['Author', 'Ann Author', 'Ben Writer'], ['Title', 'One', 'Other'], ['Series', 'none', 'Tales'], ['Series #', 'none', '2'], ['ASIN', 'B000000001', 'B000000099'], ['Cover', '', ''],
+  ])
+  assert.equal(await app.run(`document.querySelectorAll('.agent-fields img').length`), 2)
+  await app.see(/The rest of that record comes with it, and changes the narrators and co-authors\./)
+  assert.ok(await app.run(`document.querySelector('.library-view').scrollHeight <= innerHeight`), 'nothing sticks out of the list')
+  await app.see(/It would go somewhere else than is proposed now: now Books \/ One \[B000000001\] new Ben Writer/i)
+  await app.see(/This does not approve the move\. You do that afterwards\./)
+
+  // It is not in what is approved together, and that is said beside the button.
+  await app.click(/^1 left out, doubted by an agent/)
+  await app.until(`document.querySelector('.filter-tab.active').textContent.startsWith('Agent')`, 'the tab with it')
+  // `a` is for the item, and never for the match.
+  await app.run(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'j' })); null`)
+  await app.until(`document.querySelector('.item-card.focused')`, 'the cursor')
+  for (const n of [1, 0]) {
+    await app.run(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' })); null`)
+    await app.see(new RegExp(`${n} approved`))
+  }
+  assert.ok(await app.run(`!!document.querySelector('.agent-accept')`))
+
+  const place = await topOf(app, `document.querySelector('.agent-panel')`)
+  await app.click('Use this match')
+  await app.see(/This match is used now\. The move is not approved yet: look at where it would go, then approve it\./)
+  await app.see(/0 approved/)
+  assert.ok(Math.abs(await topOf(app, `document.querySelector('.agent-panel')`) - place) < 60)
+  await app.click('Approve', card('Other'))
+  await app.see(/1 approved/)
+  await app.close()
+})
+
+test('a suggestion about one of several copies is beside what is said of them', LIMIT, async t => {
+  const files = ['Books/One [B000000001]/a.m4b', 'Copies/One [B000000001]/a.m4b', 'Books/Two [B000000002]/a.m4b']
+  const { app, agent, id } = await suggesting(t, { files })
+  const { groups } = await agent.ask('list_duplicates', { library_id: id })
+  const spare = groups[0].copies.find(copy => !copy.kept && copy.path !== groups[0].suggested?.path) ?? groups[0].copies[1]
+  const wanted = await app.run(`[...document.querySelectorAll('.item-card')].find(c => /Another copy is the one being kept/.test(c.textContent))?.querySelector('.path-segments').textContent`)
+  assert.ok(wanted && spare)
+  const { items } = await agent.ask('find_items', { library_id: id, query: 'One' })
+  const other = items.find(item => item.path.replace(/[\\/]/g, '/') === wanted)
+  await agent.ask('suggest', { item: other.item, kind: 'keep_copy', reason: 'This one is whole.' })
+  await agent.ask('suggest', { item: other.item, kind: 'rematch', fields: { title: 'One, Whole' }, reason: 'It is another cut.' })
+  await app.click('Show them')
+  await app.see(/suggests keeping this copy/)
+  assert.equal(await app.run(`document.querySelectorAll('.agent-panel').length`), 2)
+  await app.click('Keep this copy')
+  await app.see(/This is the copy being kept now\./)
+  await app.see(/This is the one being kept\./)
+  assert.ok(await app.run(`!!document.querySelector('.agent-accept')`), 'the other one is still to be decided about')
+  await app.close()
+})
+
+test('while an agent goes on, the list stays under the pointer and a click is for what was on show', LIMIT, async t => {
+  const { app, suggest, withdraw } = await suggesting(t, { files: NUMBERS.map(title => `Books/${title} [${asinOf(title)}]/a.m4b`) })
+  // In the order of the list: Five, Four, One, Six, Three, Two.
+  await suggest('One', 'approve', { reason: 'As it was on show.' })
+  for (const title of ['Two', 'Three', 'Six']) await suggest(title)
+  await app.size(900, 600)
+  await app.click(AGENTS)
+  await app.until(`document.querySelectorAll('.agent-panel').length === 4`, 'all of them')
+  const at = await app.run(`(() => { const r = ${panelIn('One [')}.querySelector('.agent-accept').getBoundingClientRect(); return [r.left + 9, r.top + 9] })()`)
+  await app.mouse('mouseMove', at[0], at[1])
+
+  // Above it, in its place, and taken back.
+  await suggest('Five'); await suggest('Four')
+  await suggest('One', 'approve', { reason: 'Put in its place.' })
+  await app.see(/3 suggestions from an agent have come in/)
+  await app.see(/An agent has taken this back or put something else in its place, so there is nothing to accept here\./)
+  assert.equal(await app.run(`document.querySelectorAll('.item-card').length`), 4)
+  assert.equal(await app.run(`document.elementFromPoint(${at[0]}, ${at[1]}).closest('.item-card').textContent.includes('One [')`), true)
+  for (const type of ['mouseDown', 'mouseUp']) await app.mouse(type, at[0], at[1])
+  await new Promise(resolve => setTimeout(resolve, 300))
+  await app.see(/0 approved/)
+  await withdraw('Two', 'approve')
+  await app.until(`document.querySelectorAll('.agent-accept').length === 2`, 'two to accept')
+
+  // Shown when asked for, with the cursor on the item that it was on.
+  await app.run(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k' })); null`)
+  await app.until(`document.querySelector('.item-card.focused')?.textContent.includes('One [')`, 'the cursor on One')
+  const place = await topOf(app, `${panelIn('One [')}`)
+  await app.click('Show them')
+  await app.until(`document.querySelectorAll('.agent-accept').length === 5`, 'all five')
+  assert.ok(Math.abs(await topOf(app, `${panelIn('One [')}`) - place) < 1, 'where it was, with two more above it')
+  assert.ok(await app.run(`document.querySelector('.item-card.focused').textContent.includes('Put in its place.')`))
+
+  // One that has come to a pointer that lies still is not clicked. This one is where the
+  // pointer was put before it was there.
+  await app.size(1280, 860)
+  const next = await app.run(`(() => { document.querySelector('.item-list').scrollTop = 0; const r = document.querySelectorAll('.agent-accept')[1].getBoundingClientRect(); return [r.left + 9, r.top + 9] })()`)
+  await find(app, 'nothing is called this')
+  await app.see(/Nothing matches/)
+  await app.mouse('mouseMove', next[0], next[1])
+  await find(app, '')
+  await app.until(`document.elementFromPoint(${next[0]}, ${next[1]})?.closest('.agent-accept')`, 'the button under the pointer')
+  for (const type of ['mouseDown', 'mouseUp']) await app.mouse(type, next[0], next[1])
+  await new Promise(resolve => setTimeout(resolve, 700))
+  await app.see(/0 approved/)
+  for (const type of ['mouseDown', 'mouseUp']) await app.mouse(type, next[0], next[1])
+  await app.see(/1 approved/)
+  await app.close()
+})
+
+test('an agent leaves an open drawer alone, and what it suggested stays when it is shut out', LIMIT, async t => {
+  const { app, agent, suggest } = await suggesting(t)
+  await app.click(/^Edit/, card('Two ['))
+  await type(app, 'Title', 'Typed by hand')
+  const title = `[...document.querySelectorAll('[role=dialog] label')].find(l => l.firstChild.textContent === 'Title').querySelector('input')`
+  await app.run(`${title}.focus()`)
+  await suggest('Two', 'rematch', { fields: { title: 'Zwei' } })
+  await app.see(/1 suggestion from an agent has come in/)
+  assert.deepEqual(await app.run(`[document.activeElement === ${title}, ${title}.value]`), [true, 'Typed by hand'])
+  await app.click('Apply', dialog)
+  await app.see(/Typed by hand/)
+
+  await suggest('Three', 'approve', { reason: 'Left behind.' })
+  await app.click('Back to all libraries')
+  await app.click('Agent access…')
+  await turn(app, false)
+  await agent.ended
+  await app.click('Close', dialog)
+  await app.click('Open library →', library('Audio'))
+  await app.click(AGENTS)
+  await app.see(/Left behind\./)
+  await app.click('Approve this move')
+  await app.see(/1 approved/)
+  await app.close()
+})
+
+test('the bulk buttons take what they counted and nothing since, and say what an agent holds out', LIMIT, async t => {
+  const { app, suggest, withdraw } = await suggesting(t)
+  await suggest('One', 'rematch', { fields: { title: 'Uno' }, reason: 'It is Spanish.' })
+  await app.see(/1 left out, doubted by an agent/)
+  await app.see(/Approve all matching \(3\)/)
+  // The window has not heard yet that one is free again and another is not.
+  await app.mute('suggestions:changed', true)
+  await withdraw('One', 'rematch')
+  await suggest('Two', 'rematch', { fields: { title: 'Dos' }, reason: 'It is Spanish.' })
+  await app.click('Approve all matching (3)')
+  await app.see(/Approved 2 of the 3 items counted\. The other one has changed since, and was left alone\./)
+  await app.see(/2 approved/)
+  await app.mute('suggestions:changed', false)
+  await app.see(/Approve all matching \(1\)/)
+
+  // All at once, after a question, and none that has come in since it was asked.
+  await suggest('One', 'approve')
+  await app.click(AGENTS)
+  await app.click('Dismiss all…')
+  await app.see(/Dismiss 2 suggestions\?/)
+  await suggest('Four', 'rematch', { fields: { title: 'Cuatro' }, reason: 'Just now.' })
+  await app.run(`document.querySelector('[role=dialog] .primary').click()`)
+  await app.see(/Just now\./)
+  assert.equal(await app.run(`document.querySelectorAll('.agent-panel').length`), 1)
+  await app.click('Dismiss all…')
+  await app.click('Dismiss 1 suggestion', dialog)
+  await app.see(/There are no suggestions left to decide about\. Go to/)
+  await app.close()
+})
+
+const buttonIn = (title, label) => `[...document.querySelectorAll('.item-card')].find(c => c.textContent.includes(${JSON.stringify(title)}))?.querySelectorAll('button').values().find(b => b.textContent === ${JSON.stringify(label)})`
+const focusOn = (app, what) => app.run(`(${what}).focus(); null`)
+const cursorOn = title => `!!document.querySelector('.item-card.focused')?.textContent.includes(${JSON.stringify(title)})`
+const still = ms => new Promise(resolve => setTimeout(resolve, ms))
+
+test('nothing an agent does takes the focus from where the owner has it', LIMIT, async t => {
+  const { app, suggest, withdraw } = await suggesting(t)
+  // A search on the agents' tab that finds nothing.
+  await suggest('One')
+  await app.click(AGENTS)
+  await app.see(/calling itself/)
+  await focusOn(app, `document.querySelector('.library-search')`)
+  await find(app, 'thr')
+  await app.see(/Nothing matches/)
+  await suggest('Three')
+  await app.see(/Its reason: “It fits\.”/)
+  assert.equal(await app.run(`document.activeElement.className`), 'library-search')
+  for (const key of ['j', 'a']) await app.key(key)
+  await app.until(`document.querySelector('.library-search').value === 'thrja'`, 'the rest of what is typed')
+  await app.see(/0 approved/)
+
+  // A button that goes as it is about to be pressed leaves the key to nobody else.
+  await find(app, '')
+  await app.click(/^All/)
+  await app.until(`document.querySelectorAll('.item-card').length === 4`, 'all of them')
+  await app.run(`document.activeElement.blur(); null`)
+  await app.key('j')
+  await app.until(cursorOn('Four ['), 'the cursor on the first')
+  await suggest('Two')
+  await app.see(/1 suggestion from an agent has come in/)
+  await focusOn(app, `document.querySelector('.agent-news button')`)
+  await withdraw('Two', 'approve')
+  await app.until(`!document.querySelector('.agent-news button')`, 'the bar gone')
+  await app.key('Space')
+  await app.key('Enter')
+  await still(300)
+  await app.see(/0 approved/)
+  assert.equal(await app.run(`!!document.querySelector('[role=dialog]')`), false)
+  await app.see(/calling itself/)
+  await focusOn(app, buttonIn('One [', 'Dismiss'))
+  await withdraw('One', 'approve')
+  await app.see(/taken this back/)
+  await app.key('Space')
+  await still(300)
+  await app.see(/0 approved/)
+  await app.close()
+})
+
+test('what is said of an accepted suggestion goes on being so', LIMIT, async t => {
+  const files = ['Books/One [B000000001]/a.m4b', 'Copies/One [B000000001]/a.m4b', 'Books/Two [B000000002]/a.m4b', 'Books/Three [B000000003]/a.m4b']
+  const { app, suggest } = await suggesting(t, { files })
+  await suggest('Two')
+  await suggest('Three', 'rematch', { fields: { title: 'Drei' } })
+  const kept = await app.run(`[...document.querySelectorAll('.item-card')].find(c => /This is the one being kept/.test(c.textContent)).querySelector('.path-segments').textContent`)
+  const [first, second] = kept.startsWith('Books') ? ['Books', 'Copies'] : ['Copies', 'Books']
+  await suggest('One', 'keep_copy', {}, second)
+  await app.click('Show them')
+
+  await app.click('Approve this move', card('Two ['))
+  await app.see(/Approved\. Nothing is moved until you press Fix\./)
+  await app.click('Unapprove', card('Two ['))
+  await app.see(/You approved this here\. It is not approved any more\./)
+  await app.click('Approve', card('Two ['))
+  await app.see(/Approved\. Nothing is moved until you press Fix\./)
+
+  await app.click('Use this match', card('Three ['))
+  await app.see(/This match is used now\. The move is not approved yet/)
+  // What it had is still to be read, under what that is by now.
+  assert.deepEqual(await app.run(`[...(${panelIn('Three [')}).querySelectorAll('.agent-fields tr')].map(row => [...row.children].map(cell => cell.textContent))`),
+    [['', 'Before', 'With this match'], ['Title', 'Three', 'Drei']])
+  await app.click('Approve', card('Three ['))
+  await app.see(/This match is used now, and the move is approved\./)
+  await app.click('Edit', card('Three ['))
+  await type(app, 'Title', 'Trois')
+  await app.click('Apply', dialog)
+  await app.see(/You used this match here\. The item has other details now\./)
+
+  // The copy that was approved is not, on its card as well.
+  await app.click('Approve', card(`now${first}/One [`))
+  await app.click('Keep this copy')
+  await app.see(/This is the copy being kept now\./)
+  assert.equal(await app.run(`[...document.querySelectorAll('.item-card')].filter(c => c.textContent.includes('One [') && /✓ Approved/.test(c.textContent)).length`), 0)
+  await app.click('Keep this one instead', card('This is the copy being kept now.'))
+  await app.until(`!/This is the copy being kept now/.test(document.body.innerText)`, 'nothing said of the copy that is not')
+  await app.close()
+})
+
+test('a second press is not taken for another', LIMIT, async t => {
+  const { app, suggest, withdraw } = await suggesting(t)
+  const twice = what => app.run(`(() => { const b = ${what}; b.click(); b.click() })()`)
+  await twice(`[...document.querySelectorAll('button')].find(b => /^Approve all matching/.test(b.textContent))`)
+  await app.see(/4 approved/)
+  await still(500)
+  assert.doesNotMatch(await app.run(`document.body.innerText`), /items counted/)
+  await app.click(/^Unapprove all matching/)
+  await app.see(/0 approved/)
+
+  await suggest('One')
+  await app.click('Show it')
+  await app.see(/Approve this move/)
+  await app.holdAnswers('suggestions:accept')
+  await twice(buttonIn('One [', 'Approve this move'))
+  await app.answersHeld('suggestions:accept', 1)
+  await still(200)
+  assert.equal(await app.howManyHeld('suggestions:accept'), 1)
+  assert.equal(await app.run(`document.querySelector('.agent-refusal')?.textContent ?? null`), null, 'nor is the second one refused')
+  await app.letAnswerGo('suggestions:accept')
+  await app.see(/Approved\. Nothing is moved until you press Fix\./)
+
+  // One that cannot be accepted any more, which this window has not heard of.
+  await suggest('Two')
+  await app.click('Show it')
+  await app.see(/Approve this move/)
+  await app.mute('suggestions:changed', true)
+  await withdraw('Two', 'approve')
+  await app.click('Approve this move', card('Two ['))
+  await app.see(/Nothing was changed\. An agent has taken this back/)
+  await app.see(/1 approved/)
+  await app.close()
+})
+
+test('a key on a button presses that button, and a press on a card leaves the list where it is', LIMIT, async t => {
+  const { app, suggest } = await suggesting(t, { files: NUMBERS.map(title => `Books/${title} [${asinOf(title)}]/a.m4b`) })
+  // In the order of the list: Five, Four, One, Six, Three, Two.
+  await app.run(`document.activeElement.blur(); null`)
+  await app.key('j')
+  await app.until(cursorOn('Five ['), 'the cursor on Five')
+  await focusOn(app, buttonIn('One [', 'Approve'))
+  await app.key('Space')
+  await app.until(`/✓ Approved/.test([...document.querySelectorAll('.item-card')].find(c => c.textContent.includes('One [')).textContent)`, 'One approved')
+  await app.see(/1 approved/)
+  await focusOn(app, buttonIn('Four [', 'Edit'))
+  await app.key('Enter')
+  await app.until(`[...document.querySelectorAll('[role=dialog] input')].some(input => input.value === 'Four')`, 'the drawer of Four')
+  await app.click('Cancel', dialog)
+  await app.until(`!document.querySelector('[role=dialog]')`, 'the drawer gone')
+  // And after that, the keys are for the cursor again.
+  await focusOn(app, buttonIn('Four [', 'Ignore'))
+  await app.key('j')
+  await app.until(cursorOn('Four ['), 'the cursor on Four')
+  await app.key('Space')
+  await app.see(/2 approved/)
+  await app.see(/6 books · 6 need attention/)
+
+  await suggest('Two')
+  await app.click('Show it')
+  await app.see(/Approve this move/)
+  await focusOn(app, buttonIn('Two [', 'Approve this move'))
+  await app.key('Enter')
+  await app.see(/Approved\. Nothing is moved until you press Fix\./)
+  await app.see(/3 approved/)
+  assert.equal(await app.run(`!!document.querySelector('[role=dialog]')`), false)
+
+  // The card at the lower edge, of which there is only as much as its first button.
+  await app.size(900, 600)
+  await app.until('innerHeight === 600', 'the smallest window')
+  const at = await app.run(`new Promise(done => requestAnimationFrame(() => {
+    const list = document.querySelector('.item-list')
+    const button = ${buttonIn('Six [', 'Approve')}
+    list.scrollTop += button.getBoundingClientRect().bottom + 6 - list.getBoundingClientRect().bottom
+    requestAnimationFrame(() => { const r = button.getBoundingClientRect(); done([r.left + 9, r.top + 9, list.scrollTop]) })
+  }))`)
+  // Longer than the list stays put after one was accepted.
+  await still(300)
+  await app.mouse('mouseMove', at[0], at[1])
+  await app.mouse('mouseDown', at[0], at[1])
+  await still(200)
+  assert.equal(await app.run(`document.querySelector('.item-list').scrollTop`), at[2])
+  await app.mouse('mouseUp', at[0], at[1])
+  await app.see(/4 approved/)
+  await app.until(cursorOn('Six ['), 'the cursor on Six')
+  // By the keyboard it does scroll to it.
+  await app.key('k')
+  await app.key('j')
+  await app.until(`(() => { const [l, c] = ['.item-list', '.item-card.focused'].map(s => document.querySelector(s).getBoundingClientRect()); return c.bottom <= l.bottom + 1 && c.textContent !== '' })()`, 'the whole card')
+  await app.close()
+})
+
+test('dismissing all is of what the search has, and the question keeps the keyboard', LIMIT, async t => {
+  const { app, suggest } = await suggesting(t)
+  for (const title of ['One', 'Two', 'Three']) await suggest(title)
+  await app.click(AGENTS)
+  await app.until(`document.querySelectorAll('.agent-panel').length === 3`, 'all three')
+  await find(app, 'e [')
+  await app.until(`document.querySelectorAll('.agent-panel').length === 2`, 'One and Three')
+  const opener = `[...document.querySelectorAll('button')].find(b => b.textContent === 'Dismiss all…')`
+  await focusOn(app, opener)
+  await app.key('Enter')
+  await app.see(/Dismiss 2 suggestions\?.*for items matching “e \[/)
+  const has = `document.activeElement.closest('[role=dialog]') && document.activeElement.textContent`
+  const round = [await app.run(has)]
+  for (let n = 0; n < 3; n++) { await app.key('Tab'); await still(50); round.push(await app.run(has)) }
+  assert.deepEqual(round, ['Cancel', 'Dismiss 2 suggestions', 'Cancel', 'Dismiss 2 suggestions'])
+  await app.key('Escape')
+  await app.until(`!document.querySelector('[role=dialog]')`, 'the question gone')
+  assert.equal(await app.run(`document.activeElement === ${opener}`), true)
+  await app.click('Dismiss all…')
+  await app.click('Dismiss 2 suggestions', dialog)
+  await app.until(`!document.querySelector('.agent-panel')`, 'both gone')
+  await find(app, '')
+  await app.until(`document.querySelectorAll('.agent-accept').length === 1`, 'the one that is left')
+  await app.see(/Two \[/)
+  await app.close()
+})
+
+test('an agent that goes on is counted now and then, told of now and then, and pushes nothing about', LIMIT, async t => {
+  const { app, suggest, withdraw } = await suggesting(t, { name: `X${'\u0300'.repeat(50)}`, files: NUMBERS.map(title => `Books/${title} [${asinOf(title)}]/a.m4b`) })
+  await app.run(`(() => {
+    window.told = []
+    new MutationObserver(() => window.told.push(document.querySelector('.agent-said').textContent)).observe(document.querySelector('.agent-said'), { childList: true, characterData: true, subtree: true })
+  })()`)
+  // As long as counting takes a while, it rests for many times that.
+  await app.holdAnswers('items:action-counts')
+  await suggest('One')
+  await app.answersHeld('items:action-counts', 1)
+  await still(400)
+  await app.letAnswerGo('items:action-counts')
+  await app.see(/Agent suggestions 1/)
+  await app.holdAnswers('items:action-counts')
+  for (const title of ['Two', 'Three', 'Four', 'Five']) { await suggest(title); await still(600) }
+  await app.see(/5 suggestions from an agent have come in/)
+  assert.equal(await app.howManyHeld('items:action-counts'), 0)
+  assert.deepEqual(await app.run(`window.told`), ['1 suggestion from an agent has come in since this list was read.'])
+  // The last of them is counted all the same.
+  await app.answersHeld('items:action-counts', 1)
+  await app.letAnswerGo('items:action-counts')
+
+  await app.click('Show them')
+  await app.see(/It fits/)
+  // Marks piled on a letter do not reach out of the name.
+  assert.deepEqual(await app.run(`(() => { const s = getComputedStyle(document.querySelector('.agent-name')); return [s.display, s.overflowX, s.overflowY] })()`), ['inline-block', 'hidden', 'hidden'])
+
+  // One that is out of date, by an edit, takes no more room than it did.
+  const below = await topOf(app, `${panelIn('Four [')}`)
+  await app.click('Edit', card('Five ['))
+  await type(app, 'Title', 'Cinq')
+  await app.click('Apply', dialog)
+  await app.see(/so this cannot be accepted any more/)
+  assert.ok(Math.abs(await topOf(app, `${panelIn('Four [')}`) - below) < 1, 'nothing below it has moved')
+  await app.close()
+})
+
+test('a match that leaves the item where it is says so', LIMIT, async t => {
+  const { app, suggest } = await suggesting(t)
+  await suggest('One', 'rematch', { fields: { author: 'Books' } })
+  await app.click('Show it')
+  await app.see(/It would stay where it is:/i)
+  await app.close()
+})
+
+test('a list from which some have gone is paged to its end, with nothing left out', LIMIT, async t => {
+  const titles = Array.from({ length: 121 }, (_, i) => `Title ${String(i).padStart(3, '0')}`)
+  const asin = i => `B000001${String(i).padStart(3, '0')}`
+  const f = fixture(t)
+  const root = f.library('Audio', titles.map((title, i) => `Books/${title} [${asin(i)}]/a.m4b`))
+  f.prepare(({ cache, addLibrary }) => {
+    addLibrary({ mediaType: 'audiobooks', rootPath: root, name: 'Audio' })
+    for (const [i, title] of titles.entries()) cache('audnexus').setById(asin(i), { metadata: book(asin(i), title) })
+  })
+  const before = await launch(f)
+  await before.click('Scan library', library('Audio'))
+  await before.see(/Approve all matching \(121\)/)
+  await before.close()
+  // More than an agent may leave in a minute.
+  f.prepare(({ db }) => {
+    for (const { id } of db.prepare('SELECT id FROM item').all()) suggestionsRepo.put(db, id, { kind: 'approve', payload: {}, result: null, reason: 'It fits.', agent: 'X' })
+  })
+  const app = await launch(f)
+  const agent = await agentBy(f, await letAgentsIn(app))
+  const [{ id }] = (await agent.ask('list_libraries')).libraries
+  await app.click('Open library →', library('Audio'))
+  await app.click(AGENTS)
+  const count = `document.querySelectorAll('.item-card').length`
+  await app.until(`${count} === 60`, 'the first page')
+  const { items } = await agent.ask('find_items', { library_id: id, query: 'Title 000' })
+  await agent.ask('withdraw_suggestion', { item: items[0].item, kind: 'approve' })
+  await app.see(/taken this back/)
+  await app.until(`(() => { const list = document.querySelector('.item-list'); list.scrollTop = list.scrollHeight; return ${count} === 121 })()`, 'all of them')
+  assert.equal(await app.run(`new Set([...document.querySelectorAll('.item-card')].map(c => c.querySelector('.path-segments').textContent)).size`), 121)
+  await app.until(`!document.querySelector('.list-more')`, 'the end')
   await app.close()
 })

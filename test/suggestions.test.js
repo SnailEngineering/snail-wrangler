@@ -833,3 +833,116 @@ test('bulk: what a button is counted from is what it takes, of a type that holds
   assert.equal(h.operations.approveMatching(h.scanId, { filter: 'all', mode: 'safe', expected: sets.safe }), 1)
   assert.deepEqual(h.items().map(item => item.approved), [false, true])
 })
+
+// --- for the review screen -----------------------------------------------------------
+
+test('bulk: asked to take fewer, a button takes what it counted and still may, and nothing new', async t => {
+  const h = await shelf(t)
+  const { operations } = h
+  const press = (mode, expected) => operations.approveMatching(h.scanId, { filter: 'all', mode, expected, orFewer: true })
+  const approved = () => operations.getApproved(h.scanId).map(item => item.path).sort()
+  h.suggest('One', { kind: 'rematch', fields: { title: 'Uno' } })
+  const { sets, unselected } = h.actions()
+  // One is free since and was not counted, and another is not free any more.
+  operations.dismissSuggestion(h.scanId, h.of('One')[0].id)
+  h.suggest('Two', { kind: 'rematch', fields: { title: 'Dos' } })
+  assert.equal(press('fixable', sets.fixable), unselected - 1)
+  assert.ok(!approved().includes(h.at(rel('One'))) && !approved().includes(h.at(rel('Two'))))
+
+  // Nor does clearing take one that was approved after it was counted.
+  const clear = h.actions().sets.clear
+  operations.approveItem(h.scanId, h.at(rel('One')), true)
+  press('clear', clear)
+  assert.deepEqual(approved(), [h.at(rel('One'))])
+  // One that is not remembered has to be the same to the last item.
+  assert.throws(() => press('fixable', 'something else'), /Nothing was changed\./)
+  assert.throws(() => operations.approveMatching(h.scanId, { filter: 'all', mode: 'fixable', expected: sets.fixable }), /Nothing was changed\./)
+  // After so many others it is forgotten.
+  for (let n = 0; n < 32; n++) {
+    for (const [bit, title] of ['One', 'Two', 'Three', 'Four', 'Five'].entries()) operations.approveItem(h.scanId, h.at(rel(title)), Boolean(n & (1 << bit)))
+    h.actions()
+  }
+  assert.throws(() => press('fixable', sets.fixable), /Nothing was changed\./)
+})
+
+test('open: a window sees how each stands, and those that a search has on the tab', async t => {
+  const h = await shelf(t)
+  const { operations } = h
+  for (const title of ['One', 'Two', 'Three']) h.suggest(title)
+  const open = options => operations.getOpenSuggestions(h.scanId, options).map(({ path: at, state }) => [path.relative(h.root, at), state])
+  operations.approveItem(h.scanId, h.at(rel('Two')), true)
+  operations.ignoreItem(h.scanId, h.at(rel('Three')), true)
+  assert.deepEqual(open(), [[native(rel('One')), 'open'], [native(rel('Two')), 'done'], [native(rel('Three')), 'ignored']])
+  assert.deepEqual(open({ query: '' }), [[native(rel('One')), 'open']])
+  assert.deepEqual(open({ query: 'two' }), [])
+  operations.dismissSuggestion(h.scanId, h.of('One')[0].id)
+  assert.equal(open().length, 2)
+})
+
+test('dismiss many: those that were asked about, and none that has taken the place of one', async t => {
+  const h = await shelf(t)
+  const { operations } = h
+  const heard = []
+  h.events.on(channel => { if (channel === 'suggestions:changed') heard.push(channel) })
+  const ids = ['One', 'Two', 'Three'].map(title => h.suggest(title).id)
+  const again = h.suggest('Two', { reason: 'Better put.' }).id
+  h.suggest('Five')
+  const rows = h.rows()
+  assert.equal(operations.dismissSuggestions(h.scanId, [...ids, ids[0], 9999]), 2)
+  assert.deepEqual(h.rows(), rows, 'nothing of any item is changed')
+  assert.deepEqual(operations.getOpenSuggestions(h.scanId).map(one => one.id).length, 2)
+  assert.ok(operations.getOpenSuggestions(h.scanId).some(one => one.id === again))
+  assert.equal(h.suggest('One', { reason: 'Once more.' }).status, 'dismissed')
+  for (const wrong of [null, 'all', ['1'], [1.5]]) assert.throws(() => operations.dismissSuggestions(h.scanId, wrong), /Nothing was changed\./)
+  const old = h.scanId
+  h.scanId = await h.scan()
+  assert.throws(() => operations.dismissSuggestions(old, [again]), /scanned again/)
+})
+
+test('rematch: what a record would change beside the fields is named', async t => {
+  const h = await shelf(t)
+  const { operations } = h
+  const { withProvider } = require('./support/providers')
+  const { setOffline } = require('../src/main/http')
+  setOffline(false)
+  t.after(() => setOffline(true))
+  const record = { asin: 'B000000099', title: 'Other', subtitle: 'A Tale', authors: [{ name: 'Ann Author' }, { name: 'Ben Writer' }], narrators: [] }
+  await withProvider((req, res) => res.end(JSON.stringify(record)), () => operations.fetchMetadataById({ libraryId: h.library.id, id: 'B000000099' }))
+  assert.deepEqual(h.suggest('One', { kind: 'rematch', providerId: 'B000000099' }).brings, ['subtitle', 'co-authors'])
+  const [{ id, brings }] = h.of('One')
+  assert.deepEqual(brings, ['subtitle', 'co-authors'])
+  const { metadata } = h.accept(id)
+  assert.deepEqual([metadata.subtitle, metadata.authors, metadata.narrators], ['A Tale', ['Ann Author', 'Ben Writer'], []])
+  assert.equal(h.suggest('Two', { kind: 'rematch', fields: { title: 'Deux' } }).brings, null)
+})
+
+test('bulk: nothing is approved to go anywhere but where it was to go when it was counted', async t => {
+  const h = await shelf(t)
+  const { operations } = h
+  const { sets, unselected } = h.actions()
+  const edited = h.at(rel('One'))
+  operations.rebuildProposal({ scanId: h.scanId, itemPath: edited, overrides: { title: 'Uno' } })
+  const press = more => operations.approveMatching(h.scanId, { filter: 'all', mode: 'fixable', expected: sets.fixable, ...more })
+  assert.throws(() => press(), /Nothing was changed\./)
+  assert.equal(press({ orFewer: true }), unselected - 1)
+  assert.equal(h.item(rel('One')).approved, false)
+  // Counted again, it is taken. And clearing is of the item, wherever it is to go by then.
+  operations.approveMatching(h.scanId, { filter: 'all', mode: 'fixable', expected: h.actions().sets.fixable, orFewer: true })
+  assert.equal(h.item(rel('One')).approved, true)
+  const { sets: { clear }, selected } = h.actions()
+  h.db.prepare("UPDATE item SET proposed_rel_path = 'Elsewhere' WHERE rel_path = ?").run(native(rel('One')))
+  assert.equal(operations.approveMatching(h.scanId, { filter: 'all', mode: 'clear', expected: clear, orFewer: true }), selected)
+})
+
+test('dismiss many: what has been decided about is left at that', async t => {
+  const h = await shelf(t)
+  const { operations } = h
+  const [one, two, three] = ['One', 'Two', 'Three'].map(title => h.suggest(title).id)
+  h.accept(one)
+  operations.dismissSuggestion(h.scanId, two)
+  const status = id => suggestionsRepo.get(h.db, h.scanId, id).status
+  assert.equal(operations.dismissSuggestions(h.scanId, [one, two, three]), 1)
+  assert.deepEqual([one, two, three].map(status), ['accepted', 'dismissed', 'dismissed'])
+  assert.equal(operations.dismissSuggestions(h.scanId, [one, two, three]), 0)
+  assert.throws(() => h.accept(one), /not there any more/)
+})

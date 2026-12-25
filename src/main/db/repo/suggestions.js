@@ -40,6 +40,10 @@ function openFor(db, itemIds, standing, { withDismissed = false } = {}) {
   return byItem
 }
 
+// Every open one of a scan, by where its item is, and how it stands.
+const standings = (db, scanId, standing) =>
+  db.prepare(`${select(standing)} WHERE suggestion.status = 'open' AND item.scan_id = ? ORDER BY suggestion.id`).all(scanId).map(row)
+
 // How many of a scan's stand in each way.
 function tallies(db, scanId, standing) {
   const rows = db.prepare(`
@@ -130,4 +134,4 @@ const carry = (db, fromScanId, toScanId) => db.prepare(`
   WHERE here.scan_id = ? ORDER BY suggestion.id
 `).run(toScanId, fromScanId)
 
-module.exports = { get, openFor, tallies, aboutCopies, countAll, countUndecided, dismissedOf, put, settle, forgetDismissed, makeRoom, withdraw, itemMoved, carry }
+module.exports = { get, openFor, standings, tallies, aboutCopies, countAll, countUndecided, dismissedOf, put, settle, forgetDismissed, makeRoom, withdraw, itemMoved, carry }

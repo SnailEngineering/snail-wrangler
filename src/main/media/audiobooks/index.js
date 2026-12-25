@@ -120,7 +120,11 @@ const audiobooks = {
   ],
   // What a picked record is known by, and what comes with it that the form does
   // not show.
-  record: { id: 'asin', facts: ['title', 'authors', 'subtitle', 'narrators', 'coverUrl'] },
+  // `beside` is what of that is worth a word where the record is somebody else's idea.
+  record: {
+    id: 'asin', facts: ['title', 'authors', 'subtitle', 'narrators', 'coverUrl'],
+    beside: [{ fact: 'subtitle', label: 'subtitle' }, { fact: 'narrators', label: 'narrators' }, { fact: 'authors', label: 'co-authors', after: 1 }],
+  },
   // Which edit field a search starts from, and which narrows it.
   searchFrom: 'title',
   searchWith: 'author',
