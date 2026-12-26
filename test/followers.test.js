@@ -206,3 +206,38 @@ test('followers: in a sandbox too, and nothing outside it', async t => {
   const { followed } = await h.operations.executeProposals({ scanId: h.scanId, approved, extras: found => found })
   assert.deepEqual(followed.map(r => r.status), ['moved'])
 })
+
+test('followers: every dumping ground there is keeps what is in it, whatever leaves last', async t => {
+  for (const name of ['Unsorted', 'Unsorted Music', 'Uncategorized', 'Sort me', 'Unknown Album', 'Torrents', 'New Downloads']) {
+    const h = await music(t, [[`${name}/a.mp3`, track(1)], `${name}/taxes.pdf`])
+    assert.deepEqual((await h.shown()).moves, [], name)
+  }
+})
+
+test('followers: a shelf with one album on it is not the artist', async t => {
+  const h = await music(t, [['Jazz/record/a.mp3', track(1)], 'Jazz/record/cover.jpg', 'Jazz/list.txt', 'Jazz/Unread/album.iso'])
+  assert.deepEqual(froms(h, (await h.shown()).moves), ['Jazz/record/cover.jpg'])
+})
+
+test('undo: a file that came while it was running is not written over', async t => {
+  const h = await music(t, ALBUM)
+  const { batchId } = await h.move()
+  let late = null
+  const off = h.events.on((channel, sent) => {
+    if (channel !== 'undo:progress' || late) return
+    late = ['Ann/record/a.mp3', 'Ann/record/b.mp3'].map(h.at).find(p => !fs.existsSync(p) && path.basename(p) === 'b.mp3')
+    fs.mkdirSync(path.dirname(late), { recursive: true })
+    fs.writeFileSync(late, 'somebody else\'s')
+  })
+  const results = await h.operations.undoBatch(h.library.id, batchId)
+  if (typeof off === 'function') off()
+  assert.ok(late)
+  assert.equal(fs.readFileSync(late, 'utf8'), 'somebody else\'s')
+  const kept = results.filter(r => r.status !== 'undone')
+  assert.equal(kept.length, 1)
+  assert.match(kept[0].reason, /there is a b\.mp3 where it would go/)
+  assert.ok(fs.existsSync(kept[0].entry.to), 'and the track is still where it was')
+  fs.rmSync(late)
+  await h.undo(batchId)
+  assert.deepEqual(h.tree(), ['Ann/record/a.mp3', 'Ann/record/b.mp3'])
+})

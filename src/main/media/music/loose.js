@@ -2,6 +2,7 @@ const { parseTrackName } = require('./track')
 const { parseAlbumFolder, isBoxSet, statesVolume, VOLUME_FOLDER_RE } = require('./folder-name')
 const { withoutEdition } = require('./pressing')
 const { similarity } = require('../../match')
+const { isDump } = require('../../dump')
 
 // The files of a folder that is no album: "Unsorted", with a track of this record and
 // two of that. What each file's tags say is the truth there, and the folder's name is
@@ -31,8 +32,6 @@ function isFiled(first, artists) {
   if (VARIOUS_RE.test(by)) return true
   return !!parseAlbumFolder(first.albumFolder).year && artists.length > 0 && artists.every(artist => alike(withoutThe(artist), withoutThe(by)))
 }
-
-const DUMP_RE = /^(?:(?:my )?(?:unsorted|unfiled|uncategori[sz]ed|misc|miscellaneous|downloads?|downloaded|incoming|inbox|te?mp|to sort|to be sorted|sort(?: me| later| this)?|loose|unknown(?: albums?| artists?)?|no album)(?: (?:music|songs|tracks|files|mp3s?|albums?))?|(?:new|untitled) folder(?: \d+)?)$/
 
 // One name in several spellings: "The Dark Lamp" and "Dark Lamp". "Lamps 1" and
 // "Lamps 2" are two.
@@ -66,7 +65,7 @@ function mixture(tracks) {
   // An artist's own folder is no album, though a record may be called after them.
   const folder = plain(first.albumFolder)
   const isArtist = first.segments.length === 2 && artists.some(artist => compact(artist) === folder)
-  if (isArtist || DUMP_RE.test(compact(first.albumFolder))) return { apart: true, inDoubt: isArtist && isInOrder(tracks) }
+  if (isArtist || isDump(first.albumFolder)) return { apart: true, inDoubt: isArtist && isInOrder(tracks) }
   return albums.some(album => alike(album, folder)) || isInOrder(tracks) ? null : { apart: false, inDoubt: true }
 }
 
@@ -83,4 +82,7 @@ function withOwnVolume(item) {
   return { ...item, albumFolder: item.discFolder, discFolder: null, folderDisc: null }
 }
 
-module.exports = { mixture, looseKey, withOwnVolume }
+// Whether two names are of one artist: "Beatles" and "The Beatles".
+const isOneArtist = (a, b) => alike(withoutThe(a), withoutThe(b))
+
+module.exports = { mixture, isOneArtist, looseKey, withOwnVolume }

@@ -6,6 +6,7 @@ const { names, parseTrackName } = require('./track')
 const { computeIssues } = require('./issues')
 const { compactTags } = require('./tags')
 const { surveyArt } = require('./art')
+const { isOneArtist } = require('./loose')
 const { FILTERS, REMARKS, NOT_SAFE } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
@@ -136,6 +137,8 @@ const music = {
   // and only the first of two covers can be.
   follow: {
     place: (name, folder, { item }) => item,
+    // "Jazz/An Album" is as deep as "An Artist/An Album".
+    isOf: isOneArtist,
     isPart: folder => /^(?:cd|disc|disk)[\s._-]*\d{1,2}\b/i.test(folder),
   },
 

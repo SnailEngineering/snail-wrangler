@@ -4,6 +4,7 @@ const { isInsideRoot } = require('./paths')
 const { fold, sameEntry } = require('./spelling')
 const { isOsJunk } = require('./os-junk')
 const { isIgnoredFolder } = require('./ignored')
+const { isDump } = require('./dump')
 const { mapPool } = require('./pool')
 
 // Where items are files, what else is in the folder they leave: an album's cover and its
@@ -15,14 +16,16 @@ const { mapPool } = require('./pool')
 //   place(name, folder, { item, above })  where something in a folder that holds items
 //                                         goes: `item` is the folder the items go to and
 //                                         `above` the one over it. Null leaves it.
+//   isOf(folder, above)                   whether a folder of albums or seasons is what the
+//                                         one they go to is, where it may be something else.
 //   isPart(folder)                        a folder that is only a part of the one it is
 //                                         in, as a disc is of an album.
 
 const AT_ONCE = 8
 
-// Where things are put until somebody sorts them. What is left in one of these is not of
-// whatever leaves it last.
-const DUMP = /^(?:(?:my |new )?(?:un(?:sorted|filed)|misc(?:ellaneous)?|down(?:loads?|loaded)|complete(?:d)?|torrents?|incoming|inbox|te?mp|to sort|loose|various)|(?:new|untitled) folder(?: \d+)?)$/i
+// As much a dumping ground for what is left in it, though a folder of either name may be
+// an album: see dump.js.
+const ALSO_DUMP = /^(?:complete(?:d)?|torrents?|various|(?:my |new )(?:downloads?|torrents?))$/i
 
 // The one folder all of these are, or null.
 function only(dirs) {
@@ -69,7 +72,9 @@ async function planFollowers({ root, moves, known, follow }) {
     const name = path.basename(folder.dir)
     const level = levelOf(folder)
     // Above an artist or a show is a shelf of somebody's own.
-    if (folder.stays || level > 1 || DUMP.test(name)) return []
+    if (folder.stays || level > 1 || isDump(name) || ALSO_DUMP.test(name)) return []
+    // An artist's folder, or a shelf that has only the one album on it?
+    if (level === 1 && follow.isOf && !folder.moves.every(move => follow.isOf(name, path.basename(over(path.dirname(move.to)))))) return []
     const places = folder.moves.map(move => path.dirname(move.to))
     // An item that goes straight into the library has no folder for anything to follow it to.
     if (places.some(dir => path.resolve(dir) === top)) return []
