@@ -3,7 +3,7 @@ const path = require('path')
 const disk = require('./disk-writes')
 const { isInsideRoot } = require('./paths')
 const { fileMoves } = require('../shared/sidecars.mjs')
-const { sameEntry } = require('./preflight')
+const { sameEntry, assertVacant } = require('./spelling')
 const { isOsJunk } = require('./os-junk')
 
 // moves.log is an append-only event journal, one JSON object per line:
@@ -451,7 +451,7 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
     // moved, so that undo can still reach it.
     const stranded = []
     for (const move of done.reverse()) {
-      try { disk.rename(move.to, move.from) } catch { stranded.push(move) }
+      try { assertVacant(move.to, move.from); disk.rename(move.to, move.from) } catch { stranded.push(move) }
     }
     restoreCase(recased)
     settleAll('failed', err.message, stranded.map(move => move.from))

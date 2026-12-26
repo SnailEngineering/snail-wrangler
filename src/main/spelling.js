@@ -33,6 +33,14 @@ function sameEntry(a, b, stat = fs.lstatSync) {
   }
 }
 
+// Refuses a rename that would write over something. Asked right before each one: a file
+// can come from another computer at any time, and rename(2) replaces it without a word.
+function assertVacant(from, to) {
+  if (fs.lstatSync(to, { throwIfNoEntry: false }) && !sameEntry(from, to)) {
+    throw new Error(`there is a ${path.basename(to)} where it would go`)
+  }
+}
+
 // A path in a library as the disk spells it, which is how a scan will find it: a folder
 // that was there already keeps its own spelling, whatever was moved into it. One that
 // is not there, or is reached through a link, is as it was given.
@@ -67,4 +75,4 @@ function ignoresCase(dir, root = dir) {
   return relativeWithin(root, dir) ? ignoresCase(path.dirname(dir), root) : null
 }
 
-module.exports = { fold, sameEntry, asOnDisk, ignoresCase }
+module.exports = { fold, sameEntry, assertVacant, asOnDisk, ignoresCase }

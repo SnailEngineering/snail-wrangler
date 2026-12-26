@@ -3,7 +3,7 @@ const path = require('path')
 const disk = require('./disk-writes')
 const { readLog, appendEvents, pruneEmptyAncestors, matchCase, restoreCase, STOPPED } = require('./executor')
 const { isInsideRoot } = require('./paths')
-const { sameEntry } = require('./preflight')
+const { sameEntry, assertVacant } = require('./spelling')
 
 // List past batches summarised from moves.log. Each batch reports the
 // timestamp, move counts by status, and whether any entries are still
@@ -214,6 +214,8 @@ function undoOne(item, libraryPath) {
     recased = matchCase(item.undoFrom, item.undoTo, libraryPath)
     for (const f of item.files) {
       disk.makeFolder(path.dirname(f.undoTo))
+      // The plan was made before the first of them went back, which may be long ago.
+      assertVacant(f.undoFrom, f.undoTo)
       disk.rename(f.undoFrom, f.undoTo)
       done.push(f)
     }
@@ -222,7 +224,7 @@ function undoOne(item, libraryPath) {
     // film's files leaves exactly the mess undo was asked to clear up.
     const stranded = []
     for (const f of done.reverse()) {
-      try { disk.rename(f.undoTo, f.undoFrom) } catch { stranded.push(f) }
+      try { assertVacant(f.undoTo, f.undoFrom); disk.rename(f.undoTo, f.undoFrom) } catch { stranded.push(f) }
     }
     restoreCase(recased)
     return { ...item, ...said, ok: false, announced, stranded, reason: err.message }
