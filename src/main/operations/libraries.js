@@ -2,6 +2,7 @@ const executor = require('../executor')
 const session = require('../session')
 const mediaTypes = require('../media')
 const templates = require('../templates')
+const { layoutForServer } = require('../../shared/app-settings.mjs')
 const cacheRepo = require('../db/repo/cache')
 const scansRepo = require('../db/repo/scans')
 const itemsRepo = require('../db/repo/items')
@@ -25,7 +26,7 @@ function libraryOperations(app) {
     const settings = session.saveGlobalSettings(db, patch)
     // The window's own background is what paints before the renderer has a
     // frame. Leaving it behind means the next launch flashes the old theme.
-    host.paintBackground(settings.theme)
+    if (patch?.theme) host.paintBackground(settings.theme)
     return settings
   }
 
@@ -145,7 +146,11 @@ function libraryOperations(app) {
     const check = inspectRoot(rootPath, mediaType)
     if (!check.ok) throw new Error(check.reason)
     const added = session.addLibrary(db, { mediaType, rootPath: String(rootPath).trim(), name, options, credentialScope })
-    return { ...added, library: toRenderer(added.library) }
+    // The layout their server reads best, for a library that has just been made.
+    const type = mediaTypes.get(mediaType)
+    const layout = added.created && layoutForServer(type, session.globalSettings(db).mediaServer)
+    const library = layout ? session.updateLibrary(db, added.library.id, { layout: layout.id }) : added.library
+    return { ...added, library: toRenderer(library) }
   }
 
   // The keys libraries share: whether each is set, and who uses it. Never the key.

@@ -202,6 +202,12 @@ Module._load = function (request, ...rest) {
 // --- what a test can ask for ----------------------------------------------
 
 const methods = {
+  // What the menu item with that name does.
+  menu: label => {
+    const item = electron.Menu.getApplicationMenu().items.flatMap(m => m.submenu?.items ?? []).find(i => i.label === label)
+    if (!item) throw new Error(`there is no ${label} in the menu`)
+    item.click()
+  },
   run: code => electron.BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(code, true),
   copied: () => copied,
   // The mouse as it is, which unlike a click by script is over whatever is there. `type` is

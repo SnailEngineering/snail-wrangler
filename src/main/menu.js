@@ -12,14 +12,18 @@
 
 const REPO = 'https://github.com/SnailEngineering/snail-wrangler'
 
-function menuTemplate({ appName = 'Snail Wrangler', platform = process.platform, isDev = false, openExternal } = {}) {
+function menuTemplate({ appName = 'Snail Wrangler', platform = process.platform, isDev = false, openExternal, openSettings } = {}) {
   const mac = platform === 'darwin'
   const open = url => () => openExternal?.(url)
+
+  const settings = { label: 'Settings…', accelerator: 'CmdOrCtrl+,', click: () => openSettings?.() }
 
   const appMenu = {
     label: appName,
     submenu: [
       { role: 'about' },
+      { type: 'separator' },
+      settings,
       { type: 'separator' },
       { role: 'services' },
       { type: 'separator' },
@@ -31,7 +35,7 @@ function menuTemplate({ appName = 'Snail Wrangler', platform = process.platform,
     ],
   }
 
-  const fileMenu = { label: 'File', submenu: [{ role: 'quit' }] }
+  const fileMenu = { label: 'File', submenu: [settings, { type: 'separator' }, { role: 'quit' }] }
 
   const editMenu = {
     label: 'Edit',

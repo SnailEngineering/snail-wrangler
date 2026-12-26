@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback, useRef } from 'react'
 import useTheme from './useTheme'
 import HomeView from './components/HomeView'
 import AddLibrary from './components/AddLibrary'
+import SettingsView from './components/SettingsView'
 import LibrarySettings from './components/LibrarySettings'
 import ScanView from './components/ScanView'
 import LibraryView from './components/LibraryView'
@@ -232,6 +233,31 @@ export default function App() {
     await runScan(card)
   }
 
+  // Where each of the settings screens was come to from, and goes back to.
+  const [appFrom, setAppFrom] = useState({ view: 'home', libraryId: null })
+  const [settingsFrom, setSettingsFrom] = useState('home')
+  function openAppSettings(from) {
+    setAppFrom({ view: from, libraryId: activeId })
+    setView('app-settings')
+  }
+  // Another library's settings may have been looked at in between, and the scan or the walk
+  // that was on show may be gone.
+  function leaveAppSettings() {
+    const { view: from, libraryId } = appFrom
+    const there = from === 'library' ? opened.current?.libraryId === libraryId
+      : from === 'scanning' && isWalking(progress, libraryId)
+    if (!there) return goHome()
+    setActiveId(libraryId)
+    window.electron.setActiveLibrary(libraryId)
+    setView(from)
+  }
+  // From the menu, whatever is on show. Not over something half done: a dialog or the edit
+  // drawer, a library's settings that may not be saved, a move, or the only place that says how one went.
+  useEffect(() => window.electron.onOpenSettings(() => {
+    if (['app-settings', 'settings', 'executing', 'summary'].includes(view) || document.querySelector('[role=dialog]')) return
+    openAppSettings(['scanning', 'library'].includes(view) ? view : 'home')
+  }), [view, activeId])
+
   function openSettings(card) {
     setActiveId(card.id)
     setView('settings')
@@ -304,23 +330,33 @@ export default function App() {
       {view === 'home' && (
         <HomeView
           cards={cards}
-          theme={theme}
           walkOf={id => walkStatus(progress, id)}
           errorOf={id => outcomeFor(progress, id).error}
           interruptedOf={id => progress.interrupted[id] ?? null}
           onDismissError={dismiss}
-          onThemeChange={setTheme}
+          onAppSettings={() => openAppSettings('home')}
           onAdd={() => setAdding(true)}
           onOpen={openLibrary}
           onScan={runScan}
-          onSettings={openSettings}
+          onSettings={card => { setSettingsFrom('home'); openSettings(card) }}
+        />
+      )}
+      {view === 'app-settings' && (
+        <SettingsView
+          cards={cards}
+          types={types}
+          theme={theme}
+          onThemeChange={setTheme}
+          onLibrary={card => { setSettingsFrom('app-settings'); openSettings(card) }}
+          onChanged={refreshCards}
+          onBack={leaveAppSettings}
         />
       )}
       {view === 'settings' && active && (
         <LibrarySettings
           card={active}
           walking={isWalking(progress, active.id)}
-          onBack={goHome}
+          onBack={() => (settingsFrom === 'app-settings' ? setView('app-settings') : goHome())}
           onSaved={refreshCards}
           onRemoved={handleRemove}
           onDiscardScan={handleDiscardScan}

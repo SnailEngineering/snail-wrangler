@@ -111,6 +111,7 @@ async function launch(fixture, { quitAt = [] } = {}) {
     answer: (kind, value) => ask('answer', kind, value),
     // What a provider has at an address, which is not asked.
     provide: (address, body) => ask('provide', address, body),
+    menu: label => ask('menu', label),
     // What the app has put on the clipboard, which is not the real one.
     copied: () => ask('copied'),
     mouse: (type, x, y, clickCount = 1) => ask('mouse', type, Math.round(x), Math.round(y), clickCount),

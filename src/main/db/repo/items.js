@@ -509,10 +509,11 @@ function bulkable(neverBulk, notBulk) {
 // round-trip or a near-certain title match, and the move is structural — a
 // title rename is a matter of taste even when the identification is certain.
 const SAFE_CONFIDENCE = 0.9
-const SURE = `item.structural = 1 AND item.confidence >= ${SAFE_CONFIDENCE}`
+// `floor` is the owner's, who may ask for surer than that and not for less.
+const sureFrom = floor => `item.structural = 1 AND item.confidence >= ${Math.max(SAFE_CONFIDENCE, Number(floor) || 0)}`
 
 // Less whatever else the media type says is not, as a fragment like its filters'.
-const sure = notSafe => (notSafe ? `${SURE} AND NOT (${notSafe})` : SURE)
+const sure = (notSafe, floor) => (notSafe ? `${sureFrom(floor)} AND NOT (${notSafe})` : sureFrom(floor))
 
 function excludeClause(exclude) {
   if (!exclude?.length) return { sql: '', params: [] }
@@ -550,14 +551,14 @@ function stillSo(db, scanId, taken) {
 
 // What the bulk buttons need to label themselves, and what each of them would take. The
 // items are had by the one look at each that counting them takes.
-function actions(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe, notBulk } = {}) {
+function actions(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], neverBulk, notSafe, notBulk, safeFrom } = {}) {
   const { sql, params } = conditions({ filter, query, filters, searchFields })
   const ex = excludeClause(exclude)
   // Counted the way the buttons would actually select, so "Select safe fixes
   // (5)" never turns out to mean three. Each thing is asked once of an item, since there
   // can be twenty thousand, and they are counted again for as long as an agent goes on.
   const rows = db.prepare(`
-    SELECT item.id, item.approved, ${GOES_TO} AS "to", (${sure(notSafe)}) AS safe, ${DOUBTED} AS doubted
+    SELECT item.id, item.approved, ${GOES_TO} AS "to", (${sure(notSafe, safeFrom)}) AS safe, ${DOUBTED} AS doubted
     FROM item WHERE scan_id = ? AND ${sql}${ex.sql} AND ${FIXABLE} AND ${bulkable(neverBulk, notBulk)}
   `).all(scanId, ...params, ...ex.params)
   const free = rows.filter(row => !row.doubted)
@@ -602,7 +603,7 @@ function doubtedCount(db, scanId, { neverBulk, notBulk, exclude }) {
 // everything offerable, approve only the near-certain structural fixes, or
 // clear the selection for what is on screen. `among` leaves out all but the items with
 // those ids. Answers what it changed, as `takenOf`.
-function takeMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe, notBulk, among = null } = {}) {
+function takeMatching(db, scanId, { filter = 'all', query = '', filters, searchFields, exclude = [], mode = 'fixable', neverBulk, notSafe, notBulk, safeFrom, among = null } = {}) {
   const { sql: matching, params: matched } = conditions({ filter, query, filters, searchFields })
   const sql = among ? `${matching} AND item.id IN (SELECT value FROM json_each(?))` : matching
   const params = among ? [...matched, json(among)] : matched
@@ -617,7 +618,7 @@ function takeMatching(db, scanId, { filter = 'all', query = '', filters, searchF
     `).all(scanId, scanId, ...params))
   }
 
-  const predicate = mode === 'safe' ? `${FIXABLE} AND ${sure(notSafe)}` : FIXABLE
+  const predicate = mode === 'safe' ? `${FIXABLE} AND ${sure(notSafe, safeFrom)}` : FIXABLE
   return takenOf(db.prepare(`
     UPDATE item SET approved = 1
     WHERE scan_id = ? AND approved = 0 AND rel_path IN (

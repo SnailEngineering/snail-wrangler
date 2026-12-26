@@ -181,6 +181,7 @@ async function start() {
   applySecurityPolicy()
   Menu.setApplicationMenu(Menu.buildFromTemplate(menuTemplate({
     appName: app.name, isDev, openExternal: url => shell.openExternal(url),
+    openSettings: () => { if (win && !win.isDestroyed()) win.webContents.send('window:open-settings') },
   })))
   const themeSetting = () => settingsRepo.get(db, 'theme', 'system')
   const background = () => backgroundFor(themeSetting(), nativeTheme.shouldUseDarkColors)

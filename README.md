@@ -64,6 +64,19 @@ Brian Eno/
 None of these layouts is fixed. They are patterns you can change in the library's settings,
 previewed against real items before you save.
 
+## Settings
+
+**Settings** on the home screen, or Cmd/Ctrl+comma, has what holds for the whole app:
+
+- **General**: light or dark, and which media server you use. New libraries start with the layout it reads best.
+- **Libraries**: every library with its layout, a suggestion where your server reads another one better, and
+  the way to its own settings.
+- **Scanning and review**: how sure a match has to be for "Select safe fixes" (90% at the least), how many scans
+  are kept, and when saved lookups are refreshed.
+- **Accounts**: the TMDB key that movie and TV libraries share.
+- **AI agents**: whether an agent may connect.
+- **Storage**: how much is saved, clearing it by type, and compacting the database.
+
 ## The safety model
 
 This tool moves folders and files inside a library you care about, so:

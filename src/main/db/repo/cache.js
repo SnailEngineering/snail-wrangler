@@ -11,7 +11,8 @@ const { transaction, bool, nullable, json, parseJson } = require('../index')
 // search phrase within a provider.
 
 const MAX_AGE_DAYS = 90
-const MAX_AGE_MS = MAX_AGE_DAYS * 24 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
+const MAX_AGE_MS = MAX_AGE_DAYS * DAY_MS
 
 // `scope` is for a provider that answers the same question differently
 // depending on where it is asked, as Audible's regional stores do. Null adds
@@ -33,12 +34,12 @@ function entry(r) {
   }
 }
 
-function fresh(fetchedAt) {
+function fresh(fetchedAt, days) {
   if (!fetchedAt) return false
-  return Date.now() - new Date(fetchedAt).getTime() < MAX_AGE_MS
+  return Date.now() - new Date(fetchedAt).getTime() < days * DAY_MS
 }
 
-// Entries past MAX_AGE are returned with `stale: true` rather than withheld.
+// Entries past their age, which is the owner's to set, are returned with `stale: true` rather than withheld.
 // Discarding them turned one rescan after ninety days into a full re-fetch of
 // the entire library, all at once, with nothing to show meanwhile — and a
 // ninety-day-old author and series are almost always still correct. The caller
@@ -46,20 +47,20 @@ function fresh(fetchedAt) {
 //
 // A stale *miss* is not served: "the provider had no record three months ago"
 // is worth re-asking, and there is nothing to show in the meantime anyway.
-function withStaleness(e) {
+function withStaleness(e, days) {
   if (!e) return null
-  if (fresh(e.fetchedAt)) return e
+  if (fresh(e.fetchedAt, days)) return e
   if (!e.metadata) return null
   return { ...e, stale: true }
 }
 
-function get(db, provider, keyType, key) {
+function get(db, provider, keyType, key, { days = MAX_AGE_DAYS } = {}) {
   if (!key) return null
   const r = db.prepare(`
     SELECT payload, not_found, reason, match_score, fetched_at
     FROM metadata_cache WHERE provider = ? AND key_type = ? AND key = ?
   `).get(provider, keyType, key)
-  return withStaleness(entry(r))
+  return withStaleness(entry(r), days)
 }
 
 function set(db, provider, keyType, key, value, { fetchedAt = new Date().toISOString() } = {}) {
@@ -104,12 +105,12 @@ function count(db, provider = null) {
 // A provider-scoped view. Handed to the metadata clients so they can read and
 // write without knowing which namespace they live in, and so a scan's writes
 // can be wrapped in one transaction rather than committed one at a time.
-function forProvider(db, provider) {
+function forProvider(db, provider, { days } = {}) {
   return {
     provider,
-    getById: (id, scope = null) => get(db, provider, 'id', scoped(id, scope)),
+    getById: (id, scope = null) => get(db, provider, 'id', scoped(id, scope), { days }),
     setById: (id, value, scope = null) => set(db, provider, 'id', scoped(id, scope), value),
-    getBySearch: (title, author, scope = null) => get(db, provider, 'search', searchKey(title, author, scope)),
+    getBySearch: (title, author, scope = null) => get(db, provider, 'search', searchKey(title, author, scope), { days }),
     setBySearch: (title, author, value, scope = null) => set(db, provider, 'search', searchKey(title, author, scope), value),
     batch: fn => transaction(db, fn),
   }

@@ -35,6 +35,17 @@ test('menu: the Mac gets an app menu, the rest a File menu with Quit', () => {
   assert.ok(file.submenu.some(i => i.role === 'quit'))
 })
 
+test('menu: Settings is where each platform has it, by the same keys', () => {
+  for (const platform of ['darwin', 'win32', 'linux']) {
+    let asked = 0
+    const [first] = menuTemplate({ platform, openSettings: () => asked++ })
+    const item = first.submenu.find(i => i.label === 'Settings…')
+    assert.equal(item.accelerator, 'CmdOrCtrl+,')
+    item.click()
+    assert.equal(asked, 1, platform)
+  }
+})
+
 test('menu: help links open in the browser', () => {
   const opened = []
   const help = menuTemplate({ openExternal: url => opened.push(url) }).find(m => m.role === 'help')

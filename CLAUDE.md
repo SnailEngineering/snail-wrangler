@@ -564,10 +564,16 @@ The renderer never holds a library. It asks for a page (`items:page`), the filte
 (`items:counts`) and the duplicate groups (`items:duplicates`), and bulk selection is one statement
 (`items:approve-matching`). The filters live in `src/main/filters.js` as SQL fragments — the same
 fragment answers a tab's count and its list, so the two cannot disagree. Every operation on library
-state takes a library id or the id of one of its scans; global settings (the theme) live in
+state takes a library id or the id of one of its scans; the app's own settings live in
 `app_setting` and per-library settings in `library.options` — which fields those are is declared by the media type,
 so the Audible region and a TMDB key are rendered by the same component and neither the add flow
 nor the settings screen knows what an audiobook library wants.
+
+`src/shared/app-settings.mjs` declares each of the app's own settings with every value it may have: the settings
+page is made from it, nothing else is saved, and a stored value that is not a choice reads as the default.
+**What keeps files safe is not a setting.** `safeConfidence` can ask for more than 90% and never for less, which
+`items.js` holds to by itself. `mediaServer` only picks the layout a new library starts with, from the
+`servers` of a type's templates; an existing library is offered it and never changed.
 
 A field the type marks `credential` is sealed with `safeStorage` on the way into the database
 (`src/main/secrets.js`; stored as given where no keychain exists) and **never sent to the

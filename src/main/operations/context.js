@@ -91,7 +91,7 @@ function createContext({ db, work, host, events }) {
   // Everything below reaches a media type through these two, never past them.
   // `ready` refuses a type whose phase has not landed, in one message.
   const typeFor = library => mediaTypes.ready(library.mediaType)
-  const cacheFor = type => cacheRepo.forProvider(db, type.provider)
+  const cacheFor = type => cacheRepo.forProvider(db, type.provider, { days: session.globalSettings(db).cacheDays })
 
   // A scan belongs to exactly one library, and every path in it is relative to
   // that library's root — so the root has to be looked up, never assumed.

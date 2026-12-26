@@ -122,6 +122,7 @@ function itemOperations(app) {
       searchFields: searchFieldsFor(library),
       neverBulk: neverBulkFor(library),
       notSafe: notSafeFor(library),
+      safeFrom: session.globalSettings(db).safeConfidence,
       notBulk: notBulkFor(library, options?.filter),
       exclude: leftOut(library, scanId, options?.exclude),
     })
@@ -160,6 +161,7 @@ function itemOperations(app) {
         searchFields: searchFieldsFor(library),
         neverBulk: neverBulkFor(library),
         notSafe: notSafeFor(library),
+        safeFrom: session.globalSettings(db).safeConfidence,
         notBulk: notBulkFor(library, options.filter),
         exclude: leftOut(library, scanId, options.exclude),
         among,

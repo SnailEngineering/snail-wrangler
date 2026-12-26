@@ -5,29 +5,6 @@ import MediaIcon from './MediaIcon'
 import { scanTime, count } from '../format'
 import { interruptedNotice } from '../../shared/review.mjs'
 
-const THEME_OPTIONS = [
-  { id: 'system', label: 'Auto' },
-  { id: 'light', label: 'Light' },
-  { id: 'dark', label: 'Dark' },
-]
-
-function ThemePicker({ theme, onChange }) {
-  return (
-    <div className="theme-picker" role="group" aria-label="Theme">
-      {THEME_OPTIONS.map(option => (
-        <button
-          key={option.id}
-          className={theme === option.id ? 'active' : ''}
-          aria-pressed={theme === option.id}
-          onClick={() => onChange(option.id)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </div>
-  )
-}
-
 function Metric({ label, value, problem }) {
   return (
     <div>
@@ -106,7 +83,7 @@ function LibraryCard({ card, walk, error, interrupted, onOpen, onScan, onSetting
   )
 }
 
-export default function HomeView({ cards, theme, walkOf, errorOf, interruptedOf, onThemeChange, onAdd, onOpen, onScan, onSettings, onDismissError }) {
+export default function HomeView({ cards, walkOf, errorOf, interruptedOf, onAppSettings, onAdd, onOpen, onScan, onSettings, onDismissError }) {
   const [showingAgents, setShowingAgents] = useState(false)
   const closeAgents = useCallback(() => setShowingAgents(false), [])
 
@@ -117,7 +94,7 @@ export default function HomeView({ cards, theme, walkOf, errorOf, interruptedOf,
         <div className="topbar-right">
           <span className="tagline">A calmer home lab starts here</span>
           <button className="topbar-btn" onClick={() => setShowingAgents(true)}>Agent access…</button>
-          <ThemePicker theme={theme} onChange={onThemeChange} />
+          <button className="topbar-btn" onClick={onAppSettings}>Settings</button>
         </div>
       </header>
       {showingAgents && <AgentAccess onClose={closeAgents} />}

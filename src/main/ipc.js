@@ -10,6 +10,10 @@ const { createAgentAccess } = require('./agent-access')
 const channelsFor = (operations, agentAccess) => ({
   'settings:get': operations.getSettings,
   'settings:set': operations.saveSettings,
+  'storage:get': operations.getStorage,
+  'storage:clear-cache': operations.clearProviderCache,
+  'storage:compact': operations.compactDatabase,
+  'storage:show': operations.showDatabase,
   'media:types': operations.getMediaTypes,
   'media:type': operations.getMediaType,
 
@@ -25,6 +29,7 @@ const channelsFor = (operations, agentAccess) => ({
   'layout:preview': operations.previewLayout,
   'credentials:shared': operations.getSharedCredentials,
   'credentials:forget-shared': operations.forgetSharedCredential,
+  'credentials:set-shared': operations.saveSharedCredential,
   'dialog:open-folder': operations.openFolderDialog,
   'cache:stats': operations.getCacheStats,
   'cache:clear': operations.clearCache,

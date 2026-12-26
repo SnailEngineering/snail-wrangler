@@ -52,9 +52,11 @@ const books = (db, scanId, root = ROOT) =>
 
 // --- settings ------------------------------------------------------------
 
+const DEFAULTS = { theme: 'system', mediaServer: 'none', safeConfidence: 0.9, keepScans: 3, cacheDays: 90 }
+
 test('session: global settings are the app\'s, and have defaults', () => {
   const db = fresh()
-  assert.deepEqual(session.globalSettings(db), { theme: 'system' })
+  assert.deepEqual(session.globalSettings(db), DEFAULTS)
 
   session.saveGlobalSettings(db, { theme: 'dark' })
   assert.equal(session.globalSettings(db).theme, 'dark')
@@ -66,7 +68,7 @@ test('session: a key that is not a global setting is refused, not stored', () =>
   // global store is how a second library would inherit the first one's.
   const db = fresh()
   session.saveGlobalSettings(db, { region: 'uk', libraryPath: '/somewhere', concurrency: 4 })
-  assert.deepEqual(session.globalSettings(db), { theme: 'system' })
+  assert.deepEqual(session.globalSettings(db), DEFAULTS)
   db.close()
 })
 

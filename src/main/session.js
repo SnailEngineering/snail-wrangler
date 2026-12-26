@@ -8,6 +8,7 @@ const mediaTypes = require('./media')
 const { diffVocabulary, storedDiff } = require('./structure')
 const secrets = require('./secrets')
 const { relativeWithin } = require('./paths')
+const { defaultSettings, isSetting, isChoice } = require('../shared/app-settings.mjs')
 const { transaction } = require('./db')
 
 // Library and scan state, and the translation between a database row and the
@@ -30,23 +31,24 @@ const ACTIVE_LIBRARY = 'active_library_id'
 // fast a provider may be asked is the provider client's own rate limiter, set
 // from that provider's published policy, not something to offer a user who
 // could only get the app blocked by raising it.
-const GLOBAL_DEFAULTS = {
-  theme: 'system',
-}
-
+//
+// Which there are, and what each may be, is in `shared/app-settings.mjs`. One stored that
+// is not a choice any more, or never was, reads as what it is by default.
 function globalSettings(db) {
-  const out = { ...GLOBAL_DEFAULTS }
-  for (const key of Object.keys(GLOBAL_DEFAULTS)) {
-    if (settingsRepo.has(db, key)) out[key] = settingsRepo.get(db, key)
+  const out = defaultSettings()
+  for (const key of Object.keys(out)) {
+    const stored = settingsRepo.get(db, key)
+    if (isChoice(key, stored)) out[key] = stored
   }
   return out
 }
 
 function saveGlobalSettings(db, patch = {}) {
-  for (const [key, value] of Object.entries(patch)) {
-    if (!(key in GLOBAL_DEFAULTS)) continue
-    settingsRepo.set(db, key, value)
+  const given = Object.entries(patch).filter(([key]) => isSetting(key))
+  for (const [key, value] of given) {
+    if (!isChoice(key, value)) throw new Error(`${value} is not one of the choices for ${key}.`)
   }
+  for (const [key, value] of given) settingsRepo.set(db, key, value)
   return globalSettings(db)
 }
 

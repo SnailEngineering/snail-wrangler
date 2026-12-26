@@ -13,11 +13,6 @@ const { editedConfidence } = require('../media/edit')
 // on a warm rescan where the cache answers in microseconds.
 const WRITE_BATCH = 25
 
-// How many past scans a library keeps. A scan is a full copy of the library's
-// state; three is enough that a rescan which turns out worse than the one it
-// replaced is recoverable, and bounded enough not to matter.
-const KEEP_SCANS = 3
-
 // The lookups that run behind a scan: what each item turns out to be, and where it should go.
 function createEnrichment(app) {
   const { db, events, enrichments, unfinished } = app
@@ -358,7 +353,7 @@ function createEnrichment(app) {
     // With what a scan of one folder took over from the last one.
     if (type.folderOfOne) itemsRepo.holdShared(db, scanId, type.folderOfOne)
     scansRepo.update(db, scanId, { ...run.stats(), finishedAt: new Date().toISOString() })
-    scansRepo.prune(db, libraryId, KEEP_SCANS)
+    scansRepo.prune(db, libraryId, session.globalSettings(db).keepScans)
     if (enrichments.get(libraryId) === run) enrichments.delete(libraryId)
     unfinished.delete(run)
 

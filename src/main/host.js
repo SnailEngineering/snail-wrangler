@@ -1,4 +1,4 @@
-const { clipboard, dialog, nativeTheme } = require('electron')
+const { clipboard, dialog, nativeTheme, shell } = require('electron')
 const { backgroundFor } = require('../shared/theme.mjs')
 
 // What an operation asks of the desktop around it: a dialog, the window's
@@ -22,6 +22,7 @@ function createHost(currentWindow) {
       const result = await showDialog('showSaveDialog', options)
       return result.canceled || !result.filePath ? null : result.filePath
     },
+    showFile: file => shell.showItemInFolder(file),
     copyText: text => clipboard.writeText(text),
     paintBackground(theme) {
       currentWindow()?.setBackgroundColor(backgroundFor(theme, nativeTheme.shouldUseDarkColors))

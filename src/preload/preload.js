@@ -22,10 +22,17 @@ const on = channel => callback => {
 }
 
 contextBridge.exposeInMainWorld('electron', {
-  // Global settings: the theme. Per-library settings live on the
-  // library itself.
+  // The app's own settings, as `shared/app-settings.mjs` has them. Per-library settings
+  // live on the library itself.
   getSettings: () => invoke('settings:get'),
   saveSettings: patch => invoke('settings:set', patch),
+
+  // What the app keeps on this computer: { version, database, caches }.
+  getStorage: () => invoke('storage:get'),
+  clearProviderCache: provider => invoke('storage:clear-cache', provider),
+  compactDatabase: () => invoke('storage:compact'),
+  showDatabase: () => invoke('storage:show'),
+  onOpenSettings: on('window:open-settings'),
 
   // What kinds of library exist at all, and which of them the app can actually
   // organise yet — the home screen's "coming soon" cards read `status` here.
@@ -46,6 +53,7 @@ contextBridge.exposeInMainWorld('electron', {
   // Keys more than one library uses: [{ id, set, usedBy }]. Never the key itself.
   getSharedCredentials: () => invoke('credentials:shared'),
   forgetSharedCredential: id => invoke('credentials:forget-shared', id),
+  saveSharedCredential: (id, value) => invoke('credentials:set-shared', id, value),
   previewLayout: (libraryId, layout) => invoke('layout:preview', libraryId, layout),
 
   openFolderDialog: () => invoke('dialog:open-folder'),
