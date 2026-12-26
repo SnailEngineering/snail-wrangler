@@ -191,10 +191,14 @@ test('work: a scan the owner cancels is stopped, in its walk and in its lookups'
   const h = await working(t)
   const { detectItem } = audiobooks
   let go
+  let arrived
   const gate = new Promise(resolve => { go = resolve })
-  const slow = t.mock.method(audiobooks, 'detectItem', async (...args) => { await gate; return detectItem(...args) })
+  const atTheGate = new Promise(resolve => { arrived = resolve })
+  const slow = t.mock.method(audiobooks, 'detectItem', async (...args) => { arrived(); await gate; return detectItem(...args) })
   await h.ask('start_scan', { library_id: h.id })
   assert.equal((await h.progress()).phase, 'walking')
+  // Cancelled while it still reads the folder, it would be stopped before it is asked about.
+  await atTheGate
   h.operations.cancelScan(h.id)
   assert.equal((await h.progress()).phase, 'stopping')
   go()
