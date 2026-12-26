@@ -37,6 +37,9 @@ Blade Runner (1982) {edition-Final Cut}/      ← for Plex
 Blade Runner (1982) - Final Cut/              ← the layout for Jellyfin and Emby
 ```
 
+A movie library can also have the film files renamed to match their folders, and every cut of a film kept
+in one folder. Both are off until you turn them on in the library's settings, and both can be undone.
+
 Television is the same idea one level deeper, and the episode is a file rather than a folder:
 
 ```

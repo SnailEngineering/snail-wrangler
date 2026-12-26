@@ -19,10 +19,10 @@ function createCopies({ db, libraryOfScan }) {
     const split = type?.dupeSplit ?? []
     // What the grouping reads off an item's name, as `toItem` gives it.
     const named = item => {
-      const fields = split.length > 0 ? type.fieldsFromName(item.name) : {}
+      const fields = split.length > 0 ? { ...type.fieldsFromName(item.name), ...item.extra } : {}
       return Object.fromEntries(split.map(f => [f, fields[f]]))
     }
-    const candidates = itemsRepo.listForGrouping(db, scanId, { withExtra: !!type?.dupeDoubt }).map(item => ({
+    const candidates = itemsRepo.listForGrouping(db, scanId, { withExtra: !!type?.dupeDoubt || split.length > 0 }).map(item => ({
       id: item.id,
       path: path.join(root, item.relPath),
       relativePath: item.relPath,

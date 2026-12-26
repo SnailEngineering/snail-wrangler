@@ -2,6 +2,7 @@ const fs = require('fs')
 const path = require('path')
 const { isInsideRoot } = require('./paths')
 const { fold, sameEntry, ignoresCase } = require('./spelling')
+const { isOsJunk } = require('./os-junk')
 const { visible, systemFolderIn } = require('./ignored')
 const { fileMoves, stemOf } = require('../shared/sidecars.mjs')
 
@@ -119,7 +120,7 @@ function sameName(libraryPath) {
 
 // A folder move: the item is a directory and everything above its destination
 // has to be a directory too, and not another item.
-function checkFolder(from, to, { libraryPath, sources, isItemFolder, isItem, discOf, entriesOf }) {
+function checkFolder(known, from, to, { libraryPath, capabilities, sources, isItemFolder, isItem, discOf, versionsIn, entriesOf }) {
   let stat
   try { stat = fs.lstatSync(from) } catch { return { ok: false, reason: 'source no longer exists' } }
   if (!stat.isDirectory()) return { ok: false, reason: 'source is not a directory' }
@@ -152,10 +153,83 @@ function checkFolder(from, to, { libraryPath, sources, isItemFolder, isItem, dis
     }
   }
 
-  if (destinationBlocked(from, to)) return { ok: false, reason: 'destination already exists' }
+  // One of several cuts goes in with the others: see `refuseClashes`.
+  if (destinationBlocked(from, to) && !known.films?.together) return { ok: false, reason: 'destination already exists' }
   if (crossesDevice(from, to)) return { ok: false, reason: 'destination is on a different filesystem' }
 
+  return checkFilesInside(known, from, to, { libraryPath, capabilities, versionsIn, entriesOf })
+}
+
+// The files renamed inside a folder that is moved, or stays where it is.
+function checkFilesInside(known, from, to, { libraryPath, capabilities, versionsIn, entriesOf }) {
+  const renames = known.diff?.files ?? []
+  if (renames.length === 0 && !known.films?.together) return { ok: true }
+  if (!capabilities.renamesFiles) return { ok: false, reason: 'this media type does not rename files' }
+
+  const entries = entriesOf(from)
+  if (!entries) return { ok: false, reason: 'the folder could not be read' }
+  // A film or a subtitle that has come or gone since, which nobody was shown.
+  if (JSON.stringify(versionsIn?.(path.basename(from), entries) ?? null) !== JSON.stringify(known.films?.versions ?? null)) {
+    return { ok: false, reason: 'the files in it have changed since the scan — re-scan before moving this' }
+  }
+  const taken = new Set()
+  for (const file of renames) {
+    if ([file.from, file.to].some(name => !name || path.basename(name) !== name)) return { ok: false, reason: 'a file would leave its folder' }
+    if (path.extname(file.from).toLowerCase() !== path.extname(file.to).toLowerCase()) return { ok: false, reason: 'the file extension would change' }
+    if (taken.has(fold(file.to))) return { ok: false, reason: `two files would both be renamed to ${file.to}` }
+    taken.add(fold(file.to))
+    const overlong = overlongName(path.join(to, file.to), libraryPath)
+    if (overlong) return tooLong(overlong)
+    if (!fs.existsSync(path.join(from, file.from))) return { ok: false, reason: `${file.from} is no longer there` }
+    if (destinationBlocked(path.join(from, file.from), path.join(from, file.to))) {
+      return { ok: false, reason: `destination already exists: ${file.to}` }
+    }
+  }
   return { ok: true }
+}
+
+// What is in a folder once the renames in it are made. The names there were are kept in
+// mind too, since the folders are not all done at once.
+const namesAfter = (entries, renames = []) => {
+  const now = new Map(renames.map(r => [r.from, r.to]))
+  return entries.filter(e => !isOsJunk(e.name)).map(e => ({ name: now.get(e.name) ?? e.name, before: e.name, isFile: () => e.isFile(), isDirectory: () => e.isDirectory() }))
+}
+
+// Cuts of one film that go into one folder: none may have a file that another has as
+// well, and every one has to be told from the rest once they are together.
+function refuseClashes(checks, approved, byTrustedPath, { versionsIn, entriesOf }) {
+  const groups = new Map()
+  approved.forEach((p, i) => {
+    if (!checks[i].ok || !byTrustedPath.get(p.path).films?.together) return
+    const key = fold(p.proposedPath)
+    groups.set(key, [...(groups.get(key) ?? []), i])
+  })
+  const out = [...checks]
+  for (const at of groups.values()) {
+    const to = approved[at[0]].proposedPath
+    const comesFromHere = at.some(i => sameEntry(approved[i].path, to))
+    let there = []
+    if (!comesFromHere && fs.existsSync(to)) {
+      const entries = fs.statSync(to).isDirectory() ? entriesOf(to) : null
+      if (!entries) { for (const i of at) out[i] = { ok: false, reason: 'destination already exists' }; continue }
+      there = namesAfter(entries)
+    }
+    // The one that is there already first, so that it is the others that are refused.
+    for (const i of [...at].sort((a, b) => sameEntry(approved[b].path, to) - sameEntry(approved[a].path, to))) {
+      const known = byTrustedPath.get(approved[i].path)
+      const mine = namesAfter(entriesOf(known.path), known.diff?.files)
+      if (there.length === 0) { there = mine; continue }
+      const held = new Set(there.flatMap(e => [fold(e.name), fold(e.before)]))
+      const clash = mine.find(e => held.has(fold(e.name)))
+      if (clash) { out[i] = { ok: false, reason: `the folder it goes into has a ${clash.name} of its own` }; continue }
+      if (!versionsIn?.(path.basename(to), [...there, ...mine])) {
+        out[i] = { ok: false, reason: 'the films in that folder could not be told apart — each file has to be named for its cut' }
+        continue
+      }
+      there = [...there, ...mine]
+    }
+  }
+  return out
 }
 
 // A file move: the item is one file plus everything named after it, and the
@@ -259,7 +333,7 @@ const tooLong = name => ({
   reason: `name is too long for the filesystem (${Buffer.byteLength(name, 'utf8')} bytes, the limit is ${MAX_NAME_BYTES}): ${name.slice(0, 60)}…`,
 })
 
-function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind, discOf, outdated } = {}) {
+function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabilities = {}, isItem, leftBehind, discOf, outdated, versionsIn } = {}) {
   if (typeof looksLikeItemFolder !== 'function') {
     // Not a default: without it the nesting guard below would quietly pass
     // everything, which is the one failure mode that puts a book inside
@@ -301,7 +375,8 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     const known = byTrustedPath.get(from)
     if (!known) return { ok: false, reason: 'not in current session' }
     if (known.proposedPath !== to) return { ok: false, reason: 'proposal changed since scan' }
-    if (!to || from === to) return { ok: false, reason: 'no change' }
+    if (JSON.stringify(known.diff?.files ?? null) !== JSON.stringify(p.diff?.files ?? null)) return { ok: false, reason: 'proposal changed since scan' }
+    if (!to || (from === to && !known.diff?.files?.length)) return { ok: false, reason: 'no change' }
     // Proposed by an earlier version, as its type would not propose it now.
     const old = outdated?.(known)
     if (old) return { ok: false, reason: old }
@@ -319,7 +394,7 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     const into = systemFolderIn(target)
     if (into) return { ok: false, reason: `the destination is inside ${into}, a name the NAS or the operating system keeps for itself — no scan would find it there` }
 
-    if (destCounts.get(destKey(to)) > 1) return { ok: false, reason: 'another approved move targets the same destination' }
+    if (destCounts.get(destKey(to)) > 1 && !known.films?.together) return { ok: false, reason: 'another approved move targets the same destination' }
 
     const overlong = overlongName(to, libraryPath)
     if (overlong) return tooLong(overlong)
@@ -328,9 +403,10 @@ function preflight(approved, trusted, libraryPath, { looksLikeItemFolder, capabi
     // scan, not from the caller's say-so about a path.
     return known.kind === 'file'
       ? checkFile(known, from, to, { libraryPath, capabilities, isItem, leftBehind, entriesOf })
-      : checkFolder(from, to, { libraryPath, sources, isItemFolder, isItem, discOf, entriesOf })
+      : checkFolder(known, from, to, { libraryPath, capabilities, sources, isItemFolder, isItem, discOf, versionsIn, entriesOf })
   })
-  return capabilities.moves === 'file' ? checks : refuseNested(checks, approved, byTrustedPath, libraryPath)
+  if (capabilities.moves === 'file') return checks
+  return refuseNested(refuseClashes(checks, approved, byTrustedPath, { versionsIn, entriesOf }), approved, byTrustedPath, libraryPath)
 }
 
 module.exports = { preflight, sameEntry, MAX_NAME_BYTES }

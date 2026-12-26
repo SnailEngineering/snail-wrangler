@@ -17,14 +17,17 @@ function normalizeTitle(s) {
 // an id written into the name is definitive, otherwise the title and year
 // together. Title alone would group a remake with its original. Two cuts of a
 // film are two films here, whichever of those they share.
-function nameKey(parsed) {
-  const cut = parsed.edition ? `:${parsed.edition.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')}` : ''
+function nameKey(parsed, edition = parsed.edition) {
+  const cut = edition ? `:${edition.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '')}` : ''
   if (parsed.tmdbId) return `tmdb:${parsed.tmdbId}${cut}`
   if (parsed.imdbId) return `imdb:${parsed.imdbId}${cut}`
   const title = normalizeTitle(parsed.title)
   if (!title || !parsed.year) return null
   return `ty:${title}:${parsed.year}${cut}`
 }
+
+// A cut that only its file says is one as well.
+const keyOf = item => nameKey(parseMovieFolder(item.folderName), item.films ? item.edition : undefined)
 
 // True when a film is not directly under the library root — on a genre shelf,
 // or in a folder someone dumped downloads into. Plex reads those perfectly
@@ -53,14 +56,14 @@ function classify(item) {
 function classifyAll(items) {
   const byKey = new Map()
   for (const item of items) {
-    const key = nameKey(parseMovieFolder(item.folderName))
+    const key = keyOf(item)
     if (!key) continue
     byKey.set(key, (byKey.get(key) ?? 0) + 1)
   }
 
   return items.map(item => {
     const shelved = isShelved(item)
-    const key = nameKey(parseMovieFolder(item.folderName))
+    const key = keyOf(item)
     if (key && byKey.get(key) > 1) return { ...item, classification: 'duplicate', shelved }
     return { ...item, classification: classify(item), shelved }
   })

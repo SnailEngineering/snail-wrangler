@@ -68,13 +68,32 @@ function intoGroups(moves) {
   }))
 }
 
+// Whether an operation's first entry is of a file in a folder, with none for the folder:
+// see the note on `group` in executor.js.
+const withoutFolder = entry => !!entry.group && entry.group !== entry.from
+
+// What was put into a folder by another move and is there still. Moved back with it, it
+// would be somewhere no log says it is.
+const putInto = (folder, moved) => moved.find(e =>
+  path.dirname(e.to) === folder.to && path.dirname(e.from) !== folder.to && (e.group ?? e.from) !== (folder.group ?? folder.from))
+
 // Build an undo plan for a batch, one result per operation. A group is
 // reversible only if every file in it is: putting a film back without its
 // subtitles is the same damage undo exists to repair.
 function planUndo(libraryPath, batchId) {
-  const moves = readLog(libraryPath).filter(e => e.batchId === batchId && e.status === 'moved')
+  const moved = readLog(libraryPath).filter(e => e.status === 'moved' && e.to)
+  const others = moved.filter(e => e.batchId !== batchId)
+  // What was put into a folder comes out before the folder goes back.
+  const groups = intoGroups(moved.filter(e => e.batchId === batchId))
+    .sort((a, b) => withoutFolder(b.primary) - withoutFolder(a.primary))
 
-  return intoGroups(moves).map(({ entries, primary }) => {
+  return groups.map(({ entries: made, primary }) => {
+    // And a folder's files have their names back while it is still where they are.
+    const entries = primary.kind === 'folder' ? [...made].reverse() : made
+    const inside = primary.kind === 'folder' && putInto(primary, others)
+    if (inside) {
+      return { entry: primary, ok: false, reason: `${path.basename(inside.to)} was put into it later — undo that move first`, files: entries.map(entry => ({ entry })) }
+    }
     const files = entries.map(e => checkOne(e, libraryPath))
     const blocked = files.find(f => !f.ok)
     if (blocked) {
@@ -169,7 +188,12 @@ async function executeUndo(libraryPath, batchId, { onPlanned, onProgress, isStop
       break
     }
     onProgress?.({ current: i + 1, total: plan.length, entry: plan[i].entry })
-    results.push(journal(libraryPath, undoOne(plan[i], libraryPath)))
+    // Of this batch, one that would not come out again.
+    const { entry, ok } = plan[i]
+    const stuck = ok && entry.kind === 'folder' && !withoutFolder(entry) &&
+      putInto(entry, results.filter(r => r.status !== 'undone').flatMap(r => r.files ?? []).map(f => f.entry))
+    const item = stuck ? { ...plan[i], ok: false, reason: `${path.basename(stuck.to)} is still in it and could not be put back` } : plan[i]
+    results.push(journal(libraryPath, undoOne(item, libraryPath)))
     await yieldToEventLoop()
   }
   return results
@@ -210,4 +234,4 @@ function undoOne(item, libraryPath) {
   return { ...item, ...said, status: 'undone', recased }
 }
 
-module.exports = { listBatches, planUndo, executeUndo, undoEvents }
+module.exports = { withoutFolder, listBatches, planUndo, executeUndo, undoEvents }

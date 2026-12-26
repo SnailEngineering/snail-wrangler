@@ -45,7 +45,7 @@ export default function ItemCard({
   // actually touches, because it is more than the line above them shows.
   const files = item.kind === 'file'
     ? fileMoves({ from: item.relativePath, to: item.proposedRelativePath, sidecars: item.sidecars })
-    : []
+    : (item.diff?.files ?? [])
   const hasIssues = issues?.length > 0
   const inputs = standingInputs(item, { duplicate, suppressed })
   const { canFix, standDown } = inputs
@@ -108,10 +108,11 @@ export default function ItemCard({
           summary={canFix ? describeDiff(diff, type) : null}
         />
 
-        {files.length > 1 && (
+        {(files.length > 1 || item.diff?.files) && (
           <div className="item-files">
             <span className="item-files-label">
-              {canFix ? `Moves ${files.length} files together` : `${files.length} files`}
+              {item.kind !== 'file' ? `Renames ${files.length} file${files.length === 1 ? '' : 's'} in this folder`
+                : canFix ? `Moves ${files.length} files together` : `${files.length} files`}
             </span>
             {files.map(file => (
               <div className="item-file" key={file.from}>

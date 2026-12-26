@@ -3,6 +3,7 @@ const { parseMovieFolder } = require('./folder-name')
 const { sidecarsFor } = require('../../../shared/sidecars.mjs')
 const { isShelfOfFilms, isNamedForFilm } = require('./shelf')
 const { filmInside, readCandidates, filmInDiscs, isDiscFolder } = require('./discs')
+const { filmFields } = require('./versions')
 const { partsAmong, companionsOfParts, unaccountedParts } = require('./parts')
 const { EXTRAS_RE, DISC_RIP_RE, videoFiles, contentDirs, VIDEO_EXTENSIONS } = require('../video')
 
@@ -40,7 +41,7 @@ function fieldsFromName(name) {
 // movie would hide everything underneath it. So it is a film only when it is
 // named for one and no folder in it, a soundtrack or scans, holds another;
 // otherwise the walk continues and the loose files are reported as strays.
-async function detectItem({ dir, entries, subdirs, readDir }) {
+async function detectItem({ dir, entries, subdirs, readDir, options = {} }) {
   const name = path.basename(dir)
   if (EXTRAS_RE.test(name)) return { kind: 'skip', reason: 'extras folder' }
 
@@ -54,7 +55,8 @@ async function detectItem({ dir, entries, subdirs, readDir }) {
   if (contentDirs(subdirs).length === 0 || (ownFilm && await holdsNoOther())) {
     if (films.length > 0) {
       if (!discRip && isShelfOfFilms(name, films.map(e => e.name))) return { kind: 'recurse' }
-      return { kind: 'item', fields }
+      if (!options.renameFiles || discRip) return { kind: 'item', fields }
+      return { kind: 'item', fields: { ...fields, ...filmFields(name, entries, fields.edition, { together: options.cutsTogether }) } }
     }
     // A ripped disc has no video file of its own — the stream is inside
     // VIDEO_TS or BDMV, and this folder is still the movie.
@@ -112,7 +114,8 @@ function filesIn({ entries, options = {} }) {
     // The subtitles, .nfo and artwork beside it, which have to travel with it:
     // a media server matched them by name.
     const sidecars = verdict ? companionsOfParts(verdict.names, entries, names) : sidecarsFor(name, entries, names)
-    return [{ name, kind: 'item', fields: { ...fieldsFromName(name), sidecars } }]
+    const together = options.renameFiles && options.cutsTogether ? { together: true } : {}
+    return [{ name, kind: 'item', fields: { ...fieldsFromName(name), sidecars, ...together } }]
   })
 }
 

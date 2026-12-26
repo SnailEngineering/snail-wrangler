@@ -53,6 +53,7 @@ export default function ConfirmMoves({ items, waiting = 0, type, scanning = fals
   const uncertain = items.filter(b => (b.confidence ?? 0) < LOW_CONFIDENCE)
   // Identified without the provider's own id — a title search alone.
   const noId = items.filter(b => !b.metadata?.[type?.idField ?? 'id'])
+  const renamed = items.reduce((n, b) => n + (b.diff?.files?.length ?? 0), 0)
   const shown = useMemo(() => movesPage(items, { query, page }), [items, query, page])
   useEffect(() => { listRef.current?.scrollTo(0, 0) }, [shown.page, query])
 
@@ -75,6 +76,7 @@ export default function ConfirmMoves({ items, waiting = 0, type, scanning = fals
           This renames and relocates {type?.capabilities?.moves === 'file' ? 'files' : 'folders'} in your library.{' '}
           {type?.capabilities?.renamesFiles === false &&
             <>Files inside each {one(type)} folder are never touched.{' '}</>}
+          {renamed > 0 && <>It also renames {renamed.toLocaleString()} file{renamed === 1 ? '' : 's'} inside them.{' '}</>}
           Every move is journaled to <code>moves.log</code> and can be reverted from
           Move history.
         </p>
@@ -125,6 +127,12 @@ export default function ConfirmMoves({ items, waiting = 0, type, scanning = fals
           {shown.rows.map(b => (
             <div key={b.path} className="confirm-row">
               <PathDiff from={b.relativePath} to={b.proposedRelativePath} roles={type?.roles} />
+              {b.diff?.files?.map(file => (
+                <div className="item-file" key={file.from}>
+                  <code className="item-file-from">{file.from}</code>
+                  <code className="item-file-to">{file.to}</code>
+                </div>
+              ))}
             </div>
           ))}
           {shown.total === 0 && <p className="confirm-more">None of these moves match “{query.trim()}”.</p>}

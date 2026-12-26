@@ -142,6 +142,18 @@ function verdict(entry, libraryPath, since, disk) {
   return unknown('neither')
 }
 
+// A file renamed in a folder that was itself to be moved has its old name in the new
+// place, so that where the folder never went, neither path is there to be seen.
+function inFolder(e, byKey, libraryPath, since, disk, back = false) {
+  const folder = e.group && e.group !== e.from ? byKey.get(`${e.batchId} ${e.group}`) : null
+  if (folder?.kind !== 'folder' || e.kind !== 'file') return null
+  if (folder.status === 'failed') return { status: NOT_MOVED, reason: REASONS[NOT_MOVED] }
+  const way = back ? { ...folder, from: folder.to, to: folder.from } : folder
+  const found = verdict(way, libraryPath, since, disk)
+  const gone = back ? MOVED : NOT_MOVED
+  return found?.status === gone ? { status: gone, reason: REASONS[gone] } : null
+}
+
 // Why a move reads as it does after an undo of it was cut short.
 const UNDO_REASONS = {
   [NOT_MOVED]: 'an undo was cut short before this was put back',
@@ -153,10 +165,13 @@ const UNDO_REASONS = {
 // and never saw the end of, whether or not the log could be told. Any other is
 // somebody else's, known only by what it announced.
 function openUndos(events, entries, libraryPath, { unfinished, isRunning, now }, disk) {
+  // The database has a row for one file of a set, and it was the whole set that was begun.
+  const setOf = e => `${e.batchId} ${e.group ?? e.from}`
+  const begun = new Set(entries.filter(e => unfinished(e)).map(setOf))
   const open = entries.filter(e =>
     e.status === MOVED && e.batchId && !isRunning(`undo-${e.batchId}`) &&
     // A time that is missing or cannot be read is NaN: not over.
-    (unfinished(e) || now - Date.parse(e.undoingAt) > QUIET_FOR))
+    (begun.has(setOf(e)) || now - Date.parse(e.undoingAt) > QUIET_FOR))
 
   // Once for each batch, not for each file: an undo can be thousands of them.
   const since = new Map()
@@ -173,9 +188,10 @@ function openUndos(events, entries, libraryPath, { unfinished, isRunning, now },
     since.set(batchId, usedSince(events, own, start))
   }
 
+  const byKey = new Map(entries.map(e => [`${e.batchId} ${e.from}`, e]))
   return open.flatMap(e => {
     const back = { from: e.to, to: e.from, kind: e.kind }
-    const result = verdict(back, libraryPath, since.get(e.batchId), disk)
+    const result = inFolder(e, byKey, libraryPath, since.get(e.batchId), disk, true) ?? verdict(back, libraryPath, since.get(e.batchId), disk)
     return result ? [{ entry: e, status: result.status }] : []
   })
 }
@@ -209,7 +225,7 @@ function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false,
   const cut = new Set()
   const found = open.flatMap(e => {
     if (!since.has(e.batchId)) since.set(e.batchId, usedSince(events, [e.batchId]))
-    let result = verdict(e, libraryPath, since.get(e.batchId), disk)
+    let result = inFolder(e, byKey, libraryPath, since.get(e.batchId), disk) ?? verdict(e, libraryPath, since.get(e.batchId), disk)
     if (!result) return []
     // Logs from before a failed file move settled its companions too: the batch
     // was not cut short, only that was left out.
@@ -231,6 +247,18 @@ function settleLog(libraryPath, { isOurs = () => false, isRunning = () => false,
 }
 
 const isPrimary = e => !e.group || e.group === e.from
+
+// The database has a row for each item. One whose folder was not renamed itself has no
+// entry of its own, and came out as its files did.
+function withTheirFolders(entries) {
+  const own = new Set(entries.filter(isPrimary).map(e => e.from))
+  const sets = new Map()
+  for (const e of entries.filter(e => !isPrimary(e) && !own.has(e.group))) sets.set(e.group, [...(sets.get(e.group) ?? []), e])
+  return [...entries, ...[...sets].map(([group, files]) => {
+    const worst = files.find(e => e.status !== MOVED) ?? files[0]
+    return { ...worst, from: group, to: path.dirname(files[0].to), group: undefined, kind: 'folder' }
+  })]
+}
 
 // How a batch came out, counted in items: a film and its subtitles are one.
 function tally(entries) {
@@ -289,7 +317,8 @@ function followMoves(db, library, entries, disk, { back = false } = {}) {
     itemsRepo.relocate(db, scan.id, rel(e.from), asOnDisk(library.rootPath, rel(e.to)), {
       name: path.basename(e.to),
       // Put back, so whatever was wrong with where it was is wrong again.
-      issues: !back && companions.every(o => o.status === MOVED) ? [] : [itemsRepo.STALE],
+      // The names in a folder are not followed here, which the next scan does.
+      issues: !back && companions.every(o => o.status === MOVED && e.kind === 'file') ? [] : [itemsRepo.STALE],
       sidecars: e.kind === 'file'
         ? companions.filter(o => o.status === MOVED).map(o => path.basename(o.to)).sort()
         : undefined,
@@ -435,7 +464,7 @@ function reconcile(db, library, { running = new Set(), ahead = null, ...options 
     transaction(db, () => {
       followed = followMoves(db, library, ours, disk)
       for (const id of new Set(ours.map(e => e.batchId))) {
-        movesRepo.settle(db, id, ours.filter(e => e.batchId === id && isPrimary(e)).map(e => ({
+        movesRepo.settle(db, id, withTheirFolders(ours.filter(e => e.batchId === id)).filter(isPrimary).map(e => ({
           fromRel: rel(e.from), toRel: rel(e.to), status: e.status, reason: e.reason, kind: e.kind,
         })))
       }

@@ -57,6 +57,12 @@ const FILTERS = [
     where: anyIssue(['edition_in_title']),
   },
   {
+    id: 'file_names',
+    label: 'File names',
+    help: 'The film file is not called what its folder is. Only looked at in a library that has film files renamed.',
+    where: anyIssue(['file_names']),
+  },
+  {
     id: 'missing_id',
     label: 'Missing ID',
     help: 'The layout asks for a provider ID and the folder name carries none.',

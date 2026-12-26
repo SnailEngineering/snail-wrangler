@@ -87,7 +87,7 @@ async function scan(libraryPath, { detectItem, filesIn, options = {}, onProgress
 
     // The library root is never an item in its own right.
     if (depth > 0) {
-      const verdict = await detectItem({ dir: dirPath, entries, subdirs, depth, readDir })
+      const verdict = await detectItem({ dir: dirPath, entries, subdirs, depth, readDir, options })
       if (verdict?.kind === 'item') {
         items.push(makeItem(libraryPath, dirPath, verdict.fields))
         continue

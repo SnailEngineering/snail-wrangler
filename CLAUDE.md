@@ -456,6 +456,12 @@ folders; an episode and a track are files, and moving one renames it.
 - **Opt-in per library.** `foldFlatFiles` on a movie library is off by default. Off, a loose film is
   reported in the scan's skipped list and left alone; on, it becomes an item with `kind: 'file'`,
   classified `no_folder`, proposing `Title (Year)/Title (Year).mkv`
+- **A film's files follow its folder** if the library turns on `renameFiles` (`media/movies/versions.js`), off by
+  default. The folder stays the item: `item.films` is what the scan found in it, `diff.files` the renames,
+  and an approval is of both. Files that cannot be told apart keep their names (`files_unclear`)
+- **Cuts of one film share a folder** with `cutsTogether` on top of that. The first makes the folder and what
+  is in the others is moved into it; preflight refuses a file both have. In `moves.log` they are one `group`
+  each, with no entry for a folder that was not renamed itself, and undo takes them out before the folder goes back
 - **Sidecars move as one operation.** A film's subtitles, `.nfo`, artwork and chapter files share
   its name and are renamed with it. `src/shared/sidecars.mjs` holds that rule — shared with the
   renderer, so the review screen cannot promise a rename the executor will not perform. If any

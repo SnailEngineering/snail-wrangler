@@ -84,6 +84,10 @@ function insertMany(db, { libraryId, scanId, items }) {
   })
 }
 
+// Where an item goes, and what the files in it are to be called: all that an approval is
+// of. The names are as they are stored, so that this and `enrichMany` spell them alike.
+const GOES_TO = "(proposed_rel_path || COALESCE(json_extract(diff, '$.files'), ''))"
+
 // The write path enrichment uses. One prepared statement reused across the
 // batch, one transaction around the lot.
 //
@@ -124,7 +128,7 @@ function enrichMany(db, scanId, records) {
       )
       if (r.lookupLeft) leave.run(r.lookupLeft, scanId, r.relPath)
       // Approved for somewhere else than this, which nobody has seen: see carryApprovals.
-      if (found.pending) approve.run(bool(found.approved && r.proposedRelPath != null && found.approved_for === r.proposedRelPath), found.id)
+      if (found.pending) approve.run(bool(found.approved && r.proposedRelPath != null && found.approved_for === r.proposedRelPath + (r.diff?.files ? json(r.diff.files) : '')), found.id)
       clearIssues.run(found.id)
       insertIssues(db, found.id, r.issues)
       written++
@@ -275,7 +279,7 @@ function applyEdit(db, scanId, relPath, patch) {
 // renamed with it, and a second move finds them by the names stored here.
 // Left out, as it is for a folder, the stored names stay as they are. `kind` is what it
 // is there: a loose film that was scanned as its folder is a file again once put back.
-function relocate(db, scanId, fromRel, toRel, { name, kind, issues = [], sidecars } = {}) {
+function relocate(db, scanId, fromRel, toRel, { name, kind, issues = [], sidecars, renamed } = {}) {
   return transaction(db, () => {
     const found = db.prepare('SELECT id, extra FROM item WHERE scan_id = ? AND rel_path = ?').get(scanId, fromRel)
     if (!found) return null
@@ -293,10 +297,37 @@ function relocate(db, scanId, fromRel, toRel, { name, kind, issues = [], sidecar
       db.prepare('UPDATE item SET extra = ? WHERE id = ?')
         .run(json({ ...parseJson(found.extra, {}), sidecars: sidecars.length > 0 ? sidecars : undefined }), found.id)
     }
+    if (renamed) renameFilms(db, found, renamed)
     db.prepare('DELETE FROM issue WHERE item_id = ?').run(found.id)
     insertIssues(db, found.id, issues)
     suggestionsRepo.itemMoved(db, found.id)
     return found.id
+  })
+}
+
+// The files in a film's folder, by the names they have now: `renamed` is [from, to] pairs.
+function renameFilms(db, { id, extra }, renamed) {
+  const { films, ...rest } = parseJson(extra, {})
+  if (!films) return
+  const now = new Map(renamed)
+  const called = name => now.get(name) ?? name
+  const versions = films.versions.map(v => ({ ...v, name: called(v.name), beside: v.beside.map(called).sort() }))
+  db.prepare('UPDATE item SET extra = ? WHERE id = ?').run(json({ ...rest, films: { ...films, versions } }), id)
+}
+
+// What is in an item's folder is not what the scan found there: another cut was put in
+// with it, or taken out, or its files have other names. `gone` is an item that was put in it.
+function contentsChanged(db, scanId, relPath, { gone = null } = {}) {
+  return transaction(db, () => {
+    const found = db.prepare('SELECT id FROM item WHERE scan_id = ? AND rel_path = ?').get(scanId, relPath)
+    if (!found) return false
+    if (gone && gone !== relPath) db.prepare('DELETE FROM item WHERE scan_id = ? AND rel_path = ?').run(scanId, gone)
+    db.prepare(`
+      UPDATE item SET proposed_rel_path = NULL, diff = NULL, structural = 0, cosmetic = 0, approved = 0 WHERE id = ?
+    `).run(found.id)
+    db.prepare('DELETE FROM issue WHERE item_id = ?').run(found.id)
+    insertIssues(db, found.id, [STALE])
+    return true
   })
 }
 
@@ -513,7 +544,7 @@ function setOf(db, scanId, taken) {
 function stillSo(db, scanId, taken) {
   const places = new Map()
   for (let i = 0; i < taken.length; i += 2) places.set(taken[i], taken[i + 1])
-  return db.prepare('SELECT id, proposed_rel_path AS "to" FROM item WHERE scan_id = ?').all(scanId)
+  return db.prepare('SELECT id, ' + GOES_TO + ' AS "to" FROM item WHERE scan_id = ?').all(scanId)
     .filter(({ id, to }) => places.has(id) && (places.get(id) === 0 || places.get(id) === placeOf(to))).map(({ id }) => id)
 }
 
@@ -526,7 +557,7 @@ function actions(db, scanId, { filter = 'all', query = '', filters, searchFields
   // (5)" never turns out to mean three. Each thing is asked once of an item, since there
   // can be twenty thousand, and they are counted again for as long as an agent goes on.
   const rows = db.prepare(`
-    SELECT item.id, item.approved, item.proposed_rel_path AS "to", (${sure(notSafe)}) AS safe, ${DOUBTED} AS doubted
+    SELECT item.id, item.approved, ${GOES_TO} AS "to", (${sure(notSafe)}) AS safe, ${DOUBTED} AS doubted
     FROM item WHERE scan_id = ? AND ${sql}${ex.sql} AND ${FIXABLE} AND ${bulkable(neverBulk, notBulk)}
   `).all(scanId, ...params, ...ex.params)
   const free = rows.filter(row => !row.doubted)
@@ -592,7 +623,7 @@ function takeMatching(db, scanId, { filter = 'all', query = '', filters, searchF
     WHERE scan_id = ? AND approved = 0 AND rel_path IN (
       SELECT rel_path FROM item
       WHERE scan_id = ? AND ${sql}${ex.sql} AND ${predicate} AND ${bulkable(neverBulk, notBulk)} AND NOT ${DOUBTED}
-    ) RETURNING id, proposed_rel_path AS "to"
+    ) RETURNING id, ${GOES_TO} AS "to"
   `).all(scanId, scanId, ...params, ...ex.params))
 }
 // The ids of the items a filter and a search show.
@@ -732,7 +763,7 @@ function spread(db, scanId, limit = 4) {
 // folder somewhere nobody chose.
 function approvedProposals(db, scanId) {
   const rows = db.prepare(`
-    SELECT rel_path, CASE WHEN pending = 1 THEN json_extract(extra, '$.approvedFor') ELSE proposed_rel_path END AS approved_for
+    SELECT rel_path, CASE WHEN pending = 1 THEN json_extract(extra, '$.approvedFor') ELSE ${GOES_TO} END AS approved_for
     FROM item WHERE scan_id = ? AND approved = 1
   `).all(scanId)
   return new Map(rows.map(r => [r.rel_path, r.approved_for ?? null]))
@@ -755,7 +786,7 @@ function carryApprovals(db, fromScanId, toScanId) {
 
 module.exports = {
   insertMany, enrichMany, holdShared, lookupsLeft, listForScan, getByRelPath, getById, listApproved,
-  setApproved, applyEdit, relocate, recaseFolder, respell, relPaths, relPathsByCase, STALE, countForScan,
+  setApproved, applyEdit, relocate, contentsChanged, recaseFolder, respell, relPaths, relPathsByCase, STALE, countForScan,
   counts, issueCounts, confidenceBands, page, actions, actionCounts, setOf, stillSo, doubtedCount, takeMatching, idsMatching, approveMatching, setApprovedOne,
   approvedCount, waitingApproved, listApprovedItems, listForGrouping, spread, keepCopy, carryKept, setIgnored, ignoredPaths, setIgnoredPaths, carryApprovals, approvedProposals,
   SAFE_CONFIDENCE,

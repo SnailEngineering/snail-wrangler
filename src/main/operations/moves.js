@@ -5,9 +5,11 @@ const session = require('../session')
 const { preflight, sameEntry } = require('../preflight')
 const { asOnDisk } = require('../spelling')
 const history = require('../history')
+const { withoutFolder } = history
 const { lookAhead } = require('../reconcile')
 const itemsRepo = require('../db/repo/items')
 const movesRepo = require('../db/repo/moves')
+const { isOsJunk } = require('../os-junk')
 const { transaction } = require('../db')
 
 // Everything that moves files: a batch, its undo, and the check on ones cut short.
@@ -59,6 +61,21 @@ function moveOperations(app) {
     return work.run({ libraryId: library.id, libraryName: library.name, kind }, run)
   }
 
+  // Of the cuts that go into one folder, the first makes it, unless it is there, and what
+  // is in the others is put in with it. Said of each before the log names what will be moved.
+  const joining = passing => {
+    const made = []
+    return passing.map(p => {
+      if (!p.films?.together) return p
+      const there = made.some(to => to.toLowerCase() === p.proposedPath.toLowerCase()) ||
+        (fs.existsSync(p.proposedPath) && !sameEntry(p.path, p.proposedPath))
+      made.push(p.proposedPath)
+      if (!there) return p
+      const into = fs.readdirSync(p.path, { withFileTypes: true }).filter(e => !(e.isFile() && isOsJunk(e.name)))
+      return { ...p, into: into.map(e => [e.name, e.isDirectory() ? 'folder' : 'file']) }
+    })
+  }
+
   async function executeProposals({ scanId, approved }) {
     const library = libraryOfScan(scanId)
     return whileChanging(library, 'move', job => {
@@ -106,9 +123,11 @@ function moveOperations(app) {
       leftBehind: type.leftBehind,
       discOf: type.discOf,
       outdated: type.outdated,
+      versionsIn: type.versionsIn,
       isItem: p => !!itemsRepo.getByRelPath(db, scanId, path.relative(libraryPath, p)),
     })
-    const passing = approved.filter((_, i) => checks[i].ok).map(asRecorded)
+    const passing = joining(approved.filter((_, i) => checks[i].ok).map(asRecorded))
+    for (const p of passing) recorded.set(p.path, p)
     const batchId = passing.length > 0 ? executor.newBatchId() : null
 
     if (batchId) {
@@ -187,14 +206,18 @@ function moveOperations(app) {
         // One that failed and could not be put back is followed too, with whichever of
         // its companions went along.
         const files = result.stranded ?? result.files
+        const at = asOnDisk(libraryPath, path.relative(libraryPath, result.to))
+        // It is part of the item that is there now.
+        if (result.joined && itemsRepo.contentsChanged(db, scanId, at, { gone: path.relative(libraryPath, result.from) })) continue
         itemsRepo.relocate(
           db, scanId,
           path.relative(libraryPath, result.from),
-          asOnDisk(libraryPath, path.relative(libraryPath, result.to)),
+          at,
           {
             name: path.basename(result.to),
+            renamed: result.renamed,
             // Only a file move reports the files it renamed.
-            sidecars: companionNames(result.to, files?.map(m => m.to)),
+            sidecars: recorded.get(result.from)?.kind === 'file' ? companionNames(result.to, files?.map(m => m.to)) : undefined,
             issues: result.stranded ? [itemsRepo.STALE] : [],
           }
         )
@@ -291,6 +314,11 @@ function moveOperations(app) {
     transaction(db, () => {
       if (current) {
         for (const r of undone) {
+          // Only what is in the folder was put back, not the folder: it is the item still.
+          if (withoutFolder(r.entry)) {
+            itemsRepo.contentsChanged(db, current.scan.id, path.relative(libraryPath, path.dirname(r.undoFrom)))
+            continue
+          }
           itemsRepo.relocate(
             db, current.scan.id,
             rowPath(current.scan.id, libraryPath, path.relative(libraryPath, r.undoFrom), r.undoTo),
@@ -298,6 +326,8 @@ function moveOperations(app) {
             {
               name: path.basename(r.undoTo),
               kind: r.entry.kind,
+              renamed: r.entry.kind === 'folder' ? r.files.filter(f => f.entry !== r.entry)
+                .map(f => [path.basename(f.undoFrom), path.basename(f.undoTo)]) : undefined,
               // The book is back where it started, so whatever was wrong with
               // its location is wrong again. A rescan re-derives the detail.
               issues: [itemsRepo.STALE],
@@ -309,7 +339,7 @@ function moveOperations(app) {
       }
       const inLibrary = p => path.relative(libraryPath, p)
       session.moveParkedIgnored(db, library.id,
-        undone.map(r => [inLibrary(r.undoFrom), asOnDisk(libraryPath, inLibrary(r.undoTo))]),
+        undone.filter(r => !withoutFolder(r.entry)).map(r => [inLibrary(r.undoFrom), asOnDisk(libraryPath, inLibrary(r.undoTo))]),
         undone.flatMap(r => r.recased ?? []).map(r => [inLibrary(r.from), inLibrary(r.to)]))
 
       // The log settles the original move as `undone` so it stops counting as
@@ -317,8 +347,8 @@ function moveOperations(app) {
       // follows both halves. A batch made on another computer is in the log and
       // not in here.
       if (movesRepo.batchExists(db, batchId)) movesRepo.settle(db, batchId, undone.map(r => ({
-        fromRel: path.relative(libraryPath, r.entry.from),
-        toRel: path.relative(libraryPath, r.entry.to),
+        fromRel: path.relative(libraryPath, withoutFolder(r.entry) ? r.entry.group : r.entry.from),
+        toRel: path.relative(libraryPath, withoutFolder(r.entry) ? path.dirname(r.entry.to) : r.entry.to),
         status: 'undone',
       })))
 

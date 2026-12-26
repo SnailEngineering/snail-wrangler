@@ -95,7 +95,7 @@ function createSandboxMoves(operations, sandbox) {
     for (const item of wanted) {
       const renames = item.kind === 'file'
         ? fileMoves({ from: item.path, to: item.proposedPath, sidecars: item.sidecars })
-        : [{ from: item.path, to: item.proposedPath }]
+        : [{ from: item.path, to: item.proposedPath }, ...(item.diff?.files ?? []).flatMap(f => [{ from: path.join(item.path, f.from), to: item.proposedPath && path.join(item.proposedPath, f.to) }])]
       for (const { from, to } of renames) {
         assertHeld(from, 'an item')
         // One with nowhere to go is refused by preflight, in its own words.

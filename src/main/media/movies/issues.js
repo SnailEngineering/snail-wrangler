@@ -71,6 +71,13 @@ function computeIssues(item, metadata, diff = null) {
     }
   }
 
+  if (item.filesUnclear) {
+    issues.push({ code: 'files_unclear', label: 'Several film files — their names are left alone', severity: 'info' })
+  }
+  if (diff?.files) {
+    issues.push({ code: 'file_names', label: 'File not named like its folder', severity: 'info' })
+  }
+
   // Only visible once the proposed name is known. The id is reported as
   // missing only when the library's layout actually asks for one — under the
   // plain preset there is nothing missing.

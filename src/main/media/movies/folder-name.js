@@ -196,12 +196,13 @@ const names = {
   // whole reason the library needs tidying, so it counts as structural here
   // where an audiobook's title rewording does not.
   structural: ['year', 'name'],
-  order: ['year', 'edition', 'id', 'title'],
+  order: ['year', 'edition', 'id', 'title', 'files'],
   labels: {
     year: 'year',
     edition: 'edition',
     id: 'provider ID',
     title: 'title',
+    files: 'file names',
     // The core's own, said the way a movie library would say it. `name` keeps
     // the core's plain wording: it covers release junk, but also an edition
     // moving from the title into {edition-…}, and "fixes release noise" would

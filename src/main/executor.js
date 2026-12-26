@@ -28,6 +28,10 @@ const { isOsJunk } = require('./os-junk')
 // `kind` is 'folder' or 'file'. Entries written before file moves existed have
 // none and read as 'folder', which is what they all were.
 //
+// A film's folder with files renamed in it is a group as well: the folder first, and then
+// each file, from the name it has in the folder that was moved. Where the folder stays,
+// or what is in it goes into another one, no entry is of the folder itself.
+//
 // `group` ties the several renames one file item implies — the video and its
 // subtitles, its .nfo, its artwork — into one operation, so undo reverses the
 // set rather than half of it. Folder moves have no group and stand alone.
@@ -204,6 +208,21 @@ function newBatchId() {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+// The renames of a folder that is more than one of them, or null for a plain one. `into`
+// is what is in it, [name, kind], when all of that goes into a folder there is already.
+function movesInside({ kind, path: from, proposedPath: to, diff, into }) {
+  const files = diff?.files ?? []
+  if (kind === 'file' || !to || (files.length === 0 && !into)) return null
+  if (into) {
+    const now = new Map(files.map(f => [f.from, f.to]))
+    return into.map(([name, kind]) => ({ from: path.join(from, name), to: path.join(to, now.get(name) ?? name), kind }))
+  }
+  return [
+    ...(from === to ? [] : [{ from, to, kind: 'folder' }]),
+    ...files.map(f => ({ from: path.join(to, f.from), to: path.join(to, f.to), kind: 'file' })),
+  ]
+}
+
 // One event per rename the proposals imply.
 function eventsFor(proposals, fields) {
   const timestamp = new Date().toISOString()
@@ -212,16 +231,17 @@ function eventsFor(proposals, fields) {
     // A file item announces every rename it implies, not just the video's, so
     // a crash between planning and moving still leaves a record naming each
     // file that was about to be touched.
-    const moves = p.kind === 'file'
+    const inside = movesInside(p)
+    const moves = inside ?? (p.kind === 'file'
       ? fileMoves({ from: p.path, to: p.proposedPath ?? null, sidecars: p.sidecars })
-      : [{ from: p.path, to: p.proposedPath ?? null }]
+      : [{ from: p.path, to: p.proposedPath ?? null }])
     for (const m of moves) {
       events.push({
         ...fields,
         from: m.from,
         to: m.to,
-        kind: p.kind === 'file' ? 'file' : 'folder',
-        ...(p.kind === 'file' ? { group: p.path } : {}),
+        kind: m.kind ?? (p.kind === 'file' ? 'file' : 'folder'),
+        ...(p.kind === 'file' || inside ? { group: p.path } : {}),
         timestamp,
       })
     }
@@ -385,11 +405,12 @@ const APART = 'its files are not all in one place now'
 
 async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false } = {}) {
   const { path: from, proposedPath: to } = proposal
+  const inside = movesInside(proposal)
   // Every rename that was announced is settled, not only the primary's: a
   // companion left `planned` reads as a batch that was cut short.
   const settleAll = (event, reason, stranded = []) =>
     tryAppend(libraryPath, batchId
-      ? eventsFor([{ ...proposal, kind: 'file' }], { event, batchId, reason })
+      ? eventsFor([inside ? proposal : { ...proposal, kind: 'file' }], { event, batchId, reason })
         .map(e => (stranded.includes(e.from) ? { ...e, event: 'moved' } : e))
       : [])
 
@@ -398,12 +419,12 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
     return { from, to, status: 'error', reason: REFUSED }
   }
 
-  if (!to || from === to) {
+  if (!to || (from === to && !inside)) {
     settleAll('skipped', 'no change')
     return { from, to, status: 'skipped', reason: 'no change' }
   }
 
-  const moves = fileMoves({ from, to, sidecars: proposal.sidecars })
+  const moves = inside ?? fileMoves({ from, to, sidecars: proposal.sidecars })
   const done = []
   let recased = []
 
@@ -441,16 +462,18 @@ async function moveFile(proposal, libraryPath, batchId, { renamesFiles = false }
 
   const timestamp = new Date().toISOString()
   const journalError = tryAppend(libraryPath, done.reverse().map(move => ({
-    event: 'moved', batchId, from: move.from, to: move.to, kind: 'file', group: from, timestamp,
+    event: 'moved', batchId, from: move.from, to: move.to, kind: move.kind ?? 'file', group: from, timestamp,
   })))
-  pruneEmptyAncestors(path.dirname(from), libraryPath)
+  pruneEmptyAncestors(proposal.into ? from : path.dirname(from), libraryPath)
 
-  return withJournal({ from, to, status: 'moved', timestamp, files: moves, recased }, journalError)
+  const landed = { from, to, status: 'moved', timestamp, recased }
+  if (!inside) return withJournal({ ...landed, files: moves }, journalError)
+  return withJournal({ ...landed, renamed: (proposal.diff.files ?? []).map(f => [f.from, f.to]), ...(proposal.into ? { joined: true } : {}) }, journalError)
 }
 
 // One entry point, so the caller does not choose which guard applies.
 function move(proposal, libraryPath, batchId, capabilities = {}) {
-  return proposal?.kind === 'file'
+  return proposal?.kind === 'file' || (proposal && movesInside(proposal))
     ? moveFile(proposal, libraryPath, batchId, capabilities)
     : moveFolder(proposal, libraryPath, batchId)
 }

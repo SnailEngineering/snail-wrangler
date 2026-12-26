@@ -6,6 +6,7 @@ const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 const { parseMovieFolder } = require('./folder-name')
 const { areApart, isUnlike, folderIdOf } = require('./ids')
 const { sameTitle } = require('../../match')
+const { renamesIn } = require('./versions')
 const { partSuffixFor } = require('../../../shared/sidecars.mjs')
 
 const BASE_URL = 'https://api.themoviedb.org/3'
@@ -301,7 +302,12 @@ function scoreConfidence(item, metadata, matchScore) {
 
 function buildProposal(item, metadata, libraryRoot, options = {}) {
   const pattern = options.pattern || DEFAULT_PATTERN
-  const segments = render(pattern, layoutValues(metadata, options), { tokens: TOKENS })
+  const values = layoutValues(metadata, options)
+  const placed = edition => render(pattern, { ...values, edition }, { tokens: TOKENS })
+  const { films } = item
+  // Every cut of a film in one folder, which is then named for none of them.
+  const shared = item.together || films?.together || films?.versions.length > 1
+  const segments = placed(shared ? null : values.edition)
 
   // A film sitting loose is filed into a folder of its own and renamed to
   // match it, which is the shape a media server reads. Its extension is kept
@@ -309,16 +315,22 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
   // .mkv to .mp4 transcodes nothing. One of several parts says which it is.
   if (item.kind === 'file' && segments.length > 0) {
     const part = partSuffixFor(item.folderName, item.sidecars)
-    segments.push(`${segments[segments.length - 1]}${part}${path.extname(item.folderName ?? '')}`)
+    segments.push(`${placed(values.edition).at(-1)}${part}${path.extname(item.folderName ?? '')}`)
   }
+
+  // The names of the files in its folder, for a library that has them follow it.
+  const fileNames = films && item.kind !== 'file'
+    ? renamesIn(films, edition => placed(films.versions.length > 1 ? edition : values.edition).at(-1))
+    : []
 
   const proposedPath = [libraryRoot, ...segments].join(path.sep)
   return {
     ...item,
     metadata,
     proposedPath,
+    fileNames,
     confidence: scoreConfidence(item, metadata, options.matchScore),
-    changed: proposedPath !== item.path,
+    changed: proposedPath !== item.path || fileNames.length > 0,
   }
 }
 

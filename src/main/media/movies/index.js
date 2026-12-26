@@ -10,6 +10,7 @@ const { FILTERS, NOT_BULK } = require('./filters')
 const { TOKENS, TEMPLATES } = require('./layout')
 const { diffLocation } = require('../../structure')
 const { sameTitle } = require('../../match')
+const { versionsIn } = require('./versions')
 const { editOf } = require('../edit')
 
 // The movie media type. Everything TMDB-shaped lives in this directory; the
@@ -48,6 +49,21 @@ const movies = {
       type: 'checkbox',
       default: false,
       help: 'Off, a film sitting loose in the library is reported and left alone. On, it is offered a folder named after it — the one thing here that moves files rather than folders, subtitles and artwork included.',
+    },
+    {
+      id: 'renameFiles',
+      label: 'Rename film files to match their folders',
+      type: 'checkbox',
+      default: false,
+      help: 'Heat (1995)/heat.1080p.mkv becomes Heat (1995)/Heat (1995).mkv, with its subtitles and artwork. Where it is not clear which file is which, the names are left alone. Your media server may treat a renamed film as new and lose its watch history. Takes effect with the next scan.',
+    },
+    {
+      id: 'cutsTogether',
+      label: 'Keep every cut of a film in one folder',
+      type: 'checkbox',
+      default: false,
+      needs: 'renameFiles',
+      help: 'Heat (1995) holds both Heat (1995).mkv and Heat (1995) - Extended.mkv, which Jellyfin shows as one film with a choice of versions. Use it with the "Title (Year) - Edition" layout.',
     },
   ],
 
@@ -128,6 +144,7 @@ const movies = {
   filesIn: detect.filesIn,
   leftBehind: detect.leftBehind,
   isAllIn: detect.isAllIn,
+  versionsIn,
   discOf: detect.discOf,
   fieldsFromName: detect.fieldsFromName,
 
@@ -148,6 +165,10 @@ const movies = {
     // The files that travel with a loose film. Kept so an item rebuilt from
     // its row moves the same set the scan found beside it.
     ...(item.sidecars?.length ? { sidecars: item.sidecars } : {}),
+    // The film files in its folder, and the cut, which may be in their names alone.
+    ...(item.films ? { films: item.films, edition: item.edition ?? null } : {}),
+    ...(item.filesUnclear ? { filesUnclear: true } : {}),
+    ...(item.together ? { together: true } : {}),
   }),
 
   classifyAll: classifier.classifyAll,
@@ -186,7 +207,7 @@ const movies = {
         matchScore, pattern, edition: isWhole ? null : item.edition ?? null, ...options,
       })
       const proposedRelativePath = path.relative(root, proposal.proposedPath)
-      return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, movies) }
+      return { proposal, proposedRelativePath, diff: compared(item, proposal, proposedRelativePath) }
     }
 
     const first = build()
@@ -232,8 +253,15 @@ const movies = {
   rebuild(item, metadata, root, { pattern } = {}) {
     const proposal = tmdb.buildProposal(item, metadata, root, { pattern, keepTitle: metadata.keptTitle })
     const proposedRelativePath = path.relative(root, proposal.proposedPath)
-    return { proposal, proposedRelativePath, diff: diffLocation(item.relativePath, proposedRelativePath, movies) }
+    return { proposal, proposedRelativePath, diff: compared(item, proposal, proposedRelativePath) }
   },
+}
+
+// `files` are the renames inside the folder: what it is that is wrong with it, and
+// exactly what is done about it.
+function compared(item, { fileNames = [] }, proposedRelativePath) {
+  const diff = diffLocation(item.relativePath, proposedRelativePath, movies)
+  return fileNames.length === 0 ? diff : { ...diff, files: fileNames, changed: true, structural: true, cosmetic: false }
 }
 
 module.exports = movies

@@ -68,7 +68,7 @@ test('headless: an agent makes a library in a new sandbox, which is gone when it
   const { result: { tools } } = await server.request('tools/list')
   const create = tools.find(tool => tool.name === 'create_library')
   assert.equal(create.inputSchema.additionalProperties, false)
-  assert.deepEqual(Object.keys(create.inputSchema.properties.options.properties), ['region', 'foldFlatFiles'], 'no credential among them')
+  assert.deepEqual(Object.keys(create.inputSchema.properties.options.properties), ['region', 'foldFlatFiles', 'renameFiles', 'cutsTogether'], 'no credential among them')
 
   const { libraries, libraries_folder: folder } = await server.ask('list_libraries')
   assert.deepEqual(libraries, [])

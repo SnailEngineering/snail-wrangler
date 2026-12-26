@@ -85,7 +85,7 @@ export default function SettingsFields({ type, options, credentials = {}, onChan
   if (!type?.settings?.length) return null
   return (
     <>
-      {type.settings.map(field => (
+      {type.settings.filter(field => !field.needs || options?.[field.needs]).map(field => (
         <SettingsField
           key={field.id}
           field={field}
