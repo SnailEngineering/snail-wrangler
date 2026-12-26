@@ -236,3 +236,29 @@ test('film cuts: an undo the app died in can be finished', t => tmdb(async () =>
     assert.deepEqual(h.tree(), TWO, `everything is home after ${at}: ${log(h)}`)
   }
 }))
+
+test('film files: a lone file that says it is another film keeps its name', t => tmdb(async () => {
+  const h = await films(t, RENAME, ['Lantern (2001)/Dusk and Dawn (1982).mkv', 'Lantern (2001)/Dusk and Dawn (1982).en.srt'])
+  assert.equal(h.items()[0].diff.files, undefined)
+  assert.ok(h.items()[0].issues.some(i => i.code === 'files_unclear'))
+  // By its year alone, or its name alone, it is this one.
+  for (const name of ['Lantern (2002).mkv', 'lan.1080p.mkv', 'Something (2001).mkv']) {
+    const other = await films(t, RENAME, [`Lantern (2001)/${name}`])
+    assert.equal(other.items()[0].diff.files?.length, 1, name)
+  }
+}))
+
+test('film files: what a NAS keeps in every folder is no reason not to join two cuts', t => tmdb(async () => {
+  for (const both of [true, false]) {
+    const cut = "Lantern (2001) - Director's Cut"
+    const h = await films(t, TOGETHER, ['Lantern (2001)/Lantern (2001).mkv', ...(both ? ['Lantern (2001)/@eaDir/a.jpg'] : []), `${cut}/${cut}.mkv`, `${cut}/@eaDir/b.jpg`])
+    const before = h.tree()
+    const run = await h.move()
+    moved(run)
+    assert.deepEqual(h.tree(), [`${cut}/@eaDir/b.jpg`, ...(both ? ['Lantern (2001)/@eaDir/a.jpg'] : []), `Lantern (2001)/${cut}.mkv`, 'Lantern (2001)/Lantern (2001).mkv'].sort())
+    await h.rescan()
+    settled(h)
+    undone(await h.undo(run.batchId))
+    assert.deepEqual(h.tree(), before)
+  }
+}))

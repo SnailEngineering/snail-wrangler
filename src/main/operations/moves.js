@@ -12,6 +12,7 @@ const { fileMoves } = require('../../shared/sidecars.mjs')
 const itemsRepo = require('../db/repo/items')
 const movesRepo = require('../db/repo/moves')
 const { isOsJunk } = require('../os-junk')
+const { isIgnoredFolder } = require('../ignored')
 const { transaction } = require('../db')
 
 // Everything that moves files: a batch, its undo, and the check on ones cut short.
@@ -64,7 +65,8 @@ function moveOperations(app) {
   }
 
   // Of the cuts that go into one folder, the first makes it, unless it is there, and what
-  // is in the others is put in with it. Said of each before the log names what will be moved.
+  // is in the others is put in with it, but for what the NAS keeps in every folder, which
+  // stays there with the folder. Said of each before the log names what will be moved.
   const joining = passing => {
     const made = []
     return passing.map(p => {
@@ -73,7 +75,7 @@ function moveOperations(app) {
         (fs.existsSync(p.proposedPath) && !sameEntry(p.path, p.proposedPath))
       made.push(p.proposedPath)
       if (!there) return p
-      const into = fs.readdirSync(p.path, { withFileTypes: true }).filter(e => !(e.isFile() && isOsJunk(e.name)))
+      const into = fs.readdirSync(p.path, { withFileTypes: true }).filter(e => !(e.isFile() ? isOsJunk(e.name) : isIgnoredFolder(e.name)))
       return { ...p, into: into.map(e => [e.name, e.isDirectory() ? 'folder' : 'file']) }
     })
   }

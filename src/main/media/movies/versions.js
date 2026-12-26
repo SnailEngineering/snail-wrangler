@@ -2,8 +2,16 @@ const path = require('path')
 const { parseMovieFolder } = require('./folder-name')
 const { partsAmong, companionsOfParts } = require('./parts')
 const { videoFiles } = require('../video')
-const { sameTitle } = require('../../match')
+const { sameTitle, similarity, sharesPrefix } = require('../../match')
 const { sidecarsFor, fileMoves, partSuffixFor } = require('../../../shared/sidecars.mjs')
+
+// Whether a file says that it is another film than its folder does, by the title and by the
+// year. By one of them alone it may be this one, called carelessly.
+function isAnotherFilm(name, folder) {
+  const { title, year } = parseMovieFolder(name)
+  if (!title || !folder.title || !year || !folder.year || year === folder.year) return false
+  return !sameTitle(title, folder.title) && !sharesPrefix(title, folder.title) && similarity(title, folder.title) < 0.6
+}
 
 // The film files in a film's own folder, for a library that has them renamed with it.
 // Nearly always one. Several are the cuts of one film, each saying which it is.
@@ -22,10 +30,11 @@ function versionsIn(folderName, entries) {
     // The whole folder is one film in parts, or it is not known what it is.
     if (!first.names || first.names.length !== names.length) return null
     const [name] = first.names
+    if (isAnotherFilm(name, folder)) return null
     return [{ name, edition: parseMovieFolder(name).edition ?? null, beside: companionsOfParts(first.names, entries, names) }]
   }
   const version = name => ({ name, edition: parseMovieFolder(name).edition ?? null, beside: sidecarsFor(name, entries, names) })
-  if (names.length === 1) return [version(names[0])]
+  if (names.length === 1) return isAnotherFilm(names[0], folder) ? null : [version(names[0])]
 
   const cuts = names.sort().map(version)
   const ofThisFilm = cuts.every(({ name }) => {
