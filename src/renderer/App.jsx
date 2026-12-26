@@ -254,9 +254,9 @@ export default function App() {
     setView(from)
   }
   // From the menu, whatever is on show. Not over something half done: a dialog or the edit
-  // drawer, a library's settings that may not be saved, a move, or the only place that says how one went.
+  // drawer, a library's settings that may not be saved, a move, a clean-up, an undo, or the only place that says how one went.
   useEffect(() => window.electron.onOpenSettings(() => {
-    if (['app-settings', 'settings', 'executing', 'summary'].includes(view) || document.querySelector('[role=dialog]')) return
+    if (['app-settings', 'settings', 'executing', 'summary', 'cleanup', 'history'].includes(view) || document.querySelector('[role=dialog]')) return
     openAppSettings(['scanning', 'library'].includes(view) ? view : 'home')
   }), [view, activeId])
 
