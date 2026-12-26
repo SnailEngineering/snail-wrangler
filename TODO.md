@@ -309,7 +309,7 @@ The rest:
 
 - [x] **One folder is listed twice** after a scan of one folder whose name is stored decomposed, as a Mac does.
       Moving that row fails after the files have moved (`inScope` in `scans.js` compares exact strings)
-- [ ] **Artwork, `.cue`, `tvshow.nfo` and `Subs/` stay behind** when an album or a show moves. Decide what goes along
+- [x] **Artwork, `.cue`, `tvshow.nfo` and `Subs/` stay behind** when an album or a show moves. They go along now
 - [ ] **One loose audio file beside an author's books hides them all,** and nothing says so
 - [ ] **A book folder named like its series blocks the whole series** for good, and is counted as safe
 - [ ] **An item inside a folder that has its right name already** is refused for good, and is counted as safe

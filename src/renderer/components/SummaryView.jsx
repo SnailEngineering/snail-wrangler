@@ -3,12 +3,15 @@ import ConfirmButton from './ConfirmButton'
 import useUndoProgress from './useUndoProgress'
 import { undoFailed } from '../../shared/review.mjs'
 
-export default function SummaryView({ results, batchId, libraryId, remainingIssues, onContinue, onBack }) {
+export default function SummaryView({ results, followed = [], batchId, libraryId, remainingIssues, onContinue, onBack }) {
   const moved   = results.filter(r => r.status === 'moved')
   const skipped = results.filter(r => r.status === 'skipped')
   const failed  = results.filter(r => r.status === 'error')
   // Moved, but moves.log could not record it — so undo cannot see it.
-  const unjournalled = results.filter(r => r.journalError)
+  const unjournalled = [...results, ...followed].filter(r => r.journalError)
+  // What was beside them, and went along or did not.
+  const along = followed.filter(r => r.status === 'moved')
+  const stayed = followed.filter(r => r.status !== 'moved')
 
   const [undoing, setUndoing] = useState(false)
   const [undoResults, setUndoResults] = useState(null)
@@ -30,7 +33,7 @@ export default function SummaryView({ results, batchId, libraryId, remainingIssu
 
   const remainingToUndo = undoResults
     ? undoResults.filter(r => r.status !== 'undone').length
-    : moved.length
+    : moved.length + along.length
   // Still offered after a partial revert, so the failures can be retried once
   // whatever blocked them is out of the way.
   const canUndo = batchId && remainingToUndo > 0
@@ -61,6 +64,21 @@ export default function SummaryView({ results, batchId, libraryId, remainingIssu
           <h3>Errors</h3>
           {failed.map((r, i) => (
             <div key={i} className="failure-row">
+              <code>{r.from}</code>
+              <span>{r.reason}</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {along.length > 0 && (
+        <p className="log-note">{along.length.toLocaleString()} other {along.length === 1 ? 'thing in their folders' : 'things in their folders'} went along.</p>
+      )}
+      {stayed.length > 0 && (
+        <div className="failures">
+          <h3>Left where they were</h3>
+          {stayed.map(r => (
+            <div key={r.from} className="failure-row">
               <code>{r.from}</code>
               <span>{r.reason}</span>
             </div>
@@ -122,7 +140,7 @@ export default function SummaryView({ results, batchId, libraryId, remainingIssu
             busyLabel={undoProgress.label}
             confirmLabel={`Confirm revert of ${remainingToUndo}`}
           >
-            {undoResults ? `Retry ${remainingToUndo} revert${remainingToUndo !== 1 ? 's' : ''}` : `Undo ${moved.length} move${moved.length !== 1 ? 's' : ''}`}
+            {undoResults ? `Retry ${remainingToUndo} revert${remainingToUndo !== 1 ? 's' : ''}` : `Undo ${remainingToUndo} move${remainingToUndo !== 1 ? 's' : ''}`}
           </ConfirmButton>
         )}
       </div>

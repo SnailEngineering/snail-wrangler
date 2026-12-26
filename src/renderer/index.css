@@ -1036,3 +1036,7 @@ h2 + .setting-row { border-top: none; }
   .setting-row { flex-wrap: wrap; }
 }
 .setting-row .link-btn { font-size: inherit; }
+
+.confirm-extras { font-size: 0.82rem; }
+.confirm-extras summary { cursor: pointer; }
+.confirm-extras-list { max-height: 24vh; overflow-y: auto; margin-top: 0.4rem; padding: 0.5rem 0.7rem; border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-direction: column; gap: 0.55rem; }

@@ -258,8 +258,11 @@ function planBatch(libraryPath, proposals, batchId = newBatchId()) {
 // the log, so it does not read as a batch a crash cut short.
 const STOPPED = 'stopped before this one was reached'
 
-function skipRest(libraryPath, batchId, proposals) {
-  return tryAppend(libraryPath, eventsFor(proposals, { event: 'skipped', batchId, reason: STOPPED }))
+// Of what goes along with items that did not all go.
+const LEFT_WITH = 'something it belongs with was not moved'
+
+function skipRest(libraryPath, batchId, proposals, reason = STOPPED) {
+  return tryAppend(libraryPath, eventsFor(proposals, { event: 'skipped', batchId, reason }))
 }
 
 // Appending to moves.log can fail — the NAS dropped, the disk filled — and
@@ -479,7 +482,7 @@ function move(proposal, libraryPath, batchId, capabilities = {}) {
 }
 
 module.exports = {
-  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, readLog, readRaw, parseLog, readEvents, foldEvents, appendEvents, moveLogPath,
+  move, moveFolder, moveFile, planBatch, skipRest, STOPPED, LEFT_WITH, readLog, readRaw, parseLog, readEvents, foldEvents, appendEvents, moveLogPath,
   newBatchId,
   pruneEmptyAncestors, matchCase, restoreCase, noteFormerRoot, REFUSED, APART,
 }

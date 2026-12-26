@@ -93,7 +93,10 @@ contextBridge.exposeInMainWorld('electron', {
   // Every one nobody has decided about: [{ id, path, state }].
   getOpenSuggestions: (scanId, options) => invoke('suggestions:open', scanId, options),
 
-  executeProposals: (scanId, approved) => invoke('proposals:execute', { scanId, approved }),
+  // What goes along with what is approved: { moves, kept }, each with a `reason` where it is
+  // kept. `moves` is given back to `executeProposals`, which takes nothing else along.
+  planExtras: scanId => invoke('proposals:extras', scanId),
+  executeProposals: (scanId, approved, extras) => invoke('proposals:execute', { scanId, approved, extras }),
   previewProposal: (scanId, itemPath, overrides) =>
     invoke('proposals:preview', { scanId, itemPath, overrides }),
   rebuildProposal: (scanId, itemPath, overrides) =>

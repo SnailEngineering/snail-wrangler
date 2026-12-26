@@ -38,7 +38,7 @@ const MAY = [
 // Everything else there is, by what is wrong with it. An operation that is new is in
 // neither list, and has to be put in one.
 const MAY_NOT = {
-  'moves files, or reads the log of it': ['executeProposals', 'undoBatch', 'planUndo', 'listHistory', 'checkAllInterrupted'],
+  'moves files, or reads the log of it': ['planExtras', 'executeProposals', 'undoBatch', 'planUndo', 'listHistory', 'checkAllInterrupted'],
   'deletes files, or looks for ones to': ['findClutter', 'stopFindingClutter', 'deleteClutter'],
   'reads every file there is, for the owner to look over': ['getArtReport', 'startArtReport', 'stopArtReport'],
   'approves': ['approveItem', 'approveMatching', 'getApproved', 'getActionCounts'],

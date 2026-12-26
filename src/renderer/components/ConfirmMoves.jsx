@@ -23,10 +23,33 @@ const moving = (type, n) => {
   return `${n.toLocaleString()} ${noun}${n !== 1 ? 's' : ''}`
 }
 
+const MOST_EXTRAS = 200
+
+// What is beside the items that move. Closed until asked for: it is named for its folder,
+// and the moves themselves are what is to be looked over.
+function Extras({ title, rows, type, children }) {
+  if (rows.length === 0) return null
+  return (
+    <details className="confirm-extras">
+      <summary>{title(rows.length)}</summary>
+      <p className="confirm-more">{children}</p>
+      <div className="confirm-extras-list" tabIndex={0}>
+        {rows.slice(0, MOST_EXTRAS).map(one => (
+          <div key={one.from} className="confirm-row">
+            <PathDiff from={one.relFrom} to={one.relTo} roles={type?.roles} />
+            {one.reason && <p className="confirm-more">Stays: {one.reason}.</p>}
+          </div>
+        ))}
+        {rows.length > MOST_EXTRAS && <p className="confirm-more">And {(rows.length - MOST_EXTRAS).toLocaleString()} more.</p>}
+      </div>
+    </details>
+  )
+}
+
 // `scanning` is the library being scanned again behind this. Nothing is moved while it
 // is, and this closes if that comes to a new list. `waiting` is how many are approved and
 // not in here, being looked up still.
-export default function ConfirmMoves({ items, waiting = 0, type, scanning = false, onCancel, onConfirm }) {
+export default function ConfirmMoves({ items, waiting = 0, extras = { moves: [], kept: [] }, type, scanning = false, onCancel, onConfirm }) {
   const ref = useRef(null)
   const listRef = useRef(null)
   const cancelRef = useRef(null)
@@ -137,6 +160,13 @@ export default function ConfirmMoves({ items, waiting = 0, type, scanning = fals
           ))}
           {shown.total === 0 && <p className="confirm-more">None of these moves match “{query.trim()}”.</p>}
         </div>
+
+        <Extras title={n => `${n.toLocaleString()} other ${n === 1 ? 'thing goes' : 'things go'} along`} rows={extras.moves} type={type}>
+          Artwork, notes and whatever else is in folders that everything leaves. Undoing puts it all back.
+        </Extras>
+        <Extras title={n => `${n.toLocaleString()} ${n === 1 ? 'stays' : 'stay'} behind`} rows={extras.kept} type={type}>
+          Nothing is ever put over a file that is there.
+        </Extras>
 
         {waiting > 0 && (
           <p className="confirm-more">

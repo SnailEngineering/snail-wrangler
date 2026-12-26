@@ -63,6 +63,7 @@ const channelsFor = (operations, agentAccess) => ({
   'proposals:preview': operations.previewProposal,
   'proposals:rebuild': operations.rebuildProposal,
 
+  'proposals:extras': operations.planExtras,
   'proposals:execute': operations.executeProposals,
   'history:list': operations.listHistory,
   'history:plan-undo': operations.planUndo,

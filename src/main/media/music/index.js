@@ -132,6 +132,13 @@ const music = {
     renamesFiles: true,
   },
 
+  // What is beside the tracks goes with their album. Discs are all in the one folder then,
+  // and only the first of two covers can be.
+  follow: {
+    place: (name, folder, { item }) => item,
+    isPart: folder => /^(?:cd|disc|disk)[\s._-]*\d{1,2}\b/i.test(folder),
+  },
+
   // Approvable one at a time, never swept up by a bulk action, and left out of
   // the bulk counts so "Select safe fixes (5)" never turns out to mean three.
   //

@@ -41,8 +41,10 @@ export default function App() {
   const [progress, setProgress] = useState(NO_PROGRESS)
   const [executeProgress, setExecuteProgress] = useState(null)
   const [results, setResults] = useState([])
+  // What went along with them, or did not.
+  const [followed, setFollowed] = useState([])
   const [lastBatchId, setLastBatchId] = useState(null)
-  // What is about to be moved, `{ scanId, items, waiting }`, as it is on show.
+  // What is about to be moved, `{ scanId, items, waiting, extras }`, as it is on show.
   const [confirming, setConfirming] = useState(null)
   // Said on the review screen once its scan has been replaced under it.
   const [renewed, setRenewed] = useState(null)
@@ -297,18 +299,28 @@ export default function App() {
       window.electron.getApproved(scanId), window.electron.getActionCounts(scanId, { filter: 'all' }),
     ])
     if (items.length === 0 || opened.current?.scanId !== scanId) return
-    setConfirming({ scanId, items, waiting })
+    let extras
+    try {
+      extras = await window.electron.planExtras(scanId)
+    } catch (err) {
+      // A new scan has taken this one's place, before this window had heard.
+      fail(activeId, err.message)
+      return renewScan(activeId)
+    }
+    if (opened.current?.scanId !== scanId || here.current.view !== 'library') return
+    setConfirming({ scanId, items, waiting, extras })
   }
 
   async function handleExecute() {
-    const { scanId, items } = confirming
+    const { scanId, items, extras } = confirming
     setConfirming(null)
     setExecuteProgress(null)
     dismiss(activeId)
     setView('executing')
     try {
-      const res = await window.electron.executeProposals(scanId, items)
+      const res = await window.electron.executeProposals(scanId, items, extras.moves)
       setResults(res.results)
+      setFollowed(res.followed ?? [])
       setLastBatchId(res.batchId ?? null)
       setRemainingIssues((await window.electron.getCounts(scanId)).issues ?? 0)
       setView('summary')
@@ -442,6 +454,7 @@ export default function App() {
         <ConfirmMoves
           items={confirming.items}
           waiting={confirming.waiting}
+          extras={confirming.extras}
           type={activeType}
           scanning={isWalking(progress, activeId)}
           onCancel={() => setConfirming(null)}
@@ -451,6 +464,7 @@ export default function App() {
       {view === 'summary' && (
         <SummaryView
           results={results}
+          followed={followed}
           batchId={lastBatchId}
           libraryId={activeId}
           remainingIssues={remainingIssues}

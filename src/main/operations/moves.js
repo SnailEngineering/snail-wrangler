@@ -7,6 +7,8 @@ const { asOnDisk } = require('../spelling')
 const history = require('../history')
 const { withoutFolder } = history
 const { lookAhead } = require('../reconcile')
+const { planFollowers } = require('../followers')
+const { fileMoves } = require('../../shared/sidecars.mjs')
 const itemsRepo = require('../db/repo/items')
 const movesRepo = require('../db/repo/moves')
 const { isOsJunk } = require('../os-junk')
@@ -76,7 +78,35 @@ function moveOperations(app) {
     })
   }
 
-  async function executeProposals({ scanId, approved }) {
+  // What else is in the folders these items leave, and goes along: see followers.js.
+  function followersOf(library, scanId, items, type) {
+    return planFollowers({
+      root: library.rootPath, follow: type.capabilities?.renamesFiles ? type.follow : null,
+      known: itemsRepo.relPaths(db, scanId).map(rel => path.join(library.rootPath, rel)),
+      moves: items.filter(p => p.kind === 'file' && p.proposedPath && p.proposedPath !== p.path).map(p => {
+        const all = fileMoves({ from: p.path, to: p.proposedPath, sidecars: p.sidecars })
+        return { from: p.path, to: p.proposedPath, files: all.map(m => m.from), arrives: all.map(m => m.to) }
+      }),
+    })
+  }
+
+  // The same for what is approved, to be shown before anything is moved:
+  // `{ moves, kept }`, with paths as the library has them too.
+  async function planExtras(scanId) {
+    const library = libraryOfNewest(scanId)
+    const type = typeFor(library)
+    if (!type.follow) return { moves: [], kept: [] }
+    const items = itemsRepo.listApprovedItems(db, scanId).filter(item => !item.pending)
+      .map(item => session.toItem(library.rootPath, item, type))
+    const { moves, kept } = await followersOf(library, scanId, items, type)
+    const shown = ({ of, ...one }) => ({ ...one, relFrom: path.relative(library.rootPath, one.from), relTo: path.relative(library.rootPath, one.to) })
+    return { moves: moves.map(shown), kept: kept.map(shown) }
+  }
+
+  // `extras` is what `planExtras` answered and was shown. Nothing goes along that was not.
+  // Where nobody is shown anything it is a function, which is given them and answers those
+  // that may go, or throws and nothing is moved.
+  async function executeProposals({ scanId, approved, extras = [] }) {
     const library = libraryOfScan(scanId)
     return whileChanging(library, 'move', job => {
       // From here on nothing can scan it again.
@@ -85,11 +115,11 @@ function moveOperations(app) {
       if (checkInterrupted(library)) {
         throw new Error('Nothing was moved. An earlier batch of moves, or an undo, had been cut short, and this list has just been brought up to date with it. Look it over, then try again.')
       }
-      return execute(library, scanId, approved, job)
+      return execute(library, scanId, approved, extras, job)
     })
   }
 
-  async function execute(library, scanId, approved, job) {
+  async function execute(library, scanId, approved, extras, job) {
     const type = typeFor(library)
     const libraryPath = library.rootPath
 
@@ -129,6 +159,11 @@ function moveOperations(app) {
     const passing = joining(approved.filter((_, i) => checks[i].ok).map(asRecorded))
     for (const p of passing) recorded.set(p.path, p)
     const batchId = passing.length > 0 ? executor.newBatchId() : null
+    // Worked out again from what is really going to move, and only what was shown of it.
+    const found = !batchId || !extras?.length && typeof extras !== 'function' ? [] : (await followersOf(library, scanId, passing, type)).moves
+    const seen = new Map((typeof extras === 'function' ? extras(found) : extras ?? []).map(one => [one.from, one.to]))
+    const followers = found.filter(one => seen.get(one.from) === one.to)
+      .map(({ from, to, kind, of }) => ({ path: from, proposedPath: to, kind, of }))
 
     if (batchId) {
       // So that nothing takes it for a batch that was cut short.
@@ -136,11 +171,12 @@ function moveOperations(app) {
       // Before the log names it: a batch the database does not know is taken
       // for another computer's.
       movesRepo.recordBatch(db, { batchId, libraryId: library.id })
-      executor.planBatch(libraryPath, passing, batchId)
+      executor.planBatch(libraryPath, [...passing, ...followers], batchId)
       movesRepo.plan(db, {
         batchId,
         libraryId: library.id,
-        moves: passing.map(p => ({
+        moves: [...passing, ...followers].map(p => ({
+          kind: p.of ? p.kind : undefined,
           fromRel: path.relative(libraryPath, p.path),
           toRel: path.relative(libraryPath, p.proposedPath),
         })),
@@ -191,6 +227,20 @@ function moveOperations(app) {
       }
     }))
 
+    // Each once all it follows has arrived. Where some of that stayed, so does this.
+    const arrived = new Set(results.filter(r => r.status === 'moved').map(r => r.from))
+    const followed = []
+    for (const one of followers) {
+      const reason = job.stopping ? executor.STOPPED : one.of.every(from => arrived.has(from)) ? null : executor.LEFT_WITH
+      if (reason) {
+        executor.skipRest(libraryPath, batchId, [one], reason)
+        followed.push({ from: one.path, to: one.proposedPath, status: 'skipped', reason })
+        continue
+      }
+      followed.push(await executor.move(one, libraryPath, batchId, type.capabilities ?? {}))
+      await new Promise(resolve => setImmediate(resolve))
+    }
+
     // Walk the scan forward to match the disk: a moved book gets its new path
     // and loses the problems that were about where it used to be.
     // The lookups went on meanwhile, and what they found is by the paths there were.
@@ -226,7 +276,7 @@ function moveOperations(app) {
     })
 
     if (batchId) {
-      movesRepo.settle(db, batchId, results.map(r => ({
+      movesRepo.settle(db, batchId, [...results, ...followed].map(r => ({
         fromRel: path.relative(libraryPath, r.from),
         toRel: r.to ? path.relative(libraryPath, r.to) : null,
         status: landed(r) ? 'moved' : r.status === 'error' ? 'failed' : r.status,
@@ -234,7 +284,7 @@ function moveOperations(app) {
       })))
     }
 
-    return { results, batchId }
+    return { results, batchId, followed }
   }
 
   // --- history -------------------------------------------------------------
@@ -398,7 +448,7 @@ function moveOperations(app) {
     }))
   }
 
-  return { executeProposals, listHistory, planUndo, undoBatch, checkAllInterrupted }
+  return { planExtras, executeProposals, listHistory, planUndo, undoBatch, checkAllInterrupted }
 }
 
 module.exports = { moveOperations }

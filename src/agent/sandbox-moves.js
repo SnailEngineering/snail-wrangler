@@ -109,7 +109,16 @@ function createSandboxMoves(operations, sandbox) {
       for (const item of wanted) setApproved(scanId, item, true)
       const approved = operations.getApproved(scanId).filter(item => chosen.has(item.path))
       const taken = new Set(approved.map(item => item.path))
-      const { results, batchId } = await operations.executeProposals({ scanId, approved })
+      // Asked of the batch once it has the library: nothing may come between that and
+      // the approvals above.
+      const extras = found => {
+        for (const { from, to } of found) {
+          assertHeld(from, 'something beside an item')
+          assertHeld(to, 'a destination')
+        }
+        return found
+      }
+      const { results, batchId } = await operations.executeProposals({ scanId, approved, extras })
       // A batch leaves nothing approved but what it did not get to. Not one that is
       // where it should be now, since its folder was re-cased.
       for (const item of before) {

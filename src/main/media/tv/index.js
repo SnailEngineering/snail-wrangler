@@ -3,7 +3,7 @@ const tmdbTv = require('./tmdb-tv')
 const { NOT_FOR_AGENTS } = require('../tmdb-terms')
 const detect = require('./detect')
 const classifier = require('./classifier')
-const { names, parseEpisodeName } = require('./episode')
+const { names, parseEpisodeName, seasonFromFolder } = require('./episode')
 const { computeIssues } = require('./issues')
 const { FILTERS, REMARKS, NOT_BULK } = require('./filters')
 const { stillHolds } = require('./number')
@@ -15,6 +15,9 @@ const { editOf } = require('../edit')
 // The television media type. An episode is a *file*: the show and season
 // folders above it are containers whose names an episode's own move corrects,
 // which is why this type renames files and audiobooks never will.
+
+// What a media server keeps for a show as a whole, in a folder that may hold its episodes too.
+const SHOW_FILE = /^(?:tvshow\.nfo|\.plexmatch|(?:poster|folder|cover|show|fanart|backdrop|background|banner|logo|clearlogo|clearart|landscape|thumb|characterart|theme|season[\d-]\S*)(?:-?\d+)?\.\w+|extrafanart|theme-music|backdrops)$/i
 
 const tv = {
   id: 'tv',
@@ -93,6 +96,12 @@ const tv = {
     // in preflight and again in the executor.
     moves: 'file',
     renamesFiles: true,
+  },
+
+  // What is beside the episodes goes with their season, and what is of the show with the show.
+  follow: {
+    place: (name, folder, { item, above }) =>
+      (seasonFromFolder(folder) != null ? item : SHOW_FILE.test(name) ? above : item ?? above),
   },
 
   // Approvable one at a time, never swept up by a bulk action. A special is

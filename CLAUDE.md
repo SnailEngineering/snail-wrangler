@@ -462,6 +462,11 @@ folders; an episode and a track are files, and moving one renames it.
 - **Cuts of one film share a folder** with `cutsTogether` on top of that. The first makes the folder and what
   is in the others is moved into it; preflight refuses a file both have. In `moves.log` they are one `group`
   each, with no entry for a folder that was not renamed itself, and undo takes them out before the folder goes back
+- **What is beside the files follows them** (`followers.js`), where items are files and the type declares `follow`:
+  an album's cover and `.cue`, a show's `tvshow.nfo`, `Subs/`. Only out of a folder that everything the scan
+  knows of is leaving, only where it is plain where to, and never over anything. `planExtras` is shown in the
+  confirm dialog and `executeProposals` takes along nothing that was not in it. Each is an entry of its own in
+  `moves.log`, moved last, and only once all it follows has landed
 - **Sidecars move as one operation.** A film's subtitles, `.nfo`, artwork and chapter files share
   its name and are renamed with it. `src/shared/sidecars.mjs` holds that rule — shared with the
   renderer, so the review screen cannot promise a rename the executor will not perform. If any
