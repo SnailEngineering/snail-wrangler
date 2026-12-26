@@ -153,6 +153,8 @@ Rules:
 - **Author**: first-listed author from Audnexus, `First Last` format
 - **Series folder**: only created if the book is part of a series
 - **Book folder name**: `## - Title [ASIN]` — zero-padded number from Audnexus series position; ASIN appended if known
+- **A set of several books** has a position like `1-3` and is filed as `1-3 - Title`, which is read back as it is.
+  It is not book one
 - **Multi-author books**: use first author for folder path; all authors stored in metadata
 - **Standalone books**: go directly under author folder with `[ASIN]` suffix
 
@@ -330,7 +332,8 @@ No API key required. Rate-limit politely (1 req/s is fine).
   carry on
 - **Only a sure match is safe.** "Select safe fixes" takes 90% and up. An edit makes nothing surer than
   it was: unless a record was picked, one that was not safe before is marked `unconfirmed` and stays at
-  50% at most, and a match accepted from an agent always is. A track matched by its number to a title that
+  50% at most, and a match accepted from an agent always is. A book found by a title search is held at 85% unless
+  the folder's name is that title (`isTitled`): two volumes differ by one character. A track matched by its number to a title that
   is not its own is held at 40%
 - **A bulk click takes only what its button counted.** `items:action-counts` answers `sets`, a hash per
   button of the items *and where each would go*, and the click gives it back as `expected`. If that is no
@@ -464,7 +467,8 @@ folders; an episode and a track are files, and moving one renames it.
   each, with no entry for a folder that was not renamed itself, and undo takes them out before the folder goes back
 - **What is beside the files follows them** (`followers.js`), where items are files and the type declares `follow`:
   an album's cover and `.cue`, a show's `tvshow.nfo`, `Subs/`. Only out of a folder that everything the scan
-  knows of is leaving, only where it is plain where to, and never over anything. `planExtras` is shown in the
+  knows of is leaving, only where it is plain where to, and never over anything. Not out of a dumping ground
+  (`dump.js`), nor from above an album where that is not the artist's own folder. `planExtras` is shown in the
   confirm dialog and `executeProposals` takes along nothing that was not in it. Each is an entry of its own in
   `moves.log`, moved last, and only once all it follows has landed
 - **Sidecars move as one operation.** A film's subtitles, `.nfo`, artwork and chapter files share

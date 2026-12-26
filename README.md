@@ -88,6 +88,7 @@ This tool moves folders and files inside a library you care about, so:
   is not a setting you can turn on for an audiobook library, and it is not a default waiting to be
   flipped — it is refused twice over, once before a batch is planned and once inside the code that
   does the renaming.
+- **Undo never replaces a file either.** If something new is where a file was, that one stays where it is and you are told.
 - **An album or a show takes what is beside it along.** Covers, `.cue` sheets, `tvshow.nfo` and `Subs` folders
   follow once everything else leaves their folder. They are listed before you confirm, never replace a file
   that is there, and are put back by the same undo.
