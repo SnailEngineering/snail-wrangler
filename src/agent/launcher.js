@@ -30,6 +30,7 @@ const PIECE = 4096
 const MAX_AHEAD = 4 * 1024 * 1024
 const MAX_FILE = 4096
 const NEWLINE = 0x0a
+const WINDOWS = process.platform === 'win32'
 
 const OPEN_IT = 'Open the app, turn on agent access, then connect again.'
 const NOT_RUNNING = `Snail Wrangler is not running. What it left behind is from an earlier run. ${OPEN_IT}`
@@ -39,9 +40,16 @@ const isMine = stat => process.platform === 'win32' || stat.uid === process.getu
 // Nobody may be reading any more, at either.
 process.stderr.on('error', () => {})
 
+// With something still being written to an agent that does not read, Windows does not let a
+// process go either: it waits for that write. Ended from outside it goes, with 1.
+function quit(code) {
+  if (WINDOWS && code === 1) process.kill(process.pid, 'SIGKILL')
+  process.exit(code)
+}
+
 function fail(message, code) {
   // On Windows a pipe is written to in its own time, and exiting would cut it off.
-  process.stderr.write(`${message}\n`, () => process.exit(code || 1))
+  process.stderr.write(`${message}\n`, () => quit(code || 1))
 }
 
 // Throws in words for a person.
@@ -90,9 +98,21 @@ function isThere(endpoint) {
   }
 }
 
+// To the agent, and `done` once it has it. On Windows Node writes to a pipe there and then,
+// and all of the process waits for whoever reads it: with an agent that has stopped, none
+// of the times here would ever come. A write to a file waits on a thread of its own.
+function tell(piece, done) {
+  if (!WINDOWS) return process.stdout.write(piece, done)
+  return fs.write(1, piece, 0, piece.length, null, (err, written) => {
+    // The agent has gone.
+    if (err) return process.exit()
+    return written < piece.length ? tell(piece.slice(written), done) : done()
+  })
+}
+
 function talk(endpoint) {
   const stdin = process.stdin
-  const stdout = process.stdout
+  const agent = WINDOWS ? null : process.stdout
   const app = net.connect(endpoint.socket)
   const late = setTimeout(() => fail('Snail Wrangler is not answering.'), CONNECT_MS)
   let connected = false
@@ -135,7 +155,7 @@ function talk(endpoint) {
     const piece = lines[0].slice(0, PIECE)
     if (piece.length < lines[0].length) lines[0] = lines[0].slice(PIECE)
     else lines.shift()
-    stdout.write(piece, () => {
+    tell(piece, () => {
       writing = false
       moved()
       write()
@@ -168,7 +188,7 @@ function talk(endpoint) {
     stdin.on('close', leave)
     stdin.on('error', leave)
     // Nothing is written, and it still fails if there is nobody at the other end.
-    setInterval(() => { if (!writing) stdout.write('') }, LOOK_MS)
+    if (agent) setInterval(() => { if (!writing) agent.write('') }, LOOK_MS)
   })
 
   app.on('data', chunk => {
@@ -186,7 +206,7 @@ function talk(endpoint) {
   })
 
   // The agent has gone.
-  stdout.on('error', () => process.exit())
+  if (agent) agent.on('error', () => process.exit())
 
   app.on('error', err => { trouble = err })
   app.on('close', () => {

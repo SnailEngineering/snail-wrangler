@@ -334,8 +334,8 @@ test('a quit can be refused, and a later one stops the move with nothing half do
 
   const again = await launch(f)
   await again.click('Open library →', library('Audio'))
-  const seen = await again.see(/(\d+) approved/)
-  assert.equal(Number(seen[1]), COUNT - moved, 'what was not reached is still approved')
+  // What was not reached is still approved. It says none until the counts have come.
+  await again.see(new RegExp(`\\b${COUNT - moved} approved`))
   assert.doesNotMatch(await again.run('document.body.textContent'), /cut short/)
   await again.close()
 })

@@ -26,8 +26,9 @@ const itemsRepo = require('../src/main/db/repo/items')
 const scansRepo = require('../src/main/db/repo/scans')
 
 const temp = name => fs.mkdtempSync(path.join(os.tmpdir(), `sw-ops-${name}-`))
-const ONE = 'Books/One [B000000001]'
-const TWO = 'Books/Two [B000000002]'
+// As a scan has them: spelled the way the system does.
+const ONE = path.join('Books', 'One [B000000001]')
+const TWO = path.join('Books', 'Two [B000000002]')
 const book = (asin, title) => ({ asin, title, authors: ['Ann Author'], seriesName: null, seriesPosition: null, coverUrl: null })
 
 function setUp(t) {
@@ -325,7 +326,7 @@ test('operations: a listener that throws changes nothing about a move or its und
 test('operations: a library is scanned, moved and put back in plain Node', () => {
   const out = execFileSync(process.execPath, [path.join(__dirname, 'support/plain-node.js')], { encoding: 'utf8', timeout: 60000 })
   const saw = JSON.parse(out.trim().split('\n').at(-1))
-  assert.deepEqual(saw.before, { [`${ONE}/a.m4b`]: 'One', [`${TWO}/a.m4b`]: 'Two' })
+  assert.deepEqual(saw.before, { 'Books/One [B000000001]/a.m4b': 'One', 'Books/Two [B000000002]/a.m4b': 'Two' })
   assert.deepEqual(saw.states, [
     { walking: false, lookingUp: false, stopping: false }, { walking: true, lookingUp: false, stopping: false },
     { walking: false, lookingUp: true, stopping: false }, { walking: false, lookingUp: false, stopping: false },

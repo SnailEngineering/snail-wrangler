@@ -13,6 +13,11 @@ const MAX_AGENTS = 8
 // an agent's place.
 const MAX_WAITING = 32
 const MAX_LINE = 1024
+// How long whoever has just come is left alone, however many there are. A token is on its
+// way by then, and when many come at once those may all be ahead of it. That there are more
+// than a few hundred is no reason to wait.
+const GRACE_MS = 100
+const MOST_WAITING = 256
 const TOKEN_MS = 5000
 // How long somebody who is leaving has to read what was already written. The launcher
 // takes it all at once then, however slow its agent is.
@@ -45,7 +50,7 @@ function createListener({ dir, onConnection, tokenMs = TOKEN_MS }) {
   // Answers true once agents can connect, and false if it was stopped first.
   function start() {
     if (current) return current.started
-    const run = { stopped: false, server: null, socket: null, token: null, waiting: new Set(), agents: new Set() }
+    const run = { stopped: false, server: null, socket: null, token: null, waiting: new Set(), agents: new Set(), thinning: false }
     current = run
     run.started = open(run).catch(err => {
       if (run.stopped) return false
@@ -83,14 +88,16 @@ function createListener({ dir, onConnection, tokenMs = TOKEN_MS }) {
     socket.on('error', () => {})
     if (run.stopped) return socket.destroy()
     const { waiting, agents } = run
-    // The one that has said nothing for longest makes room. A launcher sends its token
-    // at once, and is never that one for long.
-    if (waiting.size >= MAX_WAITING) {
-      const [longest] = waiting
-      waiting.delete(longest)
-      longest.destroy()
-    }
+    if (waiting.size >= MOST_WAITING) makeRoom(waiting, MOST_WAITING - 1)
     waiting.add(socket)
+    // After what has arrived by then has been read, which is what the second wait is for.
+    if (waiting.size > MAX_WAITING && !run.thinning) {
+      run.thinning = true
+      setTimeout(() => setImmediate(() => {
+        run.thinning = false
+        makeRoom(waiting, MAX_WAITING)
+      }), GRACE_MS).unref()
+    }
     const deadline = setTimeout(() => socket.destroy(), tokenMs)
     let sent = Buffer.alloc(0)
 
@@ -115,6 +122,16 @@ function createListener({ dir, onConnection, tokenMs = TOKEN_MS }) {
       waiting.delete(socket)
       agents.delete(socket)
     })
+  }
+
+  // Those who have said nothing for longest go. A launcher sends its token at once, and is
+  // never one of them for long.
+  function makeRoom(waiting, most) {
+    for (const socket of waiting) {
+      if (waiting.size <= most) return
+      waiting.delete(socket)
+      socket.destroy()
+    }
   }
 
   function letIn(socket) {

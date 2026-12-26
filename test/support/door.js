@@ -15,7 +15,7 @@ async function until(is, what = 'it') {
     if (await is()) return
     await new Promise(resolve => setTimeout(resolve, 10))
   }
-  throw new Error(`${what} never happened`)
+  throw new Error(`${typeof what === 'function' ? what() : what} never happened`)
 }
 
 // Says back whatever it is sent, unless told to do something else.
@@ -36,9 +36,10 @@ function knock(t, dir, socket = told(dir).socket) {
   t.after(() => client.destroy())
   const heard = []
   client.on('data', chunk => heard.push(chunk))
-  client.on('error', () => {})
+  let wrong = null
+  client.on('error', err => { wrong = err.code })
   const closed = new Promise(resolve => client.on('close', resolve))
-  return { client, closed, heard: () => Buffer.concat(heard).toString('utf8') }
+  return { client, closed, wrong: () => wrong ?? (client.destroyed ? 'closed' : client.connecting ? 'connecting' : 'open'), heard: () => Buffer.concat(heard).toString('utf8') }
 }
 
 const password = dir => `${JSON.stringify({ token: told(dir).token })}\n`
@@ -47,7 +48,7 @@ const password = dir => `${JSON.stringify({ token: told(dir).token })}\n`
 async function enter(t, dir) {
   const visitor = knock(t, dir)
   visitor.client.write(`${password(dir)}hello\n`)
-  await until(() => visitor.heard() === 'hello\n', 'an answer')
+  await until(() => visitor.heard() === 'hello\n', () => `an answer (${visitor.wrong()})`)
   return visitor
 }
 

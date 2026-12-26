@@ -694,7 +694,7 @@ function crowd(h, n, { folder = 'X', scanId = h.scanId, libraryId = h.library.id
     VALUES (?, ?, 'folder', ?, ?, 1, 0, ?, '{"changed":true}', ?)`)
   transaction(h.db, () => {
     for (let i = 0; i < n; i++) {
-      const { lastInsertRowid } = insert.run(libraryId, scanId, `${folder}/${i}`, `${i}`, `Y/${folder}/${i}`, `${folder}${i}`)
+      const { lastInsertRowid } = insert.run(libraryId, scanId, path.join(folder, `${i}`), `${i}`, `Y/${folder}/${i}`, `${folder}${i}`)
       suggestionsRepo.put(h.db, Number(lastInsertRowid), { kind: 'approve', payload: {}, reason: 'x' })
     }
   })
@@ -712,19 +712,19 @@ test('limit: it is of one library, and of what the owner has still to decide', a
   assert.throws(() => h.suggest('Two', { kind: 'rematch', fields: { title: 'Deux' } }), /500 suggestions/)
   // Approved, set aside, or about something else: none of those is waiting for anybody.
   for (const [i, change] of ['approved = 1', `extra = '{"ignored":true}'`, "external_id = 'z'"].entries()) {
-    h.db.prepare(`UPDATE item SET ${change} WHERE rel_path = 'X/${i}'`).run()
+    h.db.prepare(`UPDATE item SET ${change} WHERE external_id = 'X${i}'`).run()
     assert.equal(h.suggest(['Two', 'Three', 'Five'][i]).status, 'open', change)
     assert.throws(() => h.suggest('One', { kind: 'rematch', fields: { title: 'Eins' } }), /500 suggestions/)
   }
   // Over it by what came back, one can still take another's place, and one be withdrawn.
-  h.db.exec("UPDATE item SET external_id = 'X2', approved = 0 WHERE rel_path IN ('X/0', 'X/2')")
+  h.db.exec("UPDATE item SET external_id = 'X2', approved = 0 WHERE name IN ('0', '2')")
   assert.equal(h.suggest('One', { reason: 'Another.' }).reason, 'Another.')
 })
 
 test('limit: nor is there any end to what is kept', async t => {
   const h = await shelf(t)
   crowd(h, 1999)
-  h.db.exec("UPDATE item SET external_id = 'z' WHERE rel_path LIKE 'X/%'")
+  h.db.exec("UPDATE item SET external_id = 'z' WHERE external_id LIKE 'X%'")
   assert.equal(h.suggest('One').status, 'open')
   assert.throws(() => h.suggest('Two'), /Too many suggestions are kept/)
   assert.equal(h.suggest('One', { reason: 'Another.' }).status, 'open')
