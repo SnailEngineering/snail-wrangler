@@ -244,7 +244,7 @@ test('suggest: a record is only ever one that the app fetched', async t => {
 test('suggest: a record the form would not take says that fields of it can be corrected', async t => {
   const h = await shelf(t)
   const item = await h.ref('One')
-  const positions = { B000000100: '1-3', B000000101: 'Book 2' }
+  const positions = { B000000100: '1, 3', B000000101: 'Book 2' }
   t.mock.method(audiobooks, 'fetchById', async id => ({ metadata: { ...book(id, 'Lantern'), seriesName: 'Lamps', seriesPosition: positions[id] }, error: null }))
   for (const id of Object.keys(positions)) {
     for (const [tool, more] of [['suggest', { kind: 'rematch', reason: 'x' }], ['preview_correction', {}]]) {

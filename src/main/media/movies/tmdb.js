@@ -1,6 +1,7 @@
 const path = require('path')
 const { getJson, rateLimiter } = require('../../http')
 const { similarity, sharesPrefix, round } = require('../../match')
+const { withoutReading } = require('../refresh')
 const { render } = require('../../templates')
 const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 const { parseMovieFolder } = require('./folder-name')
@@ -197,7 +198,7 @@ async function findFilm(item, cache, { tmdbApiKey } = {}) {
 async function wholeTitle(title, year, cache, apiKey) {
   const key = `${title}|whole`
   const cached = cache?.getBySearch(key, year)
-  if (cached) return { metadata: cached.metadata ?? null, error: null, fromCache: true, matchScore: cached.matchScore ?? 0, stale: !!cached.metadata && !!cached.stale }
+  if (cached) return { metadata: cached.metadata ?? null, error: null, fromCache: true, matchScore: cached.matchScore ?? 0, stale: !!cached.metadata && !!cached.stale, ...(cached.stale ? { refresh: [{ title, year, whole: true }] } : {}) }
 
   const { results, error } = await search(title, year, apiKey)
   if (error) return { metadata: null, error, fromCache: false, matchScore: 0 }
@@ -215,7 +216,7 @@ async function wholeTitle(title, year, cache, apiKey) {
 // The film with this IMDb id, cached under it.
 async function byImdbId(imdbId, cache, apiKey) {
   const cached = cache?.getById(imdbId)
-  if (cached) return { metadata: cached.metadata ?? null, error: null, fromCache: true, matchScore: 1, stale: false }
+  if (cached) return { metadata: cached.metadata ?? null, error: null, fromCache: true, matchScore: 1, stale: !!cached.metadata && !!cached.stale, ...(cached.stale ? { refresh: [{ imdbId }] } : {}) }
 
   await throttle()
   const res = await getJson(url(`/find/${encodeURIComponent(imdbId)}`, apiKey, { external_source: 'imdb_id' }), { throttle })
@@ -233,7 +234,7 @@ async function byImdbId(imdbId, cache, apiKey) {
 async function byTitle(title, year, cache, tmdbApiKey) {
   const cached = cache?.getBySearch(title, year)
   if (cached?.metadata) {
-    return { metadata: cached.metadata, error: null, fromCache: true, matchScore: cached.matchScore ?? 0, stale: !!cached.stale }
+    return { metadata: cached.metadata, error: null, fromCache: true, matchScore: cached.matchScore ?? 0, stale: !!cached.stale, ...(cached.stale ? { refresh: [{ title, year }] } : {}) }
   }
   if (cached?.notFound) {
     return { metadata: null, error: null, fromCache: true, matchScore: cached.matchScore ?? 0 }
@@ -250,6 +251,25 @@ async function byTitle(title, year, cache, tmdbApiKey) {
 
   cache?.setBySearch(title, year, { metadata: null, notFound: true, matchScore: score })
   return { metadata: null, error: null, fromCache: false, matchScore: score }
+}
+
+// Ask again for what was found by a title, or by an IMDb id, and keep the answer where that
+// was found. Not a film whose record could not be had: what is there has more in it.
+async function refresh({ title, year, whole, imdbId }, cache, { tmdbApiKey } = {}) {
+  if (!tmdbApiKey) return false
+  const asked = new Set()
+  const to = withoutReading(cache, { takes: ({ metadata }) => !metadata || asked.has(metadata.tmdbId) })
+  const fresh = {
+    ...to,
+    setById(id, entry) {
+      if (id === imdbId && entry.metadata && !asked.has(entry.metadata.tmdbId)) return
+      if (id !== imdbId) asked.add(id)
+      to.setById(id, entry)
+    },
+  }
+  const { error } = imdbId ? await byImdbId(imdbId, fresh, tmdbApiKey)
+    : await (whole ? wholeTitle : byTitle)(title, year, fresh, tmdbApiKey)
+  return !error
 }
 
 // --- the edit drawer ------------------------------------------------------
@@ -335,7 +355,7 @@ function buildProposal(item, metadata, libraryRoot, options = {}) {
 }
 
 module.exports = {
-  fetchMetadata, buildProposal, layoutValues, normalize, search, fetchById,
+  fetchMetadata, refresh, buildProposal, layoutValues, normalize, search, fetchById,
   searchBestMatch, searchTitleMulti, fetchOneById, scoreCandidate, rankCandidates,
   MIN_AUTO_MATCH_SCORE, IMAGE_BASE, NO_KEY,
 }

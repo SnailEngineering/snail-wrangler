@@ -109,7 +109,7 @@ const audiobooks = {
     { id: 'seriesName', label: 'Series', placeholder: '(none)' },
     {
       id: 'seriesPosition', label: 'Series #', placeholder: '(none)',
-      pattern: '^\\d+(\\.\\d+)?$', patternHelp: 'Must be a number, e.g. 1 or 2.5',
+      pattern: '^\\d+(\\.\\d+)?(-\\d+(\\.\\d+)?)?$', patternHelp: 'Must be a number, e.g. 1 or 2.5, or 1-3 for a set',
       requires: 'seriesName', requiresHelp: 'Needed for a numbered item',
     },
     {
@@ -214,7 +214,9 @@ const audiobooks = {
 
   // Re-fetch one id and write it back to the cache. Used to refresh entries
   // that were served stale, after the visible pass is done.
+  // Or what was found by a title, as `{ title, author }`.
   async refreshById(id, cache, { region } = {}) {
+    if (typeof id === 'object') return audnexus.refreshTitle(id, cache, region)
     const res = await audnexus.fetchByAsin(id, region)
     if (res.data) {
       cache.setById(id, { metadata: audnexus.normalize(res.data) })

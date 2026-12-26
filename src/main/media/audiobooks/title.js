@@ -197,4 +197,29 @@ function acceptableTitles(metadata, given) {
   return [shortTitle(metadata, given), String(metadata?.title ?? '').trim()].filter(Boolean)
 }
 
-module.exports = { shortTitle, acceptableTitles, cutOf, sameTitle, key, volumesIn, idle }
+// A book about the book.
+const ABOUT = /\b(?:study guide|guide to|summary|companion|workbook|analysis|explained|making of)\b/i
+
+// Whether a name is the title of a record and nothing less: the whole of it, or as much
+// as a folder is given. One that only begins like it may be another book, and so may one
+// with the number of another volume.
+function isTitled(name, metadata) {
+  const { subtitle, seriesPosition } = metadata
+  const title = String(metadata.title ?? '')
+  const said = s => key(String(s).replace(/\((?:un)?abridged\)/gi, ' ').replace(/\b0+(?=\d)/g, '').replace(/^\s*(?:the|an?)\s+/i, ''))
+  const short = shortTitle(metadata)
+  // The name of a series by itself is its first book, if it is one of them.
+  const ofSeries = inSeries(short, metadata.seriesName) === 'whole' && placeOf(seriesPosition) !== '1'
+  const about = ABOUT.test(`${title} ${subtitle ?? ''}`) && !ABOUT.test(String(name ?? ''))
+  if (about) return false
+  const whole = [title, ...(ofSeries ? [] : [short]), ...(subtitle ? [`${title} ${subtitle}`] : [])]
+  const known = new Set(whole.map(said).filter(Boolean))
+  const text = String(name ?? '')
+  if (text.length > LONGEST || title.length > LONGEST) return false
+  if (known.has(said(text))) return true
+  // "Lamplight, Book 2" for the second of its series, which is called only "Lamplight".
+  const { numbers, rest } = volumesIn(text)
+  return numbers.length > 0 && numbers.every(number => number === placeOf(seriesPosition)) && known.has(said(rest))
+}
+
+module.exports = { isTitled, placeOf, shortTitle, acceptableTitles, cutOf, sameTitle, key, volumesIn, idle }

@@ -112,3 +112,66 @@ test('music: a fresh hit reports nothing to refresh', async () => {
   assert.equal(res.stale, undefined)
   assert.equal(res.refresh, undefined)
 })
+
+// --- films and books, whose searches are kept apart from their ids -------------
+
+const http = require('../src/main/http')
+const { withProvider } = require('./support/providers')
+const mediaTypes = require('../src/main/media')
+
+// The film's title has changed since; `detail` is whether its record can be had.
+const filmed = (fn, detail = true) => withProvider((req, res) => {
+  const film = { id: 7, title: 'New Lantern', original_title: 'Lantern', release_date: '2001-01-01', imdb_id: 'tt0000007' }
+  if (/\/movie\/7/.test(req.url) && !detail) { res.statusCode = 500; return res.end('{}') }
+  res.end(JSON.stringify(req.url.includes('/find/') ? { movie_results: [film] } : req.url.includes('/search/') ? { results: [film] } : film))
+}, async () => {
+  http.setOffline(false)
+  try { await fn() } finally { http.setOffline(true) }
+})
+const OLD = { tmdbId: '7', imdbId: 'tt0000007', title: 'Lantern', originalTitle: 'Lantern', year: '2001', directors: ['Dee'] }
+const movies = mediaTypes.get('movies')
+const given = { tmdbApiKey: 'k' }
+
+test('films: a stale answer is refreshed where the next scan reads it', () => filmed(async () => {
+  for (const [folderName, entry, more] of [
+    ['Lantern (2001)', 'search:Lantern|2001', {}],
+    ['Lantern Extended (2001)', 'search:Lantern Extended|whole|2001', {}],
+  ]) {
+    const cache = fakeCache({ [entry]: { metadata: OLD, matchScore: 1, stale: true } })
+    const found = await movies.identify({ folderName, ...more }, cache, given)
+    if (!found.stale) continue
+    for (const target of found.refresh) assert.equal(await movies.refreshById(target, cache, given), true)
+    const now = cache.getBySearch(...entry.replace('search:', '').split(/\|(?=\d+$)/))
+    assert.ok(!now.stale, folderName)
+  }
+  const cache = fakeCache({ 'search:Lantern|2001': { metadata: OLD, matchScore: 1, stale: true } })
+  const { refresh } = await movies.identify({ folderName: 'Lantern (2001)' }, cache, given)
+  assert.deepEqual(refresh, [{ title: 'Lantern', year: '2001' }])
+  await movies.refreshById(refresh[0], cache, given)
+  assert.equal((await movies.identify({ folderName: 'Lantern (2001)' }, cache, given)).metadata.title, 'New Lantern')
+}))
+
+test('films: one whose record cannot be had keeps what there was', () => filmed(async () => {
+  const cache = fakeCache({ 'search:Lantern|2001': { metadata: OLD, matchScore: 1, stale: true }, 'id:tt0000007': { metadata: OLD, stale: true } })
+  await movies.refreshById({ title: 'Lantern', year: '2001' }, cache, given)
+  await movies.refreshById({ imdbId: 'tt0000007' }, cache, given)
+  assert.deepEqual([cache.getBySearch('Lantern', '2001').metadata, cache.getById('tt0000007').metadata], [OLD, OLD])
+  assert.equal(await movies.refreshById({ title: 'Lantern', year: '2001' }, cache, {}), false)
+}, false))
+
+test('books: a stale search names the title and author it was found by', async t => {
+  const audible = require('../src/main/media/audiobooks/audible')
+  const books = mediaTypes.get('audiobooks')
+  const book = title => ({ asin: 'B000000001', title, subtitle: null, authors: ['Ann Author'], narrators: [] })
+  const cache = fakeCache({ 'search:Lamplight|Ann Author': { metadata: book('Lamplight'), matchScore: 1, stale: true } })
+  const item = { folderName: 'Lamplight', segments: ['Ann Author', 'Lamplight'], asin: null }
+  const { refresh } = await books.identify(item, cache, {})
+  assert.deepEqual(refresh, [{ title: 'Lamplight', author: 'Ann Author' }])
+  const search = t.mock.method(audible, 'searchBooks', async () => ({ results: [], error: 'no answer' }))
+  assert.equal(await books.refreshById(refresh[0], cache, {}), false)
+  assert.equal(cache.getBySearch('Lamplight', 'Ann Author').stale, true, 'no answer changes nothing')
+  search.mock.mockImplementation(async () => ({ results: [book('Lamplight!')], error: null }))
+  assert.equal(await books.refreshById(refresh[0], cache, {}), true)
+  const again = await books.identify(item, cache, {})
+  assert.deepEqual([again.metadata.title, !!again.stale], ['Lamplight!', false])
+})

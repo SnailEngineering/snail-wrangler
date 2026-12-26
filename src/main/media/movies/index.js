@@ -178,7 +178,9 @@ const movies = {
   search: (title, year, options) => tmdb.searchTitleMulti(title, year, options),
   fetchById: (id, options) => tmdb.fetchOneById(id, options),
 
+  // An id, or what `tmdb.refresh` takes for what was not found by one.
   async refreshById(id, cache, { tmdbApiKey } = {}) {
+    if (typeof id === 'object') return tmdb.refresh(id, cache, { tmdbApiKey })
     const res = await tmdb.fetchById(id, tmdbApiKey)
     if (res.data) {
       cache.setById(id, { metadata: tmdb.normalize(res.data) })

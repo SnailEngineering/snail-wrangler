@@ -194,8 +194,9 @@ test('edition: the book itself is remembered by its ASIN, and is one however lit
 })
 
 test('edition: what is refreshed is the record that was found', async () => {
-  const cache = { getById: () => ({ notFound: true }), getBySearch: () => ({ metadata: record(OTHER), matchScore: 0.9, stale: true }) }
-  assert.deepEqual((await audnexus.fetchMetadata(folder, cache)).refresh, [OTHER])
+  const asked = []
+  const cache = { getById: () => ({ notFound: true }), getBySearch: (title, author) => { asked.push({ title, author }); return { metadata: record(OTHER), matchScore: 0.9, stale: true } } }
+  assert.deepEqual((await audnexus.fetchMetadata(folder, cache)).refresh, asked, 'where it was found, which is by its title')
 })
 
 // --- whose decision it is --------------------------------------------------------------

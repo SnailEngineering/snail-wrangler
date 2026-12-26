@@ -4,9 +4,10 @@ const { TOKENS, DEFAULT_PATTERN } = require('./layout')
 const { getJson, rateLimiter } = require('../../http')
 const audible = require('./audible')
 const { rankCandidates } = require('../../match')
+const { withoutReading } = require('../refresh')
 const { cleanAuthorNames } = require('./names')
 const { sameAsin, keepingAsin } = require('./asin')
-const { shortTitle, acceptableTitles } = require('./title')
+const { shortTitle, acceptableTitles, isTitled, placeOf } = require('./title')
 
 const BASE_URL = 'https://api.audnex.us'
 
@@ -17,6 +18,9 @@ const BASE_URL = 'https://api.audnex.us'
 // so the user resolves it in the edit drawer rather than being handed a
 // confident-looking wrong answer.
 const MIN_AUTO_MATCH_SCORE = 0.5
+
+// The most that is said of a match whose title is not the folder's. Never safe.
+const UNSURE = 0.85
 
 const throttle = rateLimiter(1000)
 
@@ -62,7 +66,7 @@ function cleanTitle(name) {
   return String(name ?? '')
     .replace(/_ep\d+$/i, '')
     .replace(/\s*\[[^\]]*\]\s*/g, ' ')
-    .replace(/^\d+(\.\d+)?\s*-\s*/, '')
+    .replace(/^\d+(\.\d+)?(-\d+(\.\d+)?(?=\s*-))?\s*-\s*/, '')
     .replace(/[_]+/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/([a-zA-Z])(\d)/g, '$1 $2')
@@ -123,7 +127,7 @@ async function fetchMetadata(folder, cache = null, options = {}) {
   const found = await lookUp(folder, cache, options)
   const metadata = keepingAsin(folder, found.metadata)
   // What went stale is the record that was found, and not the one the folder names.
-  const other = metadata?.folderAsin && found.stale && metadata.asin
+  const other = metadata?.folderAsin && found.stale && !found.refresh && metadata.asin
   return { ...found, metadata, ...(other ? { refresh: [metadata.asin] } : {}) }
 }
 
@@ -155,22 +159,24 @@ async function lookUp(folder, cache, { region = 'us' } = {}) {
     // fall through to title search — the ASIN may be stale or region-locked
   }
 
-  const title = cleanTitle(folder.folderName)
-  const author = folder.segments.length > 1 ? folder.segments[0] : null
+  return byTitle(cleanTitle(folder.folderName), folder.segments.length > 1 ? folder.segments[0] : null, folder.asin, cache, region)
+}
 
+async function byTitle(title, author, asin, cache, region) {
   const scope = scopeOf(region)
   const cached = cache?.getBySearch(title, author, scope)
   if (cached?.metadata) {
     return {
       metadata: cached.metadata, error: null, fromCache: true,
       matchScore: cached.matchScore ?? 0, stale: !!cached.stale,
+      ...(cached.stale ? { refresh: [{ title, author }] } : {}),
     }
   }
   if (cached?.notFound) {
     return { metadata: null, error: null, fromCache: true, matchScore: cached.matchScore ?? 0 }
   }
 
-  const { match, score, error, own } = await searchBestMatch(title, author, region, folder.asin)
+  const { match, score, error, own } = await searchBestMatch(title, author, region, asin)
   if (error) return { metadata: null, error, fromCache: false, matchScore: 0 }
 
   if (match) {
@@ -181,22 +187,26 @@ async function lookUp(folder, cache, { region = 'us' } = {}) {
   }
 
   if (own) {
-    cache?.setById(folder.asin, { metadata: own })
+    cache?.setById(asin, { metadata: own })
     return { metadata: own, error: null, fromCache: false, matchScore: 1 }
   }
   return { metadata: match, error: null, fromCache: false, matchScore: score }
 }
 
-// A series position fit to be put in a folder name. Returns null for anything
-// that is not a number, so a bad value falls back to an unnumbered folder
+// Ask again for what was found by a title, and keep the answer where that was found. Where
+// there is none, the old one stays.
+async function refreshTitle({ title, author }, cache, region) {
+  const { error } = await byTitle(title, author, null, withoutReading(cache), region)
+  return !error
+}
+
+// A series position fit to be put in a folder name: "2", "2.5", or "1-3" for a set of
+// three, which is not the first. Returns null for anything that is not a number, so a bad value falls back to an unnumbered folder
 // rather than producing one literally named "NaN - Title". The padding is the
 // template's business, not this function's — a pattern that asks for two
 // digits gets them, and one that doesn't, doesn't.
 function positionValue(seriesPosition) {
-  if (seriesPosition == null || seriesPosition === '') return null
-  const pos = parseFloat(seriesPosition)
-  if (!Number.isFinite(pos) || pos < 0) return null
-  return String(pos)
+  return placeOf(seriesPosition)
 }
 
 // What one book is worth to each token of a layout pattern. This is the only
@@ -239,7 +249,9 @@ function scoreConfidence(folder, metadata, matchScore) {
   if (typeof matchScore === 'number' && matchScore > 0) {
     const lastName = metadata.authors?.[0]?.split(' ').pop() ?? ''
     const authorBonus = lastName && folder.relativePath.includes(lastName) ? 0.05 : 0
-    return Math.max(0, Math.min(0.95, matchScore + authorBonus))
+    // Much the same letters are not the same book: "Book 1" and "Book 2" differ by one.
+    const most = isTitled(cleanTitle(folder.folderName), metadata) ? 0.95 : UNSURE
+    return Math.max(0, Math.min(most, matchScore + authorBonus))
   }
 
   let score = 0.5
@@ -272,7 +284,7 @@ async function fetchOneByAsin(asin, { region = 'us' } = {}) {
 }
 
 module.exports = {
-  fetchMetadata, buildProposal, fetchByAsin, normalize, cleanTitle,
+  fetchMetadata, refreshTitle, buildProposal, fetchByAsin, normalize, cleanTitle,
   searchTitleMulti, fetchOneByAsin, searchBestMatch, positionValue,
   shortTitle, acceptableTitles, layoutValues, rememberMiss,
   MIN_AUTO_MATCH_SCORE,

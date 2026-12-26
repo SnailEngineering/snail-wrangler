@@ -33,7 +33,7 @@ const DISC_PART_RE = new RegExp(
 // A child that carries an Audible ID or a `## - Title` prefix is a book in its
 // own right, whatever else its name looks like. One of those among the
 // children means this folder is a shelf, not a book.
-const BOOK_SHAPED_RE = new RegExp(`\\[${ASIN_BODY}\\]|^\\d+(?:\\.\\d+)?\\s*-\\s+\\S`, 'i')
+const BOOK_SHAPED_RE = new RegExp(`\\[${ASIN_BODY}\\]|^\\d+(?:\\.\\d+)?(?:-\\d{1,3}(?:\\.\\d+)?)?\\s*-\\s+\\S`, 'i')
 
 function isDiscPartName(name) {
   return DISC_PART_RE.test(name.trim())

@@ -526,7 +526,7 @@ test('work: a correction is what the drawer would make of the same change', asyn
 test('work: the edit fields of a record, and what is wrong with them', () => {
   const fields = audiobooks.editFields
   assert.deepEqual(startOf({ metadata: { authors: ['A'], seriesPosition: 2 }, nameTitle: 'Folder' }, fields), { author: 'A', title: 'Folder', seriesName: '', seriesPosition: '2', asin: '' })
-  assert.deepEqual(validate({ title: '', seriesPosition: 'x', asin: 'b003p2wo5e' }, fields), { title: 'Required', seriesPosition: 'Must be a number, e.g. 1 or 2.5' })
+  assert.deepEqual(validate({ title: '', seriesPosition: 'x', asin: 'b003p2wo5e' }, fields), { title: 'Required', seriesPosition: 'Must be a number, e.g. 1 or 2.5, or 1-3 for a set' })
   assert.deepEqual(validate({ title: 'T', seriesPosition: '1' }, fields), { seriesName: 'Needed for a numbered item' })
 })
 

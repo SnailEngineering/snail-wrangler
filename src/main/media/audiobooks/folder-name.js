@@ -1,11 +1,13 @@
 const { extractAsin, sameAsin, ASIN_BODY } = require('./asin')
 const { sameNumber } = require('../../structure')
+const { placeOf } = require('./title')
 
 // How an audiobook folder name is read and compared: `01 - The Way of Kings
 // [B003P2WO5E]`. The shared diff knows a path has roles and that the last one
 // carries a parsed name; what that name is made of is this file's business.
 
-const NUMBERED_RE = /^(\d+(?:\.\d+)?)\s*-\s*(.*)$/
+// "1-3 - The Collection" is a set of three.
+const NUMBERED_RE = /^(\d+(?:\.\d+)?(?:-\d{1,3}(?:\.\d+)?(?=\s*-\s))?)\s*-\s*(.*)$/
 
 // Some libraries carry the series position as a bracketed prefix —
 // "[01] The Original Adventures of Hank the Cowdog". That is a numbering
@@ -49,7 +51,8 @@ function parseBookFolder(name) {
 // position is the same number written differently — 1 versus 01, or [01]
 // versus "01 -" — which is a convention across a series rather than a fix.
 function compare(a, b) {
-  const samePosition = sameNumber(a.number, b.number)
+  const isSet = [a, b].some(({ number }) => String(number).includes('-'))
+  const samePosition = isSet ? placeOf(a.number) === placeOf(b.number) : sameNumber(a.number, b.number)
   return {
     number: !samePosition,
     padding: samePosition &&

@@ -474,10 +474,11 @@ test('edit: an id changed in two steps leaves what one step does', async t => {
 // --- what is held against an edit --------------------------------------------------
 
 test('edit: a value nobody touched is no reason to refuse another', async t => {
-  const h = await books(t, book({ seriesPosition: '1-3' }))
+  const h = await books(t, book({ seriesPosition: '1, 3' }))
   assert.deepEqual(openDrawer(h, ONE).type({ title: 'Uno' }).errors, {})
-  assert.equal(openDrawer(h, ONE).type({ title: 'Uno' }).apply().metadata.seriesPosition, '1-3')
-  assert.deepEqual(Object.keys(openDrawer(h, ONE).type({ seriesPosition: '1-4' }).errors), ['seriesPosition'])
+  assert.equal(openDrawer(h, ONE).type({ title: 'Uno' }).apply().metadata.seriesPosition, '1, 3')
+  assert.deepEqual(Object.keys(openDrawer(h, ONE).type({ seriesPosition: '1, 4' }).errors), ['seriesPosition'])
+  assert.deepEqual(openDrawer(h, ONE).type({ seriesPosition: '1-4' }).errors, {}, 'a set of them')
   assert.deepEqual(openDrawer(h, ONE).type({ title: '' }).errors, { title: 'Required' })
 })
 
