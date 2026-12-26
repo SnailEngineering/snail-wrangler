@@ -14,14 +14,14 @@ const TOKENS = [
   { id: 'tmdbId', label: 'TMDB ID', help: '27205' },
 ]
 
-// The edition sits before the id in all three, which is the order Plex writes
-// them in. A library holding two cuts of one film needs it somewhere: without
+// Plex has the edition in a tag of its own, before the id. Jellyfin and Emby do not
+// read that tag: to them a cut is what follows the name and a dash, and it comes last. A library holding two cuts of one film needs it somewhere: without
 // it both folders propose the same destination and preflight refuses the pair.
 const TEMPLATES = [
   {
     id: 'plex',
     label: 'Title (Year)',
-    help: 'What Plex and Jellyfin both read. The year is what tells two films of one name apart.',
+    help: 'What Plex and Jellyfin both read. The year is what tells two films of one name apart. A cut is written as Plex reads it: {edition-Extended}.',
     pattern: '{title}{ ({year})}{ {edition-{edition}}}',
   },
   {
@@ -31,10 +31,16 @@ const TEMPLATES = [
     pattern: '{title}{ ({year})}{ {edition-{edition}}}{ {imdb-{imdbId}}}',
   },
   {
+    id: 'jellyfin',
+    label: 'Title (Year) - Edition',
+    help: 'For Jellyfin and Emby. A cut is written in plain words behind a dash: Title (Year) - Extended.',
+    pattern: '{title}{ ({year})}{ - {edition}}',
+  },
+  {
     id: 'jellyfin-tmdb',
     label: 'Title (Year) [tmdbid-…]',
     help: "Jellyfin's own id form, for libraries that follow its documentation.",
-    pattern: '{title}{ ({year})}{ {edition-{edition}}}{ [tmdbid-{tmdbId}]}',
+    pattern: '{title}{ ({year})}{ [tmdbid-{tmdbId}]}{ - {edition}}',
   },
 ]
 

@@ -157,6 +157,20 @@ test('movie names: a cut that is spelt out is read as written, listed or not', (
   assert.deepEqual(read('A Film (2021) {edition-}'), ['A Film', '2021', null])
 })
 
+test('movie names: a cut behind the year and a dash is read as written, and nothing else there is a cut', () => {
+  const read = name => { const { title, year, edition } = parseMovieFolder(name); return [title, year, edition] }
+  for (const cut of ['Extended', 'Theatrical', 'Snyder Cut', '30th Anniversary Edition', 'Fan Restoration', 'Black and White']) {
+    assert.deepEqual(read(`A Film (2021) - ${cut}`), ['A Film', '2021', cut])
+    assert.deepEqual(read(`A Film (2021) [tmdbid-7] - ${cut}`), ['A Film', '2021', cut])
+    assert.deepEqual(read(`A Film (2021) - ${cut}.mkv`), ['A Film', '2021', cut])
+  }
+  assert.deepEqual(read('Uncut Stones (2019) - Workprint'), ['Uncut Stones', '2019', 'Workprint'])
+  for (const other of ['1080p', 'SPARKS', 'Some Director', 'cd1', 'BluRay x264']) {
+    assert.deepEqual(read(`A Film (2021) - ${other}`), ['A Film', '2021', null])
+  }
+  assert.deepEqual(read('A Film (2021) - Extended 1080p BluRay'), ['A Film', '2021', 'Extended'])
+})
+
 test('movie names: two cuts of one film differ in their edition', () => {
   const diff = compare(parse('Blade Runner (1982)'), parse('Blade Runner (1982) Final Cut'))
   assert.equal(diff.edition, true)

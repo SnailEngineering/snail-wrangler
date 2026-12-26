@@ -186,6 +186,18 @@ test('which film: a title with the name of a cut in it is tried as it stands', t
   assert.equal(openDrawer(h, 'Shelf/Extended Stay (2001)').type({ year: '2002' }).apply().proposedRelativePath, 'Extended Stay (2002)')
 }))
 
+test('which film: in the Jellyfin layout a cut is moved behind a dash once, and is right there', t => tmdb(async () => {
+  const h = await films(t, 'Dusk Final Cut (1982)', 'Lantern (2001) {edition-Fan Restoration}', 'Stay (2001)', 'Stay (2001) - Extended')
+  h.operations.updateLibrary(h.library.id, { layout: 'jellyfin' })
+  await rescan(h)
+  const labels = path => h.item(path).issues.map(i => i.label)
+  assert.deepEqual(labels('Dusk Final Cut (1982)'), ['Edition written into the title'])
+  assert.deepEqual(labels('Lantern (2001) {edition-Fan Restoration}'), ['Edition is written another way than in the layout'])
+  assert.deepEqual(labels('Stay (2001) - Extended'), [])
+  assert.deepEqual(labels('Stay (2001)'), [], 'and the two cuts are not copies of each other')
+  await roundTrip(h, ['Dusk (1982) - Final Cut', 'Lantern (2001) - Fan Restoration', 'Stay (2001)', 'Stay (2001) - Extended'])
+}))
+
 test('which film: where that could not be asked it is not safe, and is asked by the next scan', t => tmdb(async asked => {
   asked.fails = url => url.includes('Extended')
   const h = await films(t, 'Shelf/Extended Stay (2001)')

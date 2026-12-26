@@ -198,6 +198,13 @@ test('tmdb: the id presets write the id the way their server reads it', () => {
   )
 })
 
+test('tmdb: the Jellyfin presets write a cut in plain words, last', () => {
+  const named = (id, options) => path.basename(tmdb.buildProposal(item(), meta(), ROOT, { pattern: pattern(id), ...options }).proposedPath)
+  assert.equal(named('jellyfin'), 'Inception (2010)')
+  assert.equal(named('jellyfin', { edition: 'Extended' }), 'Inception (2010) - Extended')
+  assert.equal(named('jellyfin-tmdb', { edition: 'Extended' }), 'Inception (2010) [tmdbid-27205] - Extended')
+})
+
 test('tmdb: a film with no IMDb id gets no stranded braces', () => {
   const r = tmdb.buildProposal(item(), meta({ imdbId: null }), ROOT, { pattern: pattern('plex-imdb') })
   assert.equal(path.basename(r.proposedPath), 'Inception (2010)')

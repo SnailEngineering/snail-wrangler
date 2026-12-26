@@ -221,6 +221,7 @@ book does not lose its name or its volume number with it.
 ```
 Movie Title (Year)/
 Movie Title (Year) {edition-Director's Cut}/
+Movie Title (Year) - Director's Cut/      ← the Jellyfin preset
 Movie Title (Year) {imdb-tt1234567}/      ← the id preset
 ```
 
@@ -230,7 +231,9 @@ reported as a move the roles cannot name. Rules:
 - **Year**: from TMDB's release date. It is what a media server matches on, so a folder without one
   is structurally ambiguous — three films are called "The Mummy"
 - **Edition**: the *folder's*, not the provider's. TMDB holds one record per film and a library may
-  hold two cuts of it; without the edition in the name both propose the same destination
+  hold two cuts of it; without the edition in the name both propose the same destination. `{edition-…}` is
+  Plex's own; Jellyfin and Emby have it behind a dash, where it is only read if it says that it is a cut
+  (`editionAfterDash`), since a director or a release group may stand there too
 - **Extras** (`Featurettes`, `Behind The Scenes`, `Deleted Scenes`, …), samples and trailers are not
   films. A ripped disc (`VIDEO_TS`, `BDMV`) has no video file of its own and the folder above it is
   the film

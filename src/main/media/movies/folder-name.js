@@ -51,6 +51,18 @@ const EDITIONS = [
 // above or not: a library has more of those than any list.
 const EDITION_TAG_RE = /\{\s*edition-([^{}]*)\}/i
 
+// The cut the way Jellyfin and Emby read it: "Heat (1995) - Snyder Cut". Behind a year
+// in brackets, a dash and nothing else, it is kept as it is spelt, or a name this app
+// gave would be read back as another. It has to say that it is a cut: what stands there
+// may as well be the director or whoever released it.
+const EDITION_WORD_RE = /\b(?:cut|edition|version|restoration|restored|workprint|colou?ri[sz]ed|black\s+(?:and|&)\s+white|open\s+matte)\b/i
+
+function editionAfterDash(tail) {
+  const said = tail.match(/^\s+-\s+(\S.*?)\s*$/)?.[1]
+  if (!said || /[()[\]{}]/.test(said) || partOf(said) || tidy(stripNoise(said)) !== said) return null
+  return EDITION_WORD_RE.test(said) || EDITIONS.some(([, re]) => re.test(said)) ? said : null
+}
+
 const currentYear = () => new Date().getFullYear()
 
 function isYear(n) {
@@ -135,14 +147,16 @@ function parseMovieFolder(name) {
 
   // The title with the cut still in it, where nothing but the words says that it is one.
   let whole = null
-  let edition = tagged?.[1].trim() || null
+  // A bare year is a release's, and what is behind it is about the file.
+  const dashed = !tagged && found && found.length > 4 ? editionAfterDash(tail) : null
+  let edition = tagged?.[1].trim() || dashed || null
   const said = compact(edition)
   for (const [label, re] of EDITIONS) {
     // Beside one that is spelt out, only the same one again is not the title's.
-    if (tagged && edition && compact(label) !== said) continue
+    if ((tagged || dashed) && edition && compact(label) !== said) continue
     if (re.test(head) || re.test(tail)) {
       edition ??= label
-      if (!tagged && re.test(head)) whole = tidy(stripNoise(head))
+      if (!tagged && !dashed && re.test(head)) whole = tidy(stripNoise(head))
       head = head.replace(re, ' ')
       break
     }

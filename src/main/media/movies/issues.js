@@ -20,7 +20,8 @@ function computeIssues(item, metadata, diff = null) {
       issues.push({ code: 'missing_year', label: 'No year in the folder name', severity: 'warning' })
       break
     case 'edition_in_title':
-      if (!isWhole) issues.push({ code: 'edition_in_title', label: 'Edition written into the title', severity: 'info' })
+      // Behind a dash is where some layouts have it, and then nothing is wrong.
+      if (!isWhole && !(diff?.proposed.folderName && diff.current.folderName === diff.proposed.folderName)) issues.push({ code: 'edition_in_title', label: 'Edition written into the title', severity: 'info' })
       break
     case 'no_folder':
       issues.push({ code: 'no_folder', label: 'Not in a folder of its own', severity: 'warning' })
@@ -96,6 +97,12 @@ function computeIssues(item, metadata, diff = null) {
       // The one name that is right and still has to change: see sanitizeSegment.
       // With anything else wrong with it too, it is the junk that is named.
       const onlyDots = item.folderName.startsWith('.') && diff.proposed.folderName === item.folderName.replace(/^[. ]+/, '')
+      // The cut is there, and the layout writes it another way.
+      const { edition } = diff.current
+      if (edition && edition === diff.proposed.edition && /\{\s*edition-/i.test(item.folderName) && !/\{\s*edition-/i.test(diff.proposed.folderName)) {
+        issues.push({ code: 'edition_in_title', label: 'Edition is written another way than in the layout', severity: 'info' })
+        return issues
+      }
       const label = onlyDots ? 'Name starts with dots, which hides it from media servers' : 'Release junk in the folder name'
       issues.push({ code: 'release_noise', label, severity: 'warning' })
     }

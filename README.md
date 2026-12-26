@@ -33,7 +33,8 @@ genre folder Plex never asked for, two cuts of one film colliding — and the sa
 
 ```
 Inception (2010)/
-Blade Runner (1982) {edition-Final Cut}/
+Blade Runner (1982) {edition-Final Cut}/      ← for Plex
+Blade Runner (1982) - Final Cut/              ← the layout for Jellyfin and Emby
 ```
 
 Television is the same idea one level deeper, and the episode is a file rather than a folder:

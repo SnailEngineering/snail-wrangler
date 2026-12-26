@@ -53,7 +53,7 @@ const FILTERS = [
   {
     id: 'edition_in_title',
     label: 'Edition in title',
-    help: "The cut is part of the title rather than written as {edition-…}.",
+    help: "The cut is part of the title, or not written the way the library's layout has it.",
     where: anyIssue(['edition_in_title']),
   },
   {
